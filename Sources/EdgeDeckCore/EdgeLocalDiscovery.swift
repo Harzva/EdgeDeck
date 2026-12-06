@@ -859,7 +859,7 @@ public struct EdgeLocalDiscovery: Sendable {
         return String(decoding: data, as: UTF8.self)
     }
 
-    private static func decodeDockFilePath(_ raw: String) -> String? {
+    internal static func decodeDockFilePath(_ raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
@@ -975,5 +975,396 @@ private final class LoopbackOnlyRedirectDelegate: NSObject, URLSessionTaskDelega
             return nil
         }
         return request
+    }
+}
+
+/// Errors emitted while deduplicating or restoring macOS Dock `persistent-apps` via `defaults`.
+public enum EdgeDockDeduplicateError: Error, Equatable, LocalizedError, Sendable {
+    case defaultsExportFailed(String)
+    case invalidDockPlist
+    case backupFailed(String)
+    case backupNotFound(String)
+    case defaultsImportFailed(String)
+    case dockRestartFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case let .defaultsExportFailed(message):
+            return "Unable to export com.apple.dock preferences: \(message)"
+        case .invalidDockPlist:
+            return "Exported com.apple.dock property list is invalid"
+        case let .backupFailed(message):
+            return "Unable to save Dock backup plist: \(message)"
+        case let .backupNotFound(path):
+            return "Dock backup plist not found or unreadable: \(path)"
+        case let .defaultsImportFailed(message):
+            return "Unable to import updated com.apple.dock preferences: \(message)"
+        case let .dockRestartFailed(message):
+            return "Unable to restart macOS Dock: \(message)"
+        }
+    }
+}
+
+/// Summary of a macOS Dock deduplication run.
+public struct EdgeDockDeduplicateResult: Equatable, Sendable {
+    public let removedCount: Int
+    public let removedAppNames: [String]
+    public let backupURL: URL
+
+    public init(removedCount: Int, removedAppNames: [String], backupURL: URL) {
+        self.removedCount = removedCount
+        self.removedAppNames = removedAppNames
+        self.backupURL = backupURL
+    }
+}
+
+/// Safe, backup-first macOS Dock deduplicator operating strictly through `/usr/bin/defaults export|import`
+/// so `cfprefsd` stays consistent and Finder, Trash, `persistent-others`, and unmatched apps are never touched.
+public enum EdgeDockDeduplicator {
+    private static let defaultsExecutablePath = "/usr/bin/defaults"
+    private static let killallExecutablePath = "/usr/bin/killall"
+    private static let dockDomain = "com.apple.dock"
+    private static let backupPrefix = "dock-backup-"
+
+    /// Returns Dock applications that duplicate applications already pinned on EdgeDeck's left dock,
+    /// comparing canonical standardized and symlink-resolved paths.
+    public static func duplicateDockApps(
+        pinnedLeftApps: [EdgePinnedItem],
+        dockApps: [EdgeDiscoveredDockApp]
+    ) -> [EdgeDiscoveredDockApp] {
+        var pinnedCanonicalPaths: Set<String> = []
+        for item in pinnedLeftApps where item.kind == .application && item.side == .left {
+            pinnedCanonicalPaths.formUnion(canonicalPathForms(for: item.target))
+        }
+        guard !pinnedCanonicalPaths.isEmpty else { return [] }
+
+        return dockApps.filter { app in
+            guard !app.isFolder else { return false }
+            let appPaths = canonicalPathForms(for: app.appPath)
+            return !pinnedCanonicalPaths.isDisjoint(with: appPaths)
+        }
+    }
+
+    /// Exports `com.apple.dock` via `/usr/bin/defaults export`, writes a `0o600` timestamped backup into
+    /// `backupDirectory`, removes ONLY matching `persistent-apps` entries (never Finder, Trash, or
+    /// `persistent-others`), applies via `/usr/bin/defaults import`, and restarts Dock when requested.
+    public static func deduplicateDockApps(
+        removingPaths: Set<String>,
+        backupDirectory: URL,
+        restartDock: Bool = true
+    ) throws -> EdgeDockDeduplicateResult {
+        let exported = try runProcess(
+            executablePath: defaultsExecutablePath,
+            arguments: ["export", dockDomain, "-"],
+            launchError: { EdgeDockDeduplicateError.defaultsExportFailed($0) }
+        )
+        guard exported.terminationStatus == 0, !exported.stdout.isEmpty else {
+            let errText = String(decoding: exported.stderr, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            throw EdgeDockDeduplicateError.defaultsExportFailed(
+                errText.isEmpty ? "exit \(exported.terminationStatus)" : errText
+            )
+        }
+
+        guard let rawPlist = try? PropertyListSerialization.propertyList(
+            from: exported.stdout,
+            options: [],
+            format: nil
+        ), var plist = rawPlist as? [String: Any] else {
+            throw EdgeDockDeduplicateError.invalidDockPlist
+        }
+
+        let backupURL = try writeBackupPlist(exported.stdout, in: backupDirectory)
+
+        var canonicalRemovalPaths: Set<String> = []
+        for rawPath in removingPaths {
+            canonicalRemovalPaths.formUnion(canonicalPathForms(for: rawPath))
+        }
+
+        guard !canonicalRemovalPaths.isEmpty,
+              let persistentApps = plist["persistent-apps"] as? [[String: Any]] else {
+            return EdgeDockDeduplicateResult(
+                removedCount: 0,
+                removedAppNames: [],
+                backupURL: backupURL
+            )
+        }
+
+        var filteredPersistentApps: [[String: Any]] = []
+        filteredPersistentApps.reserveCapacity(persistentApps.count)
+        var removedAppNames: [String] = []
+
+        for entry in persistentApps {
+            if isProtectedDockEntry(entry) {
+                filteredPersistentApps.append(entry)
+                continue
+            }
+            guard let tileData = entry["tile-data"] as? [String: Any],
+                  let fileData = tileData["file-data"] as? [String: Any],
+                  let rawURLString = (fileData["_CFURLString"] as? String) ?? (fileData["CFURL"] as? String),
+                  let decodedPath = EdgeLocalDiscovery.decodeDockFilePath(rawURLString) else {
+                filteredPersistentApps.append(entry)
+                continue
+            }
+
+            let entryCanonicalPaths = canonicalPathForms(for: decodedPath)
+            let isFinderPath = entryCanonicalPaths.contains { $0.hasSuffix("/Finder.app") }
+            if !isFinderPath && !canonicalRemovalPaths.isDisjoint(with: entryCanonicalPaths) {
+                let rawLabel = (tileData["file-label"] as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let fallbackName = URL(fileURLWithPath: decodedPath)
+                    .deletingPathExtension()
+                    .lastPathComponent
+                let displayName = (rawLabel?.isEmpty == false) ? rawLabel! : fallbackName
+                removedAppNames.append(displayName)
+            } else {
+                filteredPersistentApps.append(entry)
+            }
+        }
+
+        if !removedAppNames.isEmpty {
+            plist["persistent-apps"] = filteredPersistentApps
+            let updatedData: Data
+            do {
+                updatedData = try PropertyListSerialization.data(
+                    fromPropertyList: plist,
+                    format: .binary,
+                    options: 0
+                )
+            } catch {
+                throw EdgeDockDeduplicateError.invalidDockPlist
+            }
+
+            let fm = FileManager.default
+            let tempURL = fm.temporaryDirectory
+                .appendingPathComponent("edgedeck-dock-import-\(UUID().uuidString).plist", isDirectory: false)
+            defer { try? fm.removeItem(at: tempURL) }
+
+            do {
+                try updatedData.write(to: tempURL, options: .atomic)
+                try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tempURL.path)
+            } catch {
+                throw EdgeDockDeduplicateError.defaultsImportFailed(error.localizedDescription)
+            }
+
+            try importDockPlist(from: tempURL)
+
+            if restartDock {
+                try restartSystemDock()
+            }
+        }
+
+        return EdgeDockDeduplicateResult(
+            removedCount: removedAppNames.count,
+            removedAppNames: removedAppNames,
+            backupURL: backupURL
+        )
+    }
+
+    /// Returns the most recent `dock-backup-*.plist` file in `backupDirectory`, if any.
+    public static func latestBackupURL(in backupDirectory: URL) -> URL? {
+        let fm = FileManager.default
+        let standardizedDir = backupDirectory.standardizedFileURL
+        guard let children = try? fm.contentsOfDirectory(
+            at: standardizedDir,
+            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return nil
+        }
+
+        let backups: [(url: URL, modifiedAt: Date, name: String)] = children.compactMap { child in
+            let name = child.lastPathComponent
+            guard name.hasPrefix(backupPrefix),
+                  child.pathExtension.lowercased() == "plist" else {
+                return nil
+            }
+            let values = try? child.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey])
+            guard values?.isRegularFile == true else { return nil }
+            return (child.standardizedFileURL, values?.contentModificationDate ?? .distantPast, name)
+        }
+
+        return backups.sorted { lhs, rhs in
+            if lhs.modifiedAt != rhs.modifiedAt {
+                return lhs.modifiedAt > rhs.modifiedAt
+            }
+            return lhs.name > rhs.name
+        }.first?.url
+    }
+
+    /// Restores a previously saved Dock backup plist via `/usr/bin/defaults import com.apple.dock <url>`
+    /// and optionally restarts the macOS Dock.
+    public static func restoreBackup(from url: URL, restartDock: Bool = true) throws {
+        let standardized = url.standardizedFileURL
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: standardized.path, isDirectory: &isDir), !isDir.boolValue else {
+            throw EdgeDockDeduplicateError.backupNotFound(standardized.path)
+        }
+
+        let data: Data
+        do {
+            data = try Data(contentsOf: standardized)
+        } catch {
+            throw EdgeDockDeduplicateError.backupNotFound(standardized.path)
+        }
+
+        guard let parsed = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
+              parsed is [String: Any] else {
+            throw EdgeDockDeduplicateError.invalidDockPlist
+        }
+
+        try importDockPlist(from: standardized)
+        if restartDock {
+            try restartSystemDock()
+        }
+    }
+
+    // MARK: - Private Helpers
+
+    private static func canonicalPathForms(for raw: String) -> Set<String> {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let pathString: String
+        if trimmed.hasPrefix("file://") {
+            guard let decoded = EdgeLocalDiscovery.decodeDockFilePath(trimmed) else { return [] }
+            pathString = decoded
+        } else {
+            pathString = trimmed
+        }
+        guard pathString.hasPrefix("/") else { return [] }
+        let standardized = EdgeLocalDiscovery.normalizeAppPath(pathString)
+        let resolved = EdgeLocalDiscovery.normalizeAppPath(
+            URL(fileURLWithPath: standardized).standardizedFileURL.resolvingSymlinksInPath().path
+        )
+        return [standardized, resolved]
+    }
+
+    private static func isProtectedDockEntry(_ entry: [String: Any]) -> Bool {
+        if let tileType = (entry["tile-type"] as? String)?.lowercased(),
+           tileType.contains("trash") || tileType.contains("finder") {
+            return true
+        }
+        if let tileData = entry["tile-data"] as? [String: Any],
+           let bundleID = (tileData["bundle-identifier"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased(),
+           bundleID == "com.apple.finder" {
+            return true
+        }
+        return false
+    }
+
+    private static func writeBackupPlist(_ data: Data, in backupDirectory: URL) throws -> URL {
+        let fm = FileManager.default
+        let dir = backupDirectory.standardizedFileURL
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        } catch {
+            throw EdgeDockDeduplicateError.backupFailed(error.localizedDescription)
+        }
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let stamp = formatter.string(from: Date())
+
+        var candidate = dir.appendingPathComponent("\(backupPrefix)\(stamp).plist", isDirectory: false)
+        if fm.fileExists(atPath: candidate.path) {
+            for index in 2...999 {
+                let next = dir.appendingPathComponent("\(backupPrefix)\(stamp)-\(index).plist", isDirectory: false)
+                if !fm.fileExists(atPath: next.path) {
+                    candidate = next
+                    break
+                }
+            }
+        }
+
+        do {
+            try data.write(to: candidate, options: .atomic)
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: candidate.path)
+            return candidate
+        } catch {
+            throw EdgeDockDeduplicateError.backupFailed(error.localizedDescription)
+        }
+    }
+
+    private static func importDockPlist(from url: URL) throws {
+        let result = try runProcess(
+            executablePath: defaultsExecutablePath,
+            arguments: ["import", dockDomain, url.standardizedFileURL.path],
+            launchError: { EdgeDockDeduplicateError.defaultsImportFailed($0) }
+        )
+        guard result.terminationStatus == 0 else {
+            let errText = String(decoding: result.stderr, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            throw EdgeDockDeduplicateError.defaultsImportFailed(
+                errText.isEmpty ? "exit \(result.terminationStatus)" : errText
+            )
+        }
+    }
+
+    private static func restartSystemDock() throws {
+        let result = try runProcess(
+            executablePath: killallExecutablePath,
+            arguments: ["Dock"],
+            launchError: { EdgeDockDeduplicateError.dockRestartFailed($0) }
+        )
+        guard result.terminationStatus == 0 else {
+            let errText = String(decoding: result.stderr, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            throw EdgeDockDeduplicateError.dockRestartFailed(
+                errText.isEmpty ? "exit \(result.terminationStatus)" : errText
+            )
+        }
+    }
+
+    private static func runProcess(
+        executablePath: String,
+        arguments: [String],
+        launchError: (String) -> EdgeDockDeduplicateError
+    ) throws -> (terminationStatus: Int32, stdout: Data, stderr: Data) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executablePath)
+        process.arguments = arguments
+
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+        process.standardInput = FileHandle.nullDevice
+
+        do {
+            try process.run()
+        } catch {
+            throw launchError(error.localizedDescription)
+        }
+
+        let stdoutLock = OSAllocatedUnfairLock(initialState: Data())
+        let stderrLock = OSAllocatedUnfairLock(initialState: Data())
+        let group = DispatchGroup()
+
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+            stdoutLock.withLock { $0 = data }
+            group.leave()
+        }
+
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+            stderrLock.withLock { $0 = data }
+            group.leave()
+        }
+
+        process.waitUntilExit()
+        group.wait()
+
+        return (
+            terminationStatus: process.terminationStatus,
+            stdout: stdoutLock.withLock { $0 },
+            stderr: stderrLock.withLock { $0 }
+        )
     }
 }

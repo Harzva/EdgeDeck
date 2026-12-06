@@ -48,6 +48,53 @@ internal struct EdgePinnedGroupHeader: View {
     }
 }
 
+// MARK: - Handoff Provenance Formatting
+
+private enum EdgePinnedHandoffFormatter {
+    static func inlineSummary(for handoff: EdgePinnedHandoffMetadata) -> String {
+        let agent = handoff.sourceAgent.trimmingCharacters(in: .whitespacesAndNewlines)
+        let project = handoff.projectName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !project.isEmpty {
+            return "来自 \(agent) · \(project)"
+        }
+        return "来自 \(agent)"
+    }
+
+    static func tooltipDetails(for handoff: EdgePinnedHandoffMetadata) -> String {
+        var lines: [String] = []
+        let agent = handoff.sourceAgent.trimmingCharacters(in: .whitespacesAndNewlines)
+        lines.append("来源 Agent：\(agent)")
+        if let sessionID = handoff.sessionID?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !sessionID.isEmpty {
+            lines.append("会话 ID：\(sessionID)")
+        }
+        let projectName = handoff.projectName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let projectPath = handoff.projectPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !projectName.isEmpty && !projectPath.isEmpty {
+            let shortPath = (projectPath as NSString).abbreviatingWithTildeInPath
+            lines.append("所属工程：\(projectName)（\(shortPath)）")
+        } else if !projectName.isEmpty {
+            lines.append("所属工程：\(projectName)")
+        } else if !projectPath.isEmpty {
+            let shortPath = (projectPath as NSString).abbreviatingWithTildeInPath
+            lines.append("所属工程：\(shortPath)")
+        }
+        lines.append("交接时间：\(formatTimestamp(handoff.handedOffAt))")
+        if let note = handoff.summaryNote?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !note.isEmpty {
+            lines.append("备注：\(note)")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func formatTimestamp(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter.string(from: date)
+    }
+}
+
 // MARK: - Pinned Item Row
 
 internal struct EdgePinnedItemRow: View {
@@ -91,28 +138,35 @@ internal struct EdgePinnedItemRow: View {
     }
 
     private var rowTooltip: String {
-        switch item.kind {
-        case .webURL, .localHTML:
-            return openWebExternally
-                ? "点击在系统默认浏览器打开（右键或点击预览图标可侧边内置预览）"
-                : "点击在侧边内置预览（右键可在外部浏览器打开）"
-        case .application:
-            if let count = sessionBadge?.activeSessions, count > 0 {
-                return "正在运行（\(count) 个活跃会话）· 点击切换至 \(item.title)"
+        let base: String = {
+            switch item.kind {
+            case .webURL, .localHTML:
+                return openWebExternally
+                    ? "点击在系统默认浏览器打开（右键或点击预览图标可侧边内置预览）"
+                    : "点击在侧边内置预览（右键可在外部浏览器打开）"
+            case .application:
+                if let count = sessionBadge?.activeSessions, count > 0 {
+                    return "正在运行（\(count) 个活跃会话）· 点击切换至 \(item.title)"
+                }
+                return isRunning
+                    ? "正在运行 · 点击切换至 \(item.title)"
+                    : "点击启动或切换至 \(item.title)"
+            case .cliAgent:
+                if let count = sessionBadge?.activeSessions, count > 0 {
+                    return "\(count) 个活跃会话 · 点击在 Terminal 中启动 \(item.title)"
+                }
+                return "点击在 Terminal 中启动 \(item.title)"
+            case .fileLink, .folderLink:
+                return "点击通过受管软链打开 \(item.title)"
+            case .textSnippet:
+                return "点击一键复制常用文本（自动累计频率）"
             }
-            return isRunning
-                ? "正在运行 · 点击切换至 \(item.title)"
-                : "点击启动或切换至 \(item.title)"
-        case .cliAgent:
-            if let count = sessionBadge?.activeSessions, count > 0 {
-                return "\(count) 个活跃会话 · 点击在 Terminal 中启动 \(item.title)"
-            }
-            return "点击在 Terminal 中启动 \(item.title)"
-        case .fileLink, .folderLink:
-            return "点击通过受管软链打开 \(item.title)"
-        case .textSnippet:
-            return "点击一键复制常用文本（自动累计频率）"
+        }()
+
+        if let handoff = item.handoff {
+            return "\(base)\n\n\(EdgePinnedHandoffFormatter.tooltipDetails(for: handoff))"
         }
+        return base
     }
 
     private var copyTooltip: String {
@@ -149,6 +203,10 @@ internal struct EdgePinnedItemRow: View {
                             .lineLimit(1)
 
                         subtitleView(tokens: tokens, errorColor: errorColor, emerald: emerald)
+
+                        if let handoff = item.handoff {
+                            handoffAttributionBadge(handoff: handoff, tokens: tokens)
+                        }
                     }
 
                     Spacer(minLength: 2)
@@ -291,6 +349,28 @@ internal struct EdgePinnedItemRow: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
+    }
+
+    private func handoffAttributionBadge(
+        handoff: EdgePinnedHandoffMetadata,
+        tokens: EdgeSkinTokens
+    ) -> some View {
+        HStack(spacing: 3.5) {
+            Image(systemName: "arrow.turn.down.right")
+                .font(.system(size: 8, weight: .semibold))
+                .foregroundStyle(tokens.accent.opacity(0.9))
+            Text(EdgePinnedHandoffFormatter.inlineSummary(for: handoff))
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(tokens.accent)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .padding(.horizontal, 5.5)
+        .padding(.vertical, 1.5)
+        .background(
+            Capsule(style: .continuous)
+                .fill(tokens.accent.opacity(tokens.isDark ? 0.14 : 0.09))
+        )
     }
 
     private func handlePrimaryTap() {
@@ -475,10 +555,38 @@ internal struct EdgePinnedGridTile: View {
     }
 
     private var tileTooltip: String {
-        if activeSessionsCount > 0 {
-            return "\(item.title) · \(activeSessionsCount) 个活跃会话\n\(item.subtitleText)"
+        let base: String = {
+            if activeSessionsCount > 0 {
+                return "\(item.title) · \(activeSessionsCount) 个活跃会话\n\(item.subtitleText)"
+            }
+            return "\(item.title)\n\(item.subtitleText)"
+        }()
+        if let handoff = item.handoff {
+            return "\(base)\n\n\(EdgePinnedHandoffFormatter.tooltipDetails(for: handoff))"
         }
-        return "\(item.title)\n\(item.subtitleText)"
+        return base
+    }
+
+    private func handoffAttributionBadge(
+        handoff: EdgePinnedHandoffMetadata,
+        tokens: EdgeSkinTokens
+    ) -> some View {
+        HStack(spacing: 3.5) {
+            Image(systemName: "arrow.turn.down.right")
+                .font(.system(size: 8, weight: .semibold))
+                .foregroundStyle(tokens.accent.opacity(0.9))
+            Text(EdgePinnedHandoffFormatter.inlineSummary(for: handoff))
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(tokens.accent)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .padding(.horizontal, 5.5)
+        .padding(.vertical, 1.5)
+        .background(
+            Capsule(style: .continuous)
+                .fill(tokens.accent.opacity(tokens.isDark ? 0.14 : 0.09))
+        )
     }
 
     private func handlePrimaryTap() {
@@ -523,6 +631,8 @@ internal struct EdgePinnedItemContextMenu: View {
     let onReloadWorkbench: () -> Void
     let onRevealInFinder: () -> Void
     let onCopySymlinkPath: (String) -> Void
+    var onCopyHandoffSessionID: ((String) -> Void)? = nil
+    var onOpenHandoffProject: ((String) -> Void)? = nil
     let onEdit: () -> Void
     let onMoveUp: () -> Void
     let onMoveDown: () -> Void
@@ -552,6 +662,27 @@ internal struct EdgePinnedItemContextMenu: View {
             if item.kind.usesManagedSymlink, let symlinkPath = item.managedSymlinkPath {
                 Button("复制软链路径") {
                     onCopySymlinkPath(symlinkPath)
+                }
+            }
+        }
+
+        if let handoff = item.handoff {
+            let trimmedSessionID = handoff.sessionID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let trimmedProjectPath = handoff.projectPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let hasSessionAction = !trimmedSessionID.isEmpty && onCopyHandoffSessionID != nil
+            let hasProjectAction = !trimmedProjectPath.isEmpty && onOpenHandoffProject != nil
+
+            if hasSessionAction || hasProjectAction {
+                Divider()
+                if hasSessionAction, let onCopyHandoffSessionID {
+                    Button("复制来源会话 ID") {
+                        onCopyHandoffSessionID(trimmedSessionID)
+                    }
+                }
+                if hasProjectAction, let onOpenHandoffProject {
+                    Button("在访达打开所属工程") {
+                        onOpenHandoffProject(trimmedProjectPath)
+                    }
                 }
             }
         }

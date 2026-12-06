@@ -1,0 +1,6 @@
+interface:
+  display_name: "EdgeDeck 成果交付与边缘钉选"
+  short_description: "将 AI 生成的网页、本地 HTML 工作台、PPTX/PDF 报告、工程目录、应用或 CLI 一键钉入 EdgeDeck 边缘甲板，支持零拷贝软链与完整来源回溯（Agent/会话/工程/交付说明）。"
+  default_prompt: "在生成网页、本地 HTML 工作台、PPTX/PDF 报告、工程目录或应用后，使用 $edgedeck（edgedeck-pin pin <target> --note \"...\"）自动分类并零拷贝钉选到 EdgeDeck 边缘甲板，附上来源智能体、会话 ID 与工程上下文。"
+policy:
+  allow_implicit_invocation: true

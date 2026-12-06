@@ -538,6 +538,7 @@ final class EdgeDeckCoordinator: ObservableObject {
     private var hoverSensors: [EdgeDockSide: EdgeHoverSensor]
     private let hotkeyManager = EdgeGlobalHotkeyManager()
     private var cancellables: Set<AnyCancellable> = []
+    private var screenshotHighlightClearTask: Task<Void, Never>?
     private var started = false
 
     init(
@@ -712,6 +713,11 @@ final class EdgeDeckCoordinator: ObservableObject {
             )
         }
 
+        screenshotStore.refreshNow()
+        screenshotStore.onNewScreenshotsDetected = { [weak self] newItems in
+            self?.handleNewScreenshotsDetected(newItems)
+        }
+
         startFileWatchCoordinator()
         extensionManager.start(autoRefresh: true, useInternalWatcher: false)
         hotkeyManager.start(
@@ -728,6 +734,9 @@ final class EdgeDeckCoordinator: ObservableObject {
     func stopRuntime() {
         started = false
         cancellables.removeAll()
+        screenshotHighlightClearTask?.cancel()
+        screenshotHighlightClearTask = nil
+        screenshotStore.onNewScreenshotsDetected = nil
         fileWatchCoordinator.stop()
         hotkeyManager.stop()
         for side in EdgeDockSide.allCases {
@@ -763,6 +772,7 @@ final class EdgeDeckCoordinator: ObservableObject {
     func reloadAllResources() {
         skinStore.reloadCustomSkins()
         applyActiveThemeToRuntime()
+        pinnedStore.reload()
         extensionManager.reload()
         Task { @MainActor [weak self] in
             await self?.extensionManager.refreshAllCards()
@@ -796,6 +806,72 @@ final class EdgeDeckCoordinator: ObservableObject {
             }
             if categories.contains(.screenshots) {
                 self.screenshotStore.scheduleRefresh()
+            }
+            if categories.contains(.pinnedDock) {
+                self.pinnedStore.reload()
+            }
+        }
+    }
+
+    private func handleNewScreenshotsDetected(_ newItems: [EdgeScreenshotItem]) {
+        guard let latest = newItems.first else { return }
+
+        if preferences.autoCopyNewScreenshotToClipboard {
+            _ = EdgeScreenshotShelfStore.copyScreenshotToPasteboard(latest)
+        }
+
+        if preferences.autoRevealDrawerOnNewScreenshot {
+            screenshotStore.highlightedScreenshotID = latest.id
+            let targetSide = preferredScreenshotDrawerSide()
+            if !preferences.config(for: targetSide).enabled {
+                preferences.setSideEnabled(targetSide, enabled: true)
+            }
+            controller(for: targetSide).revealScreenshotsTab(
+                highlightedID: latest.id,
+                preferences: preferences,
+                extensionManager: extensionManager,
+                pinnedStore: pinnedStore,
+                skinStore: skinStore,
+                screenshotStore: screenshotStore,
+                onOpenSearch: { [weak self] in
+                    self?.openSearch()
+                },
+                onOpenWorkbench: { [weak self] extensionID in
+                    self?.openWorkbench(extensionID: extensionID)
+                },
+                onOpenHub: { [weak self] section in
+                    self?.openHub(section: section)
+                },
+                onScreenshotFolderChanged: { [weak self] in
+                    self?.syncFileWatchScreenshotDirectories()
+                }
+            )
+            scheduleClearScreenshotHighlight(for: latest.id)
+        }
+    }
+
+    private func preferredScreenshotDrawerSide() -> EdgeDockSide {
+        if preferences.config(for: .left).enabled && preferences.config(for: .left).role == .workspaceDock {
+            return .left
+        }
+        if let dockSide = EdgeDockSide.allCases.first(where: {
+            preferences.config(for: $0).enabled && preferences.config(for: $0).role == .workspaceDock
+        }) {
+            return dockSide
+        }
+        if preferences.config(for: .left).enabled || preferences.dockSide == .left {
+            return .left
+        }
+        return preferences.dockSide
+    }
+
+    private func scheduleClearScreenshotHighlight(for screenshotID: String) {
+        screenshotHighlightClearTask?.cancel()
+        screenshotHighlightClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(2800))
+            guard !Task.isCancelled, let self else { return }
+            if self.screenshotStore.highlightedScreenshotID == screenshotID {
+                self.screenshotStore.highlightedScreenshotID = nil
             }
         }
     }
@@ -841,7 +917,30 @@ final class EdgeDeckCoordinator: ObservableObject {
     }
 
     func openScreenshotShelf() {
-        openDrawer(on: .left, initialRailMode: .screenshots)
+        let targetSide = preferredScreenshotDrawerSide()
+        if !preferences.config(for: targetSide).enabled {
+            preferences.setSideEnabled(targetSide, enabled: true)
+        }
+        controller(for: targetSide).revealScreenshotsTab(
+            highlightedID: nil,
+            preferences: preferences,
+            extensionManager: extensionManager,
+            pinnedStore: pinnedStore,
+            skinStore: skinStore,
+            screenshotStore: screenshotStore,
+            onOpenSearch: { [weak self] in
+                self?.openSearch()
+            },
+            onOpenWorkbench: { [weak self] extensionID in
+                self?.openWorkbench(extensionID: extensionID)
+            },
+            onOpenHub: { [weak self] section in
+                self?.openHub(section: section)
+            },
+            onScreenshotFolderChanged: { [weak self] in
+                self?.syncFileWatchScreenshotDirectories()
+            }
+        )
     }
 
     func openAICollector() {
@@ -1457,13 +1556,19 @@ final class EdgeDeckCoordinator: ObservableObject {
     private static func populateSnapshotScreenshots(into paths: EdgeAppPaths, sourceDir: URL?) {
         let fm = FileManager.default
         if let sourceDir,
-           let entries = try? fm.contentsOfDirectory(at: sourceDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+           let entries = try? fm.contentsOfDirectory(at: sourceDir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
             var copied = 0
             for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-                guard EdgeScreenshotShelfStore.supportedExtensions.contains(entry.pathExtension.lowercased()) else { continue }
+                let resolved = entry.resolvingSymlinksInPath()
+                let isDir = (try? resolved.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+                guard !isDir,
+                      EdgeScreenshotShelfStore.supportedExtensions.contains(resolved.pathExtension.lowercased()) else {
+                    continue
+                }
                 let targetFolder = copied == 0 ? paths.screenshotsPinnedDirectory : paths.screenshotsStagingDirectory
                 let dest = targetFolder.appendingPathComponent(entry.lastPathComponent)
-                try? fm.copyItem(at: entry, to: dest)
+                try? fm.removeItem(at: dest)
+                try? fm.copyItem(at: resolved, to: dest)
                 copied += 1
             }
             if copied > 0 { return }

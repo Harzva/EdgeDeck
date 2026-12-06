@@ -309,6 +309,18 @@ public enum EdgeMarketplaceCatalog {
             isOfficial: true
         ),
         EdgeMarketplaceItem(
+            id: "proxy-rules-radar",
+            name: "代理规则与连接雷达",
+            subtitle: "零 TCC 透视 ProxyBridge / Clash / Mihomo 代理规则、内核状态与实时连接",
+            version: "1.0.0",
+            author: "EdgeDeck Official",
+            icon: "network.badge.shield.half.filled",
+            category: "connector",
+            tags: ["proxy", "ProxyBridge", "Clash", "Mihomo", "零TCC"],
+            bundledTemplateName: "proxy-rules-radar",
+            isOfficial: true
+        ),
+        EdgeMarketplaceItem(
             id: "hello-widget",
             name: "Hello Widget",
             subtitle: "40 行免编译 EdgeDeck 扩展起点，可随时让 AI 续写",

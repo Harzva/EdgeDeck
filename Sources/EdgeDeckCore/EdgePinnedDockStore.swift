@@ -208,6 +208,32 @@ public enum EdgePinnedFilter: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Provenance metadata recorded when an AI agent or CLI tool hands off a deliverable to EdgeDeck.
+public struct EdgePinnedHandoffMetadata: Codable, Equatable, Sendable {
+    public var sourceAgent: String
+    public var sessionID: String?
+    public var projectName: String?
+    public var projectPath: String?
+    public var handedOffAt: Date
+    public var summaryNote: String?
+
+    public init(
+        sourceAgent: String,
+        sessionID: String? = nil,
+        projectName: String? = nil,
+        projectPath: String? = nil,
+        handedOffAt: Date = Date(),
+        summaryNote: String? = nil
+    ) {
+        self.sourceAgent = sourceAgent
+        self.sessionID = sessionID
+        self.projectName = projectName
+        self.projectPath = projectPath
+        self.handedOffAt = handedOffAt
+        self.summaryNote = summaryNote
+    }
+}
+
 /// Persisted record representing a pinned Web Workbench, Local HTML page, macOS Application, managed File/Folder Symlink, or Text Snippet.
 public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
     public static let preferredWidthRange: ClosedRange<CGFloat> = 420...1200
@@ -231,6 +257,7 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
     public var copyCount: Int
     public var lastCopiedAt: Date?
     public var groupTag: String?
+    public var handoff: EdgePinnedHandoffMetadata?
 
     public init(
         id: UUID = UUID(),
@@ -247,7 +274,8 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
         lastOpenedAt: Date? = nil,
         copyCount: Int = 0,
         lastCopiedAt: Date? = nil,
-        groupTag: String? = nil
+        groupTag: String? = nil,
+        handoff: EdgePinnedHandoffMetadata? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -265,6 +293,7 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
         self.lastCopiedAt = lastCopiedAt
         let normalizedTag = groupTag?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.groupTag = (normalizedTag?.isEmpty == false) ? normalizedTag : nil
+        self.handoff = handoff
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -283,6 +312,7 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
         case copyCount
         case lastCopiedAt
         case groupTag
+        case handoff
     }
 
     public init(from decoder: Decoder) throws {
@@ -302,6 +332,7 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
         let decodedCopyCount = try container.decodeIfPresent(Int.self, forKey: .copyCount) ?? 0
         let decodedLastCopiedAt = try container.decodeIfPresent(Date.self, forKey: .lastCopiedAt)
         let decodedGroupTag = try container.decodeIfPresent(String.self, forKey: .groupTag)
+        let decodedHandoff = try container.decodeIfPresent(EdgePinnedHandoffMetadata.self, forKey: .handoff)
 
         self.init(
             id: decodedID,
@@ -318,7 +349,8 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
             lastOpenedAt: decodedLastOpenedAt,
             copyCount: decodedCopyCount,
             lastCopiedAt: decodedLastCopiedAt,
-            groupTag: decodedGroupTag
+            groupTag: decodedGroupTag,
+            handoff: decodedHandoff
         )
     }
 
@@ -339,6 +371,7 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
         try container.encode(copyCount, forKey: .copyCount)
         try container.encodeIfPresent(lastCopiedAt, forKey: .lastCopiedAt)
         try container.encodeIfPresent(groupTag, forKey: .groupTag)
+        try container.encodeIfPresent(handoff, forKey: .handoff)
     }
 
     public var copyPayload: String {
@@ -822,6 +855,9 @@ public final class EdgePinnedDockStore: ObservableObject {
     public let linksDirectoryURL: URL
     @Published public private(set) var items: [EdgePinnedItem] = []
 
+    private var lastSelfWriteDate: Date?
+    private var lastSelfWriteData: Data?
+
     public init(
         fileURL: URL = EdgePinnedDockStore.defaultFileURL,
         linksDirectoryURL: URL = EdgePinnedDockStore.defaultLinksDirectoryURL
@@ -832,16 +868,34 @@ public final class EdgePinnedDockStore: ObservableObject {
     }
 
     public func reload() {
-        guard let data = try? Data(contentsOf: fileURL),
-              let decoded = try? Self.makeDecoder().decode([EdgePinnedItem].self, from: data) else {
-            items = []
+        guard let data = try? Data(contentsOf: fileURL) else {
+            if !items.isEmpty {
+                items = []
+                lastSelfWriteData = nil
+            }
             return
         }
-        items = decoded.map { raw in
+        if let lastWrite = lastSelfWriteDate,
+           Date().timeIntervalSince(lastWrite) < 2.0,
+           data == lastSelfWriteData {
+            return
+        }
+        guard let decoded = try? Self.makeDecoder().decode([EdgePinnedItem].self, from: data) else {
+            if !items.isEmpty {
+                items = []
+                lastSelfWriteData = nil
+            }
+            return
+        }
+        let nextItems = decoded.map { raw in
             var copy = raw
             copy.preferredWidth = EdgePinnedItem.clampPreferredWidth(raw.preferredWidth)
             copy.copyCount = max(0, raw.copyCount)
             return copy
+        }
+        if nextItems != items {
+            items = nextItems
+            lastSelfWriteData = nil
         }
     }
 
@@ -850,14 +904,16 @@ public final class EdgePinnedDockStore: ObservableObject {
         urlString: String,
         title: String? = nil,
         side: EdgeDockSide = .left,
-        preferredWidth: CGFloat = EdgePinnedItem.defaultPreferredWidth
+        preferredWidth: CGFloat = EdgePinnedItem.defaultPreferredWidth,
+        handoff: EdgePinnedHandoffMetadata? = nil
     ) throws -> EdgePinnedItem {
         let resolved = try EdgePinInputResolver.resolve(urlString: urlString, title: title)
         return try insertOrUpdate(
             resolved: resolved,
             explicitTitle: title,
             side: side,
-            preferredWidth: preferredWidth
+            preferredWidth: preferredWidth,
+            handoff: handoff
         )
     }
 
@@ -867,7 +923,8 @@ public final class EdgePinnedDockStore: ObservableObject {
         title: String? = nil,
         side: EdgeDockSide = .left,
         preferFolderLink: Bool = false,
-        preferredWidth: CGFloat = EdgePinnedItem.defaultPreferredWidth
+        preferredWidth: CGFloat = EdgePinnedItem.defaultPreferredWidth,
+        handoff: EdgePinnedHandoffMetadata? = nil
     ) throws -> EdgePinnedItem {
         let resolved = try EdgePinInputResolver.resolve(
             fileURL: fileURL,
@@ -878,7 +935,8 @@ public final class EdgePinnedDockStore: ObservableObject {
             resolved: resolved,
             explicitTitle: title,
             side: side,
-            preferredWidth: preferredWidth
+            preferredWidth: preferredWidth,
+            handoff: handoff
         )
     }
 
@@ -1049,7 +1107,8 @@ public final class EdgePinnedDockStore: ObservableObject {
     public func pinCLIAgent(
         title: String,
         executablePath: String,
-        side: EdgeDockSide = .left
+        side: EdgeDockSide = .left,
+        handoff: EdgePinnedHandoffMetadata? = nil
     ) -> EdgePinnedItem? {
         let trimmedPath = executablePath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedPath.isEmpty else { return nil }
@@ -1073,6 +1132,9 @@ public final class EdgePinnedDockStore: ObservableObject {
             var existing = items[existingIndex]
             existing.title = resolvedTitle
             existing.groupTag = "cli-agent"
+            if let handoff {
+                existing.handoff = handoff
+            }
             items[existingIndex] = existing
             try? persist()
             return existing
@@ -1093,7 +1155,8 @@ public final class EdgePinnedDockStore: ObservableObject {
             lastOpenedAt: nil,
             copyCount: 0,
             lastCopiedAt: nil,
-            groupTag: "cli-agent"
+            groupTag: "cli-agent",
+            handoff: handoff
         )
         items.append(item)
         try? persist()
@@ -1402,7 +1465,8 @@ public final class EdgePinnedDockStore: ObservableObject {
         resolved: EdgeResolvedPinInput,
         explicitTitle: String?,
         side: EdgeDockSide,
-        preferredWidth: CGFloat
+        preferredWidth: CGFloat,
+        handoff: EdgePinnedHandoffMetadata? = nil
     ) throws -> EdgePinnedItem {
         let clampedWidth = EdgePinnedItem.clampPreferredWidth(preferredWidth)
 
@@ -1414,6 +1478,9 @@ public final class EdgePinnedDockStore: ObservableObject {
                 existing.title = resolved.title
             }
             existing.preferredWidth = clampedWidth
+            if let handoff {
+                existing.handoff = handoff
+            }
             if existing.kind.usesManagedSymlink {
                 let needsLink = existing.managedSymlinkPath.map { !Self.isSymbolicLink(atPath: $0) } ?? true
                 if needsLink {
@@ -1445,7 +1512,8 @@ public final class EdgePinnedDockStore: ObservableObject {
             side: side,
             preferredWidth: clampedWidth,
             createdAt: Date(),
-            lastOpenedAt: nil
+            lastOpenedAt: nil,
+            handoff: handoff
         )
         items.append(item)
         do {
@@ -1505,6 +1573,8 @@ public final class EdgePinnedDockStore: ObservableObject {
             let data = try Self.makeEncoder().encode(items)
             try data.write(to: fileURL, options: .atomic)
             try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+            lastSelfWriteDate = Date()
+            lastSelfWriteData = data
         } catch {
             throw EdgePinError.persistenceFailed(error.localizedDescription)
         }

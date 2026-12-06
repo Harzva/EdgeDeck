@@ -9,8 +9,8 @@ public enum EdgeWidgetExpandPolicy: String, CaseIterable, Codable, Equatable, Id
 
     public var displayName: String {
         switch self {
-        case .hover: return "悬停展开"
-        case .pinnedOpen: return "固定展开"
+        case .hover: return "已收起"
+        case .pinnedOpen: return "已展开"
         }
     }
 }
@@ -371,6 +371,119 @@ public enum EdgeWidgetOrdering {
         }
 
         normalizeSortOrders(pinned: pinned, unpinned: unpinned, into: &result)
+        return result
+    }
+
+    /// Pure mutation: moves `draggedID` immediately before `beforeTargetID` (or to the end when `beforeTargetID == nil`).
+    /// When `allowCrossPartition == true`, moving before an item in the other partition updates `isPinned` to match the target,
+    /// and `beforeTargetID == nil` moves `draggedID` to the end of the Unpinned partition.
+    /// When `allowCrossPartition == false`, cross-partition drops are ignored and `beforeTargetID == nil` moves to the end of
+    /// `draggedID`'s current partition.
+    public static func reorder(
+        draggedID: String,
+        beforeTargetID: String?,
+        allIDs: [String],
+        preferences: [String: EdgeWidgetFocusItemPreference],
+        defaultOrder: [String] = [],
+        allowCrossPartition: Bool = true
+    ) -> [String: EdgeWidgetFocusItemPreference] {
+        if let beforeTargetID, draggedID == beforeTargetID {
+            return preferences
+        }
+
+        var result = preferences
+        var (pinned, unpinned) = partitions(
+            allIDs: allIDs,
+            preferences: result,
+            defaultOrder: defaultOrder
+        )
+
+        let draggedWasPinned: Bool
+        if pinned.contains(draggedID) {
+            draggedWasPinned = true
+        } else if unpinned.contains(draggedID) {
+            draggedWasPinned = false
+        } else {
+            return preferences
+        }
+
+        if let targetID = beforeTargetID {
+            let targetIsPinned: Bool
+            if pinned.contains(targetID) {
+                targetIsPinned = true
+            } else if unpinned.contains(targetID) {
+                targetIsPinned = false
+            } else {
+                return preferences
+            }
+
+            if !allowCrossPartition && targetIsPinned != draggedWasPinned {
+                return preferences
+            }
+
+            if draggedWasPinned {
+                pinned.removeAll { $0 == draggedID }
+            } else {
+                unpinned.removeAll { $0 == draggedID }
+            }
+
+            if targetIsPinned {
+                guard let targetIndex = pinned.firstIndex(of: targetID) else { return preferences }
+                pinned.insert(draggedID, at: targetIndex)
+            } else {
+                guard let targetIndex = unpinned.firstIndex(of: targetID) else { return preferences }
+                unpinned.insert(draggedID, at: targetIndex)
+            }
+        } else {
+            let destinationIsPinned = allowCrossPartition ? false : draggedWasPinned
+            if draggedWasPinned {
+                pinned.removeAll { $0 == draggedID }
+            } else {
+                unpinned.removeAll { $0 == draggedID }
+            }
+
+            if destinationIsPinned {
+                pinned.append(draggedID)
+            } else {
+                unpinned.append(draggedID)
+            }
+        }
+
+        normalizeSortOrders(pinned: pinned, unpinned: unpinned, into: &result)
+        return result
+    }
+
+    /// Pure mutation: collapses widgets in `allIDs` to `.hover` (`"已收起"`).
+    /// When `keepPinnedOpen == true`, widgets with `isPinned == true` retain their existing `expandPolicy`.
+    public static func collapseAll(
+        allIDs: [String],
+        preferences: [String: EdgeWidgetFocusItemPreference],
+        keepPinnedOpen: Bool = false
+    ) -> [String: EdgeWidgetFocusItemPreference] {
+        var result = preferences
+        let scope = allIDs.isEmpty ? result.keys.sorted() : deduplicated(allIDs)
+        var nextUnpinnedOrder = result.values
+            .filter { !$0.isPinned }
+            .map(\.sortOrder)
+            .max()
+            .map { $0 + 1 } ?? 0
+
+        for id in scope {
+            if var existing = result[id] {
+                if !(keepPinnedOpen && existing.isPinned) {
+                    existing.expandPolicy = .hover
+                }
+                result[id] = existing
+            } else {
+                result[id] = EdgeWidgetFocusItemPreference(
+                    id: id,
+                    isPinned: false,
+                    expandPolicy: .hover,
+                    sortOrder: nextUnpinnedOrder
+                )
+                nextUnpinnedOrder += 1
+            }
+        }
         return result
     }
 

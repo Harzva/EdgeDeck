@@ -436,4 +436,42 @@ final class EdgeV4IntegrationTests: XCTestCase {
         XCTAssertEqual(extManager.activeSessionBadge(for: codexItem)?.activeSessions, 2)
         XCTAssertNil(extManager.activeSessionBadge(for: safariItem))
     }
+
+    func testTrustBatchIsIdempotent() throws {
+        let fm = FileManager.default
+        let extRoot = tempDir.appendingPathComponent("BatchExt", isDirectory: true)
+        for id in ["batch-a", "batch-b"] {
+            let dir = extRoot.appendingPathComponent(id, isDirectory: true)
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let manifest = #"{"id":"\#(id)","name":"\#(id)","version":"1.0.0","subtitle":"s","icon":"bolt","order":1,"statusAction":"status","actions":[{"id":"status","title":"Status","path":"run.sh","args":[],"readOnly":true,"timeoutSeconds":5}]}"#
+            try Data(manifest.utf8).write(to: dir.appendingPathComponent("manifest.json"))
+            let sh = dir.appendingPathComponent("run.sh")
+            try Data("#!/bin/sh\necho '{}'\n".utf8).write(to: sh)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sh.path)
+        }
+        let trustURL = tempDir.appendingPathComponent("batch-trust.json")
+        let manager = EdgeExtensionManager(
+            catalog: EdgeExtensionCatalog(directoryURL: extRoot),
+            trustStore: EdgeExtensionTrustStore(fileURL: trustURL),
+            configStore: EdgeExtensionConfigStore(directoryURL: tempDir.appendingPathComponent("BatchCfg", isDirectory: true)),
+            userDefaults: defaults
+        )
+        manager.reload()
+        XCTAssertEqual(manager.pendingTrustItems.count, 2)
+
+        let ids = ["batch-a", "batch-b", "batch-a"]
+        XCTAssertEqual(manager.trustBatch(ids), 2)
+        let snapshot = try Data(contentsOf: trustURL)
+        XCTAssertTrue(manager.pendingTrustItems.isEmpty)
+
+        XCTAssertEqual(manager.trustBatch(ids), 0)
+        XCTAssertEqual(manager.trustBatch(ids), 0)
+        XCTAssertTrue(manager.pendingTrustItems.isEmpty)
+        XCTAssertEqual(manager.items.count, 2)
+        XCTAssertTrue(manager.items.allSatisfy { $0.trustStatus == .trusted })
+        XCTAssertEqual(Set(manager.items.map(\.id)).count, 2)
+        // Trust file remains valid JSON and unchanged by redundant batches.
+        XCTAssertEqual(try Data(contentsOf: trustURL), snapshot)
+        XCTAssertNotNil(try? JSONSerialization.jsonObject(with: snapshot))
+    }
 }

@@ -259,6 +259,8 @@ public final class EdgeDeckPreferences: ObservableObject {
         static let pinnedSortMode = "EdgeDeck.pinnedSortMode"
         static let pinnedGroupedView = "EdgeDeck.pinnedGroupedView"
         static let pinnedLayoutMode = "EdgeDeck.pinnedLayoutMode"
+        static let autoCopyNewScreenshotToClipboard = "edgedeck.screenshots.autoCopyClipboard"
+        static let autoRevealDrawerOnNewScreenshot = "edgedeck.screenshots.autoRevealDrawer"
     }
 
     public let defaults: UserDefaults
@@ -506,6 +508,22 @@ public final class EdgeDeckPreferences: ObservableObject {
         }
     }
 
+    @Published public var autoCopyNewScreenshotToClipboard: Bool {
+        didSet {
+            persistIfReady {
+                defaults.set(autoCopyNewScreenshotToClipboard, forKey: Keys.autoCopyNewScreenshotToClipboard)
+            }
+        }
+    }
+
+    @Published public var autoRevealDrawerOnNewScreenshot: Bool {
+        didSet {
+            persistIfReady {
+                defaults.set(autoRevealDrawerOnNewScreenshot, forKey: Keys.autoRevealDrawerOnNewScreenshot)
+            }
+        }
+    }
+
     @Published public var ambientEdgeIndicator: Bool {
         didSet { persistIfReady { defaults.set(ambientEdgeIndicator, forKey: Keys.ambientEdgeIndicator) } }
     }
@@ -592,6 +610,8 @@ public final class EdgeDeckPreferences: ObservableObject {
         let storedPinnedGroupedView = defaults.object(forKey: Keys.pinnedGroupedView) as? Bool ?? true
         let storedPinnedLayoutMode = defaults.string(forKey: Keys.pinnedLayoutMode)
             .flatMap(EdgePinnedLayoutMode.init(rawValue:)) ?? .list
+        let storedAutoCopyNewScreenshot = defaults.object(forKey: Keys.autoCopyNewScreenshotToClipboard) as? Bool ?? true
+        let storedAutoRevealDrawer = defaults.object(forKey: Keys.autoRevealDrawerOnNewScreenshot) as? Bool ?? true
 
         var resolvedConfigs = Self.defaultSideConfigs()
         if let data = defaults.data(forKey: Keys.sideConfigs),
@@ -636,6 +656,8 @@ public final class EdgeDeckPreferences: ObservableObject {
         self.pinnedSortMode = storedPinnedSortMode
         self.pinnedGroupedView = storedPinnedGroupedView
         self.pinnedLayoutMode = storedPinnedLayoutMode
+        self.autoCopyNewScreenshotToClipboard = storedAutoCopyNewScreenshot
+        self.autoRevealDrawerOnNewScreenshot = storedAutoRevealDrawer
         self.ambientEdgeIndicator = storedAmbient
         self.drawerShortcut = storedDrawerKey
         self.searchShortcut = storedSearchKey
@@ -862,6 +884,36 @@ public final class EdgeDeckPreferences: ObservableObject {
             allIDs: allIDs,
             preferences: widgetFocusPreferences,
             defaultOrder: defaultOrder.isEmpty ? allIDs : defaultOrder
+        )
+    }
+
+    public func reorderWidget(
+        draggedID: String,
+        beforeTargetID: String?,
+        allIDs: [String],
+        allowCrossPartition: Bool = true
+    ) {
+        let scope = allIDs.isEmpty
+            ? Array(Set(widgetFocusPreferences.keys).union([draggedID])).sorted()
+            : allIDs
+        widgetFocusPreferences = EdgeWidgetOrdering.reorder(
+            draggedID: draggedID,
+            beforeTargetID: beforeTargetID,
+            allIDs: scope,
+            preferences: widgetFocusPreferences,
+            defaultOrder: scope,
+            allowCrossPartition: allowCrossPartition
+        )
+    }
+
+    public func collapseAllWidgets(allIDs: [String], keepPinnedOpen: Bool = false) {
+        let scope = allIDs.isEmpty
+            ? Array(widgetFocusPreferences.keys).sorted()
+            : allIDs
+        widgetFocusPreferences = EdgeWidgetOrdering.collapseAll(
+            allIDs: scope,
+            preferences: widgetFocusPreferences,
+            keepPinnedOpen: keepPinnedOpen
         )
     }
 

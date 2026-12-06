@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>代理规则与连接雷达 · EdgeDeck</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f5f7; --surface: rgba(255,255,255,.9); --subtle: rgba(15,23,42,.05);
+      --text: #1d1d1f; --muted: #5c606a; --line: rgba(29,29,31,.1);
+      --accent: #0071e3; --accent-soft: rgba(0,113,227,.12);
+      --ok: #1c7f45; --ok-soft: rgba(28,127,69,.12);
+      font: 13.5px/1.48 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #13151a; --surface: rgba(31,35,42,.88); --subtle: rgba(255,255,255,.06);
+        --text: #f2f4f8; --muted: #9aa2b1; --line: rgba(255,255,255,.1);
+        --accent: #52a8ff; --accent-soft: rgba(82,168,255,.16);
+        --ok: #34d399; --ok-soft: rgba(52,211,153,.15);
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 18px 20px 26px; background: var(--bg); color: var(--text); }
+    main { max-width: 900px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+    h1 { margin: 0; font-size: 18px; font-weight: 650; }
+    .title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .sub { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
+    .pill { display: inline-flex; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--subtle); color: var(--muted); white-space: nowrap; }
+    .pill[data-tone="ok"] { background: var(--ok-soft); color: var(--ok); }
+    .pill[data-tone="accent"] { background: var(--accent-soft); color: var(--accent); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+    .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
+    .card .k { font-size: 11.5px; color: var(--muted); }
+    .card .v { font-size: 20px; font-weight: 680; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+    .tabs { display: inline-flex; gap: 4px; padding: 3px; border-radius: 10px; background: var(--subtle); }
+    .tab-btn, .btn { appearance: none; border: none; border-radius: 8px; padding: 5px 11px; min-block-size: 28px; font: inherit; font-size: 12.5px; font-weight: 560; cursor: pointer; background: transparent; color: var(--muted); }
+    .btn { background: var(--subtle); color: var(--text); }
+    .btn:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); }
+    .btn:disabled { opacity: .45; cursor: not-allowed; }
+    .tab-btn[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+    :is(.tab-btn, .btn, .search):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .search { min-block-size: 30px; min-inline-size: 190px; padding: 5px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font: inherit; font-size: 12.5px; }
+    .table-wrap { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: auto; max-height: 56vh; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { text-align: left; padding: 7px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { position: sticky; top: 0; background: var(--surface); font-size: 11.5px; color: var(--muted); font-weight: 600; }
+    tr:last-child td { border-bottom: none; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; overflow-wrap: anywhere; }
+    .empty { padding: 22px; text-align: center; color: var(--muted); }
+    .apps { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .toast { padding: 9px 12px; border-radius: 10px; font-size: 12.5px; background: var(--accent-soft); color: var(--accent); }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <div class="title-row"><h1>代理规则与连接雷达</h1><span id="badge" class="pill" data-tone="accent">探测中</span></div>
+        <p id="summary" class="sub">零 TCC 只读透视 ProxyBridge 规则与 Mihomo / Clash 内核</p>
+      </div>
+      <button id="btn-refresh" class="btn" type="button">刷新</button>
+    </header>
+    <div id="toast" class="toast" role="status" hidden></div>
+    <section id="cards" class="grid" aria-label="内核状态"></section>
+    <section class="apps" aria-label="快捷打开应用"><span class="sub">快捷打开：</span><span id="apps" class="apps"></span></section>
+    <div class="toolbar">
+      <div class="tabs" role="tablist">
+        <button class="tab-btn" role="tab" id="tab-rules" aria-selected="true" type="button">规则</button>
+        <button class="tab-btn" role="tab" id="tab-conns" aria-selected="false" type="button">实时连接</button>
+      </div>
+      <input id="search" class="search" type="search" placeholder="搜索规则 / 进程 / 主机" aria-label="搜索">
+    </div>
+    <div class="table-wrap"><table id="table"><thead></thead><tbody></tbody></table><div id="empty" class="empty" hidden></div></div>
+  </main>
+  <script>
+    (() => {
+      const $ = (id) => document.getElementById(id);
+      const api = window.edgedeck || window.harvis || null;
+      let state = null;
+      let tab = 'rules';
+
+      const showToast = (msg) => { const el = $('toast'); el.hidden = !msg; el.textContent = msg ? String(msg) : ''; };
+      const fmtBytes = (n) => {
+        n = Number(n) || 0;
+        const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0;
+        while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+        return `${n.toFixed(i ? 1 : 0)} ${u[i]}`;
+      };
+      const td = (text, cls) => { const c = document.createElement('td'); c.textContent = text == null ? '' : String(text); if (cls) c.className = cls; return c; };
+
+      function renderCards(snap) {
+        const box = $('cards'); box.textContent = '';
+        (snap.metrics || []).forEach((m) => {
+          const c = document.createElement('div'); c.className = 'card';
+          const k = document.createElement('span'); k.className = 'k'; k.textContent = m.label;
+          const v = document.createElement('span'); v.className = 'v'; v.textContent = m.value;
+          c.append(k, v); box.appendChild(c);
+        });
+        const core = (snap.state && snap.state.core) || {};
+        if (core.online) {
+          const c = document.createElement('div'); c.className = 'card';
+          const k = document.createElement('span'); k.className = 'k'; k.textContent = '累计流量 · 模式 ' + (core.mode || '—');
+          const v = document.createElement('span'); v.className = 'v'; v.textContent = `↑${fmtBytes(core.uploadTotal)} ↓${fmtBytes(core.downloadTotal)}`;
+          c.append(k, v); box.appendChild(c);
+        }
+      }
+
+      function renderApps(apps) {
+        const box = $('apps'); box.textContent = '';
+        (apps || []).forEach((a) => {
+          const b = document.createElement('button');
+          b.type = 'button'; b.className = 'btn'; b.textContent = a.name; b.disabled = !a.installed;
+          b.title = a.installed ? `打开 ${a.name}` : `${a.name} 未安装`;
+          b.addEventListener('click', () => openApp(a.key));
+          box.appendChild(b);
+        });
+      }
+
+      function renderTable() {
+        const q = $('search').value.trim().toLowerCase();
+        const head = $('table').tHead; const body = $('table').tBodies[0];
+        head.textContent = ''; body.textContent = '';
+        const hr = head.insertRow();
+        let rows = [];
+        if (tab === 'rules') {
+          ['来源', '名称 / 类型', '启用', '进程 / 载荷', '目标', '动作'].forEach((t) => { const th = document.createElement('th'); th.textContent = t; hr.appendChild(th); });
+          rows = ((state && state.rules) || []).filter((r) => !q || JSON.stringify(r).toLowerCase().includes(q));
+          rows.forEach((r) => {
+            const tr = body.insertRow();
+            if (r.source === 'ProxyBridge') {
+              tr.append(td(r.source), td(r.name), td(r.enabled ? '是' : '否'), td((r.processes || []).join('; '), 'mono'),
+                td(`${(r.targetHosts || []).join('; ')} : ${(r.targetPorts || []).join(',')} (${r.protocol})`, 'mono'), td(r.action));
+            } else {
+              tr.append(td(r.source), td(r.type), td('是'), td(r.payload, 'mono'), td('—'), td(r.proxy));
+            }
+          });
+        } else {
+          ['进程', '目标', '网络', '规则', '链路', '流量'].forEach((t) => { const th = document.createElement('th'); th.textContent = t; hr.appendChild(th); });
+          rows = ((state && state.connections) || []).filter((c) => !q || JSON.stringify(c).toLowerCase().includes(q));
+          rows.forEach((c) => {
+            const tr = body.insertRow();
+            tr.append(td(c.process || '—'), td(`${c.host}:${c.port}`, 'mono'), td(c.network), td(`${c.rule} ${c.rulePayload}`.trim()), td(c.chain, 'mono'), td(`↑${fmtBytes(c.upload)} ↓${fmtBytes(c.download)}`));
+          });
+        }
+        const empty = $('empty'); empty.hidden = rows.length > 0;
+        empty.textContent = tab === 'conns' && !(state && state.core && state.core.online) ? '代理内核离线，暂无实时连接' : '没有匹配的条目';
+      }
+
+      function render(snap) {
+        state = snap.state || {};
+        $('badge').textContent = snap.badge || '就绪';
+        $('badge').dataset.tone = snap.tone || 'accent';
+        $('summary').textContent = snap.summary || '';
+        renderCards(snap); renderApps(state.apps); renderTable();
+      }
+
+      async function call(action, params) {
+        if (!api || typeof api.invoke !== 'function') throw new Error('请在 EdgeDeck 扩展工作台内打开以获取实时数据。');
+        const res = await api.invoke(action, params || {});
+        return typeof res === 'string' ? JSON.parse(res) : res;
+      }
+
+      async function refresh() {
+        showToast('');
+        try { const snap = await call('workbench'); if (snap && typeof snap === 'object') render(snap); }
+        catch (err) { showToast(err && err.message ? err.message : String(err)); }
+      }
+
+      async function openApp(key) {
+        showToast('');
+        try { const r = await call('open_app', { app: key }); showToast(r && (r.message || r.error)); }
+        catch (err) { showToast(err && err.message ? err.message : String(err)); }
+      }
+
+      function selectTab(next) {
+        tab = next;
+        $('tab-rules').setAttribute('aria-selected', String(next === 'rules'));
+        $('tab-conns').setAttribute('aria-selected', String(next === 'conns'));
+        renderTable();
+      }
+
+      $('btn-refresh').addEventListener('click', refresh);
+      $('tab-rules').addEventListener('click', () => selectTab('rules'));
+      $('tab-conns').addEventListener('click', () => selectTab('conns'));
+      $('search').addEventListener('input', renderTable);
+      window.addEventListener('edgedeck:config-changed', refresh);
+      refresh();
+    })();
+  </script>
+</body>
+</html>

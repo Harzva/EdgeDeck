@@ -6,6 +6,9 @@ import SwiftUI
 @MainActor
 public final class EdgeDrawerController: NSObject {
     public static let shared = EdgeDrawerController()
+    public static let didRevealScreenshotsNotification = Notification.Name(
+        "EdgeDrawerControllerDidRevealScreenshotsNotification"
+    )
 
     public let fixedSide: EdgeDockSide?
     public internal(set) var isVisible: Bool = false
@@ -63,8 +66,8 @@ public final class EdgeDrawerController: NSObject {
     var visualCheckForcedRole: EdgeSideRole?
     var visualCheckInitialRailMode: EdgeWorkspaceRailInitialMode = .list
     var visualCheckPublicAIOnly: Bool = false
-    private var requestedInitialRailMode: EdgeWorkspaceRailInitialMode = .list
-    private var railInstanceNonce: Int = 0
+    public private(set) var requestedInitialRailMode: EdgeWorkspaceRailInitialMode = .list
+    public private(set) var railInstanceNonce: Int = 0
     var cachedWebViewSnapshots: [EdgeDrawerCachedWebViewSnapshot] = []
     private var lastDropNotice: String?
     private var dropNonce: Int = 0
@@ -201,6 +204,41 @@ public final class EdgeDrawerController: NSObject {
             alpha: 1,
             duration: reduceMotion ? 0.10 : 0.28,
             timingFunction: Self.appleSmoothTiming
+        )
+    }
+
+    public func revealScreenshotsTab(
+        highlightedID: String? = nil,
+        preferences: EdgeDeckPreferences,
+        extensionManager: EdgeExtensionManager,
+        pinnedStore: EdgePinnedDockStore? = nil,
+        skinStore: EdgeSkinStore? = nil,
+        screenshotStore: EdgeScreenshotShelfStore? = nil,
+        onOpenSearch: @escaping @MainActor () -> Void,
+        onOpenWorkbench: @escaping @MainActor (String?) -> Void,
+        onOpenHub: (@MainActor (EdgeHubSection) -> Void)? = nil,
+        onScreenshotFolderChanged: (@MainActor () -> Void)? = nil
+    ) {
+        let targetScreenshotStore = screenshotStore ?? self.screenshotStore
+        if let highlightedID {
+            targetScreenshotStore.highlightedScreenshotID = highlightedID
+        }
+        show(
+            preferences: preferences,
+            extensionManager: extensionManager,
+            pinnedStore: pinnedStore,
+            skinStore: skinStore,
+            screenshotStore: targetScreenshotStore,
+            initialRailMode: .screenshots,
+            onOpenSearch: onOpenSearch,
+            onOpenWorkbench: onOpenWorkbench,
+            onOpenHub: onOpenHub,
+            onScreenshotFolderChanged: onScreenshotFolderChanged
+        )
+        NotificationCenter.default.post(
+            name: Self.didRevealScreenshotsNotification,
+            object: self,
+            userInfo: highlightedID.map { ["highlightedID": $0] }
         )
     }
 

@@ -7,6 +7,7 @@ public enum EdgeFileWatchCategory: String, Hashable, CaseIterable, Sendable {
     case extensions
     case skins
     case screenshots
+    case pinnedDock
 }
 
 private final class EdgeFSEventCallbackBox: @unchecked Sendable {
@@ -206,6 +207,7 @@ public final class EdgeFileWatchCoordinator: ObservableObject {
             .extensions: [paths.extensionsDirectory.standardizedFileURL],
             .skins: [paths.skinsDirectory.standardizedFileURL],
             .screenshots: uniqueScreenshots,
+            .pinnedDock: [paths.baseURL.standardizedFileURL],
         ]
         watchedDirectories = rootsByCategory
 
@@ -249,18 +251,38 @@ public final class EdgeFileWatchCoordinator: ObservableObject {
         }
     }
 
+    private nonisolated static let pinnedDockFilename = "pinned-workbenches.json"
+
     public nonisolated static func classify(
         changedPaths: [String],
         rootsByCategory: [EdgeFileWatchCategory: [URL]]
     ) -> Set<EdgeFileWatchCategory> {
-        var normalizedRoots: [(EdgeFileWatchCategory, String)] = []
+        var directoryRoots: [(EdgeFileWatchCategory, String)] = []
+        var pinnedDockExactPaths: Set<String> = []
+
         for (category, urls) in rootsByCategory {
-            for url in urls {
-                let lexical = normalizePath(url.standardizedFileURL.path)
-                let resolved = normalizePath(url.standardizedFileURL.resolvingSymlinksInPath().path)
-                normalizedRoots.append((category, lexical))
-                if resolved != lexical {
-                    normalizedRoots.append((category, resolved))
+            if category == .pinnedDock {
+                for url in urls {
+                    let standardized = url.standardizedFileURL
+                    let targetFileURL: URL = standardized.lastPathComponent == pinnedDockFilename
+                        ? standardized
+                        : standardized.appendingPathComponent(pinnedDockFilename, isDirectory: false)
+                    pinnedDockExactPaths.insert(normalizePath(targetFileURL.path))
+                    let resolvedParent = targetFileURL.deletingLastPathComponent().resolvingSymlinksInPath()
+                    let resolvedFileURL = resolvedParent.appendingPathComponent(
+                        targetFileURL.lastPathComponent,
+                        isDirectory: false
+                    )
+                    pinnedDockExactPaths.insert(normalizePath(resolvedFileURL.path))
+                }
+            } else {
+                for url in urls {
+                    let lexical = normalizePath(url.standardizedFileURL.path)
+                    let resolved = normalizePath(url.standardizedFileURL.resolvingSymlinksInPath().path)
+                    directoryRoots.append((category, lexical))
+                    if resolved != lexical {
+                        directoryRoots.append((category, resolved))
+                    }
                 }
             }
         }
@@ -268,7 +290,10 @@ public final class EdgeFileWatchCoordinator: ObservableObject {
         var matched: Set<EdgeFileWatchCategory> = []
         for rawPath in changedPaths {
             let normalized = normalizePath(rawPath)
-            for (category, root) in normalizedRoots {
+            if pinnedDockExactPaths.contains(normalized) {
+                matched.insert(.pinnedDock)
+            }
+            for (category, root) in directoryRoots {
                 if normalized == root || normalized.hasPrefix(root + "/") {
                     matched.insert(category)
                 }

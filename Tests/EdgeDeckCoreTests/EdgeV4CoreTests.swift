@@ -526,4 +526,142 @@ final class EdgeV4CoreTests: XCTestCase {
         let scriptContents = try String(contentsOf: commandURL, encoding: .utf8)
         XCTAssertTrue(scriptContents.contains(binURL.path))
     }
+
+    // MARK: - 5. v0.5 Reorder / Collapse / Handoff / Watch / Dedup / ShareX
+
+    private func pref(_ id: String, pinned: Bool, order: Int, policy: EdgeWidgetExpandPolicy = .hover) -> EdgeWidgetFocusItemPreference {
+        EdgeWidgetFocusItemPreference(id: id, isPinned: pinned, expandPolicy: policy, sortOrder: order)
+    }
+
+    func testWidgetReorderIntraAndCrossPartitionAndCollapseAll() {
+        let ids = ["p0", "p1", "u0", "u1"]
+        let prefs = [
+            "p0": pref("p0", pinned: true, order: 0, policy: .pinnedOpen),
+            "p1": pref("p1", pinned: true, order: 1, policy: .pinnedOpen),
+            "u0": pref("u0", pinned: false, order: 0),
+            "u1": pref("u1", pinned: false, order: 1),
+        ]
+
+        let intra = EdgeWidgetOrdering.reorder(draggedID: "p1", beforeTargetID: "p0", allIDs: ids, preferences: prefs)
+        XCTAssertEqual(EdgeWidgetOrdering.orderedIDs(allIDs: ids, preferences: intra), ["p1", "p0", "u0", "u1"])
+        XCTAssertTrue(intra["p1"]!.isPinned)
+
+        let cross = EdgeWidgetOrdering.reorder(draggedID: "u1", beforeTargetID: "p0", allIDs: ids, preferences: prefs, allowCrossPartition: true)
+        XCTAssertTrue(cross["u1"]!.isPinned)
+        XCTAssertEqual(EdgeWidgetOrdering.orderedIDs(allIDs: ids, preferences: cross).first, "u1")
+
+        let denied = EdgeWidgetOrdering.reorder(draggedID: "u1", beforeTargetID: "p0", allIDs: ids, preferences: prefs, allowCrossPartition: false)
+        XCTAssertEqual(denied, prefs)
+
+        let collapsedAll = EdgeWidgetOrdering.collapseAll(allIDs: ids, preferences: prefs)
+        XCTAssertTrue(collapsedAll.values.allSatisfy { $0.expandPolicy == .hover })
+
+        let keepPinned = EdgeWidgetOrdering.collapseAll(allIDs: ids, preferences: prefs, keepPinnedOpen: true)
+        XCTAssertEqual(keepPinned["p0"]?.expandPolicy, .pinnedOpen)
+        XCTAssertEqual(keepPinned["u0"]?.expandPolicy, .hover)
+    }
+
+    @MainActor func testPinnedHandoffCodableBackwardCompatAndPythonCLIInterop() throws {
+        let meta = EdgePinnedHandoffMetadata(
+            sourceAgent: "codex", sessionID: "s1", projectName: "demo", projectPath: "/tmp/demo",
+            handedOffAt: Date(timeIntervalSince1970: 1_700_000_000), summaryNote: "note"
+        )
+        let item = EdgePinnedItem(kind: .webURL, title: "T", target: "https://example.com", side: .left, handoff: meta)
+        let enc = JSONEncoder()
+        let decoded = try JSONDecoder().decode(EdgePinnedItem.self, from: try enc.encode(item))
+        XCTAssertEqual(decoded.handoff, meta)
+
+        // Backward compatible: strip `handoff` key.
+        var obj = try XCTUnwrap(JSONSerialization.jsonObject(with: try enc.encode(item)) as? [String: Any])
+        obj.removeValue(forKey: "handoff")
+        let legacy = try JSONDecoder().decode(EdgePinnedItem.self, from: try JSONSerialization.data(withJSONObject: obj))
+        XCTAssertNil(legacy.handoff)
+        XCTAssertEqual(legacy.target, "https://example.com")
+
+        // Python CLI -> Swift store interop.
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let script = repoRoot.appendingPathComponent("skills/edgedeck/scripts/edgedeck-handoff.py")
+        let storeDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("EdgeDeckPyInterop-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: storeDir) }
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        proc.arguments = ["python3", "-B", script.path, "pin", "https://example.com/work",
+                          "--store-dir", storeDir.path, "--agent", "codex", "--session", "sess-42",
+                          "--project", "demo", "--note", "hello", "--side", "left"]
+        var env = ProcessInfo.processInfo.environment
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        proc.environment = env
+        let out = Pipe()
+        proc.standardOutput = out
+        proc.standardError = out
+        try proc.run()
+        proc.waitUntilExit()
+        XCTAssertEqual(proc.terminationStatus, 0, String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "")
+
+        let storeFile = storeDir.appendingPathComponent("pinned-workbenches.json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: storeFile.path))
+        let store = EdgePinnedDockStore(
+            fileURL: storeFile,
+            linksDirectoryURL: storeDir.appendingPathComponent("PinnedLinks", isDirectory: true)
+        )
+        let pinned = try XCTUnwrap(store.items.first { $0.target.contains("example.com/work") })
+        XCTAssertEqual(pinned.side, .left)
+        XCTAssertEqual(pinned.handoff?.sourceAgent, "codex")
+        XCTAssertEqual(pinned.handoff?.sessionID, "sess-42")
+        XCTAssertEqual(pinned.handoff?.projectName, "demo")
+        XCTAssertEqual(pinned.handoff?.summaryNote, "hello")
+    }
+
+    func testFileWatchClassifyPinnedDockStrictMatch() {
+        let base = URL(fileURLWithPath: "/tmp/EdgeDeckWatchBase", isDirectory: true)
+        let roots: [EdgeFileWatchCategory: [URL]] = [
+            .pinnedDock: [base],
+            .extensions: [base.appendingPathComponent("Extensions", isDirectory: true)],
+            .skins: [base.appendingPathComponent("Skins", isDirectory: true)],
+        ]
+        XCTAssertEqual(
+            EdgeFileWatchCoordinator.classify(changedPaths: [base.appendingPathComponent("pinned-workbenches.json").path], rootsByCategory: roots),
+            [.pinnedDock]
+        )
+        let ext = EdgeFileWatchCoordinator.classify(changedPaths: [base.appendingPathComponent("Extensions/foo/manifest.json").path], rootsByCategory: roots)
+        XCTAssertFalse(ext.contains(.pinnedDock))
+        let skin = EdgeFileWatchCoordinator.classify(changedPaths: [base.appendingPathComponent("Skins/x/skin.json").path], rootsByCategory: roots)
+        XCTAssertFalse(skin.contains(.pinnedDock))
+        let other = EdgeFileWatchCoordinator.classify(changedPaths: [base.appendingPathComponent("Extensions/pinned-workbenches.json").path], rootsByCategory: roots)
+        XCTAssertFalse(other.contains(.pinnedDock))
+    }
+
+    func testDockDeduplicatorCanonicalPathMatchingLeftApplicationsOnly() {
+        let left = EdgePinnedItem(kind: .application, title: "Safari", target: "/Applications/Safari.app", side: .left)
+        let right = EdgePinnedItem(kind: .application, title: "Notes", target: "/Applications/Notes.app", side: .right)
+        let web = EdgePinnedItem(kind: .webURL, title: "Web", target: "https://example.com", side: .left)
+        let dock = [
+            EdgeDiscoveredDockApp(id: "1", name: "Safari", appPath: "/Applications/./Safari.app/"),
+            EdgeDiscoveredDockApp(id: "2", name: "Notes", appPath: "/Applications/Notes.app"),
+            EdgeDiscoveredDockApp(id: "3", name: "Mail", appPath: "/Applications/Mail.app"),
+        ]
+        let dups = EdgeDockDeduplicator.duplicateDockApps(pinnedLeftApps: [left, right, web], dockApps: dock)
+        XCTAssertEqual(dups.map(\.name), ["Safari"])
+        XCTAssertTrue(EdgeDockDeduplicator.duplicateDockApps(pinnedLeftApps: [], dockApps: dock).isEmpty)
+    }
+
+    @MainActor func testShareXScreenshotTogglesPersist() throws {
+        let suite = "com.edgedeck.v5.sharex.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let first = EdgeDeckPreferences(defaults: defaults)
+        XCTAssertTrue(first.autoCopyNewScreenshotToClipboard)
+        XCTAssertTrue(first.autoRevealDrawerOnNewScreenshot)
+        first.autoCopyNewScreenshotToClipboard = false
+        first.autoRevealDrawerOnNewScreenshot = false
+
+        let second = EdgeDeckPreferences(defaults: defaults)
+        XCTAssertFalse(second.autoCopyNewScreenshotToClipboard)
+        XCTAssertFalse(second.autoRevealDrawerOnNewScreenshot)
+    }
 }

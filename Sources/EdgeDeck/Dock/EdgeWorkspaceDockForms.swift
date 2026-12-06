@@ -19,6 +19,7 @@ public struct EdgeAIAgentCollectorView: View {
 
     @State private var discoveredApps: [EdgeDiscoveredAIApp]
     @State private var detectedCLIs: [EdgeDetectedCLIAgent]
+    @State private var dockApps: [EdgeDiscoveredDockApp]
     @State private var hasLoaded: Bool
     @State private var didJustCollectAll: Bool = false
 
@@ -53,7 +54,8 @@ public struct EdgeAIAgentCollectorView: View {
         self.publicAIOnly = publicAIOnly
         self.onStatusNotice = onStatusNotice
         self.onDone = onDone
-        let dockPaths = Set(EdgeLocalDiscovery.discoverDockApps().map(\.appPath))
+        let discoveredDockApps = EdgeLocalDiscovery.discoverDockApps()
+        let dockPaths = Set(discoveredDockApps.map(\.appPath))
         let initialApps = Self.filterDiscoveredApps(
             EdgeLocalDiscovery.discoverLocalAIApps(
                 dockAppPaths: dockPaths,
@@ -64,6 +66,7 @@ public struct EdgeAIAgentCollectorView: View {
         )
         self._discoveredApps = State(initialValue: initialApps)
         self._detectedCLIs = State(initialValue: publicAIOnly ? [] : EdgeAgentTaskBriefGenerator.detectInstalledAgents())
+        self._dockApps = State(initialValue: discoveredDockApps)
         self._hasLoaded = State(initialValue: true)
     }
 
@@ -275,6 +278,15 @@ public struct EdgeAIAgentCollectorView: View {
                         .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
                     }
                 }
+
+                EdgeDockDeduplicateActionStrip(
+                    pinnedLeftApps: pinnedStore.items(for: .left),
+                    dockApps: dockApps,
+                    onRefreshDockApps: {
+                        reloadDiscoveredApps(manual: false)
+                    },
+                    onStatusNotice: onStatusNotice
+                )
             }
         }
     }
@@ -408,7 +420,9 @@ public struct EdgeAIAgentCollectorView: View {
 
     private func reloadDiscoveredApps(manual: Bool) {
         hasLoaded = true
-        let dockPaths = Set(EdgeLocalDiscovery.discoverDockApps().map(\.appPath))
+        let latestDockApps = EdgeLocalDiscovery.discoverDockApps()
+        dockApps = latestDockApps
+        let dockPaths = Set(latestDockApps.map(\.appPath))
         let found = Self.filterDiscoveredApps(
             EdgeLocalDiscovery.discoverLocalAIApps(
                 dockAppPaths: dockPaths,
@@ -569,6 +583,229 @@ public struct EdgeAIAgentCollectorView: View {
     }
 }
 
+// MARK: - macOS Dock Deduplication & Backup Restore Strip
+
+internal struct EdgeDockDeduplicateActionStrip: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.edgeAppearanceMode) private var appearanceMode
+    @Environment(\.edgeActiveSkin) private var activeSkin
+
+    let pinnedLeftApps: [EdgePinnedItem]
+    let dockApps: [EdgeDiscoveredDockApp]
+    let onRefreshDockApps: () -> Void
+    let onStatusNotice: ((String) -> Void)?
+
+    @State private var showConfirmation: Bool = false
+    @State private var isWorking: Bool = false
+    @State private var latestBackupURL: URL? = nil
+    @State private var localNotice: String? = nil
+    @State private var localNoticeIsError: Bool = false
+
+    private var backupDirectory: URL {
+        EdgeAppPaths.shared.baseURL.appendingPathComponent("Backups", isDirectory: true)
+    }
+
+    private var duplicateDockApps: [EdgeDiscoveredDockApp] {
+        EdgeDockDeduplicator.duplicateDockApps(
+            pinnedLeftApps: pinnedLeftApps,
+            dockApps: dockApps
+        )
+    }
+
+    var body: some View {
+        let tokens = EdgeChromePalette.tokens(for: appearanceMode, activeSkin: activeSkin, colorScheme: colorScheme)
+        let warningColor = EdgeChromePalette.toneColor("warning", for: tokens)
+        let errorColor = EdgeChromePalette.toneColor("error", for: tokens)
+        let okColor = EdgeChromePalette.toneColor("ok", for: tokens)
+        let duplicates = duplicateDockApps
+
+        VStack(alignment: .leading, spacing: 6) {
+            if !duplicates.isEmpty || latestBackupURL != nil {
+                Divider()
+                    .overlay(tokens.hairline)
+                    .padding(.vertical, 2)
+            }
+
+            if !duplicates.isEmpty && !showConfirmation {
+                Button {
+                    localNotice = nil
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        showConfirmation = true
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "dock.arrow.down.rectangle")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text("一键精简底部 Dock（\(duplicates.count) 款重复）")
+                            .lineLimit(1)
+                    }
+                }
+                .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
+                .disabled(isWorking)
+                .help("将已收纳至左侧甲板的应用从 macOS 底部 Dock 安全移出（自动保留恢复备份）")
+                .accessibilityIdentifier("edgedeck.dock.deduplicate.trigger")
+            }
+
+            if showConfirmation && !duplicates.isEmpty {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(alignment: .top, spacing: 5) {
+                        Image(systemName: "exclamationmark.shield.fill")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(warningColor)
+                            .padding(.top, 1)
+                        VStack(alignment: .leading, spacing: 2.5) {
+                            Text("确认从 macOS 底部 Dock 移出以下 \(duplicates.count) 款已收纳应用？")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(tokens.primaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(duplicates.map(\.name).joined(separator: "、"))
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(tokens.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text("操作前会自动备份当前 Dock 配置，仅移除底部图标，绝不删除任何 App。")
+                                .font(.system(size: 10))
+                                .foregroundStyle(tokens.tertiaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        Button(isWorking ? "正在精简..." : "确认移出底部 Dock") {
+                            performDeduplicate(duplicates)
+                        }
+                        .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
+                        .disabled(isWorking)
+                        .accessibilityIdentifier("edgedeck.dock.deduplicate.confirm")
+
+                        Button("取消") {
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                showConfirmation = false
+                            }
+                        }
+                        .buttonStyle(EdgeTextActionButtonStyle())
+                        .disabled(isWorking)
+                        .accessibilityIdentifier("edgedeck.dock.deduplicate.cancel")
+
+                        Spacer(minLength: 0)
+                    }
+                }
+                .padding(9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(warningColor.opacity(tokens.isDark ? 0.14 : 0.09))
+                )
+            }
+
+            if let backupURL = latestBackupURL {
+                HStack(spacing: 6) {
+                    Button {
+                        performRestore(from: backupURL)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.uturn.backward.circle")
+                                .font(.system(size: 10.5, weight: .medium))
+                            Text("恢复上次 Dock 备份")
+                                .lineLimit(1)
+                        }
+                    }
+                    .buttonStyle(EdgeTextActionButtonStyle())
+                    .disabled(isWorking)
+                    .help("从最近一次备份恢复 macOS 底部程序坞：\(backupURL.lastPathComponent)")
+                    .accessibilityIdentifier("edgedeck.dock.deduplicate.restore")
+
+                    Spacer(minLength: 0)
+                }
+            }
+
+            if let localNotice, !localNotice.isEmpty {
+                Text(localNotice)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(localNoticeIsError ? errorColor : okColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onAppear {
+            refreshBackupAvailability()
+        }
+        .onChange(of: dockApps) { _ in
+            refreshBackupAvailability()
+            if duplicateDockApps.isEmpty {
+                showConfirmation = false
+            }
+        }
+    }
+
+    private func refreshBackupAvailability() {
+        latestBackupURL = EdgeDockDeduplicator.latestBackupURL(in: backupDirectory)
+    }
+
+    private func performDeduplicate(_ targets: [EdgeDiscoveredDockApp]) {
+        guard !isWorking else { return }
+        let pathsToRemove = Set(targets.map(\.appPath))
+        let backupDir = backupDirectory
+        isWorking = true
+        localNotice = nil
+
+        Task { @MainActor in
+            do {
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try EdgeDockDeduplicator.deduplicateDockApps(
+                        removingPaths: pathsToRemove,
+                        backupDirectory: backupDir,
+                        restartDock: true
+                    )
+                }.value
+                isWorking = false
+                showConfirmation = false
+                refreshBackupAvailability()
+                onRefreshDockApps()
+                let message = result.removedCount > 0
+                    ? "已从底部 Dock 移出 \(result.removedCount) 款重复应用（已自动备份）"
+                    : "底部 Dock 无需移出重复应用"
+                localNoticeIsError = false
+                localNotice = message
+                onStatusNotice?(message)
+            } catch {
+                isWorking = false
+                refreshBackupAvailability()
+                let message = "精简底部 Dock 失败：\(error.localizedDescription)"
+                localNoticeIsError = true
+                localNotice = message
+                onStatusNotice?(message)
+            }
+        }
+    }
+
+    private func performRestore(from backupURL: URL) {
+        guard !isWorking else { return }
+        isWorking = true
+        localNotice = nil
+
+        Task { @MainActor in
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try EdgeDockDeduplicator.restoreBackup(from: backupURL, restartDock: true)
+                }.value
+                isWorking = false
+                refreshBackupAvailability()
+                onRefreshDockApps()
+                let message = "已恢复上次 macOS 底部 Dock 备份"
+                localNoticeIsError = false
+                localNotice = message
+                onStatusNotice?(message)
+            } catch {
+                isWorking = false
+                refreshBackupAvailability()
+                let message = "恢复 Dock 备份失败：\(error.localizedDescription)"
+                localNoticeIsError = true
+                localNotice = message
+                onStatusNotice?(message)
+            }
+        }
+    }
+}
+
 // MARK: - macOS Dock 1-Click Import Discovery Card
 
 internal struct EdgeDockAppsDiscoveryCard: View {
@@ -576,11 +813,13 @@ internal struct EdgeDockAppsDiscoveryCard: View {
     @Environment(\.edgeAppearanceMode) private var appearanceMode
     @Environment(\.edgeActiveSkin) private var activeSkin
 
+    @ObservedObject var pinnedStore: EdgePinnedDockStore
     let dockApps: [EdgeDiscoveredDockApp]
     @ObservedObject var runningAppsMonitor: EdgeRunningAppsMonitor
     let isPinned: (EdgeDiscoveredDockApp) -> Bool
     let onRefresh: () -> Void
     let onPinApp: (EdgeDiscoveredDockApp) -> Void
+    var onStatusNotice: ((String) -> Void)? = nil
 
     var body: some View {
         let tokens = EdgeChromePalette.tokens(for: appearanceMode, activeSkin: activeSkin, colorScheme: colorScheme)
@@ -681,6 +920,13 @@ internal struct EdgeDockAppsDiscoveryCard: View {
                     }
                     .scrollIndicators(.hidden)
                 }
+
+                EdgeDockDeduplicateActionStrip(
+                    pinnedLeftApps: pinnedStore.items(for: .left),
+                    dockApps: dockApps,
+                    onRefreshDockApps: onRefresh,
+                    onStatusNotice: onStatusNotice
+                )
             }
         }
     }
@@ -825,6 +1071,7 @@ internal struct EdgeWorkspaceInlineAddView: View {
     let onPinAllServices: () -> Void
     let onPinService: (EdgeDiscoveredWebService) -> Void
     let onAddedItem: (String) -> Void
+    var onStatusNotice: ((String) -> Void)? = nil
 
     @State private var draftURL: String = ""
     @State private var draftTitle: String = ""
@@ -847,11 +1094,13 @@ internal struct EdgeWorkspaceInlineAddView: View {
                 }
 
                 EdgeDockAppsDiscoveryCard(
+                    pinnedStore: pinnedStore,
                     dockApps: dockApps,
                     runningAppsMonitor: runningAppsMonitor,
                     isPinned: isDockAppPinned,
                     onRefresh: onRefreshDockApps,
-                    onPinApp: onPinDockApp
+                    onPinApp: onPinDockApp,
+                    onStatusNotice: onStatusNotice
                 )
 
                 EdgeRunningWebServicesDiscoveryCard(

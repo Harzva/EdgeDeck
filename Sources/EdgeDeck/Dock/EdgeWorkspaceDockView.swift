@@ -327,6 +327,20 @@ public struct EdgeWorkspaceDockView: View {
                 triggerDiscoveryIfNeeded()
             }
         }
+        .onChange(of: screenshotStore.highlightedScreenshotID) { highlightedID in
+            if highlightedID != nil && preferences.autoRevealDrawerOnNewScreenshot {
+                withAnimation(.spring(response: 0.24, dampingFraction: 1.0)) {
+                    railMode = .list
+                    selectedTab = .screenshots
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: EdgeDrawerController.didRevealScreenshotsNotification)) { _ in
+            withAnimation(.spring(response: 0.24, dampingFraction: 1.0)) {
+                railMode = .list
+                selectedTab = .screenshots
+            }
+        }
     }
 
     // MARK: - Collapsed Rail Mode (328pt)
@@ -351,10 +365,14 @@ public struct EdgeWorkspaceDockView: View {
                 if selectedTab == .screenshots {
                     EdgeScreenshotShelfView(
                         store: screenshotStore,
+                        preferences: preferences,
                         onAuthorizedFolderChanged: onScreenshotFolderChanged,
                         onDropCompleted: {
                             isLocalSwiftUIDropTargeted = false
                             onDropTargetChanged(false)
+                        },
+                        onRouteNonImageDrop: { urls in
+                            handleNonImageDropFromScreenshotShelf(urls)
                         }
                     )
                     .padding(.horizontal, 12)
@@ -402,6 +420,9 @@ public struct EdgeWorkspaceDockView: View {
                     onPinService: pinWebService(_:),
                     onAddedItem: { notice in
                         railMode = .list
+                        flashStatus(notice)
+                    },
+                    onStatusNotice: { notice in
                         flashStatus(notice)
                     }
                 )
@@ -553,30 +574,58 @@ public struct EdgeWorkspaceDockView: View {
     private var swivoraFilterPills: some View {
         HStack(spacing: 5) {
             ForEach(Self.orderedFilterTabs, id: \.self) { tab in
-                let isSelected = selectedTab == tab
-                Button {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 1.0)) {
-                        selectedTab = tab
-                    }
-                } label: {
-                    Text(tab.title)
-                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(
-                            isSelected
-                                ? tokens.activePillText
-                                : tokens.primaryText.opacity(0.84)
-                        )
-                        .padding(.horizontal, 10)
-                        .frame(height: 27)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(isSelected ? tokens.activePillFill : tokens.inactivePillFill)
-                        )
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(tab == .screenshots ? "edgedeck.dock.tab.screenshots" : "edgedeck.dock.tab.\(tab.title)")
+                filterPillView(for: tab)
             }
             Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private func filterPillView(for tab: DockFilterTab) -> some View {
+        let isSelected = selectedTab == tab
+        let pillButton = Button {
+            withAnimation(.spring(response: 0.24, dampingFraction: 1.0)) {
+                selectedTab = tab
+            }
+        } label: {
+            Text(tab.title)
+                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(
+                    isSelected
+                        ? tokens.activePillText
+                        : tokens.primaryText.opacity(0.84)
+                )
+                .padding(.horizontal, 10)
+                .frame(height: 27)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(isSelected ? tokens.activePillFill : tokens.inactivePillFill)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(tab == .screenshots ? "edgedeck.dock.tab.screenshots" : "edgedeck.dock.tab.\(tab.title)")
+
+        if tab == .screenshots {
+            pillButton.contextMenu {
+                Toggle(
+                    "截图后自动复制到剪贴板",
+                    isOn: $preferences.autoCopyNewScreenshotToClipboard
+                )
+                Toggle(
+                    "截图后自动弹出左侧栏",
+                    isOn: $preferences.autoRevealDrawerOnNewScreenshot
+                )
+                Divider()
+                Button("手动抓剪贴板") {
+                    captureClipboardScreenshotFromPill()
+                }
+                Button("打开暂存目录") {
+                    try? screenshotStore.paths.ensureCoreDirectories()
+                    NSWorkspace.shared.open(screenshotStore.paths.screenshotsStagingDirectory)
+                }
+            }
+        } else {
+            pillButton
         }
     }
 
@@ -865,11 +914,13 @@ public struct EdgeWorkspaceDockView: View {
 
             if isUnfilteredEmpty {
                 EdgeDockAppsDiscoveryCard(
+                    pinnedStore: pinnedStore,
                     dockApps: dockApps,
                     runningAppsMonitor: runningAppsMonitor,
                     isPinned: isDockAppPinned(_:),
                     onRefresh: { loadDockApps(force: true) },
-                    onPinApp: pinDockApp(_:)
+                    onPinApp: pinDockApp(_:),
+                    onStatusNotice: { notice in flashStatus(notice) }
                 )
                 EdgeRunningWebServicesDiscoveryCard(
                     discoveredServices: discoveredServices,
@@ -969,6 +1020,12 @@ public struct EdgeWorkspaceDockView: View {
             onCopySymlinkPath: { symlinkPath in
                 copyText(symlinkPath, notice: "已复制软链路径")
             },
+            onCopyHandoffSessionID: { sessionID in
+                copyText(sessionID, notice: "已复制来源会话 ID")
+            },
+            onOpenHandoffProject: { projectPath in
+                openHandoffProject(at: projectPath)
+            },
             onEdit: {
                 beginEditFlow(for: item)
                 if activeItemID != nil {
@@ -1002,6 +1059,88 @@ public struct EdgeWorkspaceDockView: View {
     private func beginEditFlow(for item: EdgePinnedItem) {
         withAnimation(.spring(response: 0.26, dampingFraction: 1.0)) {
             railMode = .edit(item.id)
+        }
+    }
+
+    private func handleNonImageDropFromScreenshotShelf(_ urls: [URL]) {
+        var pinnedItems: [EdgePinnedItem] = []
+        for url in urls {
+            let created: EdgePinnedItem?
+            if url.isFileURL {
+                created = try? pinnedStore.pin(fileURL: url, side: side)
+            } else {
+                created = try? pinnedStore.pin(urlString: url.absoluteString, side: side)
+            }
+            if let created {
+                pinnedItems.append(created)
+            }
+        }
+
+        guard let first = pinnedItems.first else {
+            flashStatus("未能识别拖入的非图片文件")
+            return
+        }
+
+        let classifiedFilter: EdgePinnedFilter = {
+            switch first.kind {
+            case .webURL, .localHTML:
+                return .web
+            case .application, .cliAgent:
+                return .apps
+            case .fileLink, .folderLink:
+                return .files
+            case .textSnippet:
+                return .all
+            }
+        }()
+        let classifiedGroup = first.resolvedGroup
+
+        withAnimation(.spring(response: 0.24, dampingFraction: 1.0)) {
+            railMode = .list
+            selectedTab = .pinned(classifiedFilter)
+        }
+
+        if pinnedItems.count == 1 {
+            flashStatus("已自动归类到「\(classifiedGroup.displayName)」：\(first.title)")
+        } else {
+            flashStatus("已自动归类到「\(classifiedGroup.displayName)」：\(first.title) 等 \(pinnedItems.count) 项")
+        }
+    }
+
+    private func captureClipboardScreenshotFromPill() {
+        do {
+            let item = try screenshotStore.captureFromPasteboard()
+            withAnimation(.spring(response: 0.24, dampingFraction: 1.0)) {
+                railMode = .list
+                selectedTab = .screenshots
+            }
+            flashStatus("已暂存剪贴板截图：\(item.filename)")
+        } catch let error as EdgeScreenshotError {
+            switch error {
+            case .clipboardConcealed:
+                flashStatus("已跳过密码管理器或临时隐私剪贴板内容")
+            case .clipboardNoImage:
+                flashStatus("剪贴板中当前没有图片或图片文件")
+            default:
+                flashStatus(error.localizedDescription)
+            }
+        } catch {
+            flashStatus(error.localizedDescription)
+        }
+    }
+
+    private func openHandoffProject(at rawPath: String) {
+        let expanded = (rawPath as NSString).expandingTildeInPath
+        let url = URL(fileURLWithPath: expanded).standardizedFileURL
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else {
+            flashStatus("所属工程目录不存在或已移动")
+            return
+        }
+        if isDir.boolValue {
+            NSWorkspace.shared.open(url)
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
         }
     }
 

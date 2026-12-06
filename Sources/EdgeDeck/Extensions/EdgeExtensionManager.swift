@@ -201,8 +201,20 @@ public final class EdgeExtensionManager: ObservableObject {
     @Published public private(set) var items: [EdgeExtensionItem] = []
     @Published public private(set) var loadErrors: [String] = []
     @Published public private(set) var revision: Int = 0
+    @Published public private(set) var isBatchTrusting: Bool = false
     @Published public var lastBannerMessage: String?
     @Published public var lastBannerError: String?
+
+    public var pendingTrustItems: [EdgeExtensionItem] {
+        items.filter { item in
+            switch item.trustStatus {
+            case .untrusted, .pendingReTrust:
+                return true
+            case .trusted:
+                return false
+            }
+        }
+    }
 
     public static let legacyPycacheMigrationKey = "edgedeck.migrated.purgeLegacyPycache.v040"
 
@@ -349,6 +361,56 @@ public final class EdgeExtensionManager: ObservableObject {
         } catch {
             lastBannerError = error.localizedDescription
         }
+    }
+
+    @discardableResult
+    public func trustBatch(_ extensionIDs: [String]) -> Int {
+        guard !isBatchTrusting else { return 0 }
+        var seen: Set<String> = []
+        let orderedUniqueIDs = extensionIDs.filter { seen.insert($0).inserted }
+        guard !orderedUniqueIDs.isEmpty else { return 0 }
+
+        let pendingByID = Dictionary(uniqueKeysWithValues: pendingTrustItems.map { ($0.id, $0) })
+        isBatchTrusting = true
+        defer { isBatchTrusting = false }
+
+        var trustedIDs: [String] = []
+        var errors: [String] = []
+
+        for extensionID in orderedUniqueIDs {
+            guard let pendingItem = pendingByID[extensionID] else { continue }
+            let descriptor = catalog.descriptor(for: extensionID) ?? pendingItem.descriptor
+            do {
+                switch pendingItem.trustStatus {
+                case .pendingReTrust:
+                    try trustStore.retrust(descriptor, purgeBytecodeCaches: true)
+                case .untrusted:
+                    try trustStore.trust(descriptor)
+                case .trusted:
+                    continue
+                }
+                trustedIDs.append(extensionID)
+            } catch {
+                errors.append("\(descriptor.manifest.name)：\(error.localizedDescription)")
+            }
+        }
+
+        if !trustedIDs.isEmpty {
+            reload()
+            lastBannerMessage = "已批量信任并启用 \(trustedIDs.count) 项扩展"
+            lastBannerError = errors.isEmpty ? nil : errors.joined(separator: "；")
+            let idsToRefresh = trustedIDs
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                for id in idsToRefresh {
+                    await self.refreshCard(extensionID: id)
+                }
+            }
+        } else if !errors.isEmpty {
+            lastBannerError = errors.joined(separator: "；")
+        }
+
+        return trustedIDs.count
     }
 
     public func revoke(_ extensionID: String) {

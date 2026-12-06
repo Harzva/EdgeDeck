@@ -1,6 +1,7 @@
 import AppKit
 import EdgeDeckCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 public struct EdgeDrawerDragCallbacks {
     public let onDragBegan: @MainActor () -> Void
@@ -46,6 +47,11 @@ public struct EdgeDrawerView: View {
     @State private var isDraggingGrip = false
     @State private var assistantNameDraft = ""
     @State private var userNicknameDraft = ""
+    @State private var draggingWidgetID: String?
+    @State private var dropTargetWidgetID: String?
+    @State private var isDropTargetedTail = false
+    @State private var isSelectingTrustItems = false
+    @State private var selectedTrustIDs: Set<String> = []
 
     public init(
         preferences: EdgeDeckPreferences,
@@ -157,6 +163,18 @@ public struct EdgeDrawerView: View {
             if userNicknameDraft != newValue {
                 userNicknameDraft = newValue
             }
+        }
+        .onChange(of: extensionManager.revision) { _ in
+            let currentPending = Set(extensionManager.pendingTrustItems.map(\.id))
+            selectedTrustIDs.formIntersection(currentPending)
+            if currentPending.isEmpty {
+                isSelectingTrustItems = false
+            }
+        }
+        .onDisappear {
+            draggingWidgetID = nil
+            dropTargetWidgetID = nil
+            isDropTargetedTail = false
         }
     }
 
@@ -345,6 +363,10 @@ public struct EdgeDrawerView: View {
                     .padding(.horizontal, isHairline ? 12 : 0)
                     .padding(.bottom, isHairline ? 8 : 2)
 
+                if !extensionManager.pendingTrustItems.isEmpty {
+                    pendingTrustBanner
+                }
+
                 if entries.isEmpty {
                     emptyWidgetsNotice
                         .padding(.horizontal, isHairline ? 12 : 0)
@@ -358,10 +380,32 @@ public struct EdgeDrawerView: View {
                                 orderedIDs: orderedIDs
                             )
                         }
-                    }
-                    .onHover { hovering in
-                        if !hovering {
-                            focusCoordinator.pointerExitedContainer()
+
+                        if draggingWidgetID != nil {
+                            Color.clear
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 16)
+                                .overlay(alignment: .top) {
+                                    if isDropTargetedTail {
+                                        Capsule(style: .continuous)
+                                            .fill(tokens.accent)
+                                            .frame(height: 2)
+                                            .padding(.horizontal, isHairline ? 12 : 4)
+                                            .allowsHitTesting(false)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                                .onDrop(
+                                    of: [.plainText],
+                                    delegate: EdgeWidgetReorderDropDelegate(
+                                        targetID: nil,
+                                        orderedIDs: orderedIDs,
+                                        preferences: preferences,
+                                        draggingWidgetID: $draggingWidgetID,
+                                        dropTargetWidgetID: $dropTargetWidgetID,
+                                        isDropTargetedTail: $isDropTargetedTail
+                                    )
+                                )
                         }
                     }
                 }
@@ -381,10 +425,12 @@ public struct EdgeDrawerView: View {
         orderedIDs: [String]
     ) -> some View {
         let pref = preferences.widgetFocusPreference(for: entry.id)
-        let expanded = focusCoordinator.isExpanded(id: entry.id, preference: pref)
+        let expanded = pref.expandPolicy == .pinnedOpen || focusCoordinator.forcedHoverID == entry.id
         let headerMeta = focusHeaderMetadata(for: entry)
         let canMoveUp = preferences.canMoveWidget(entry.id, delta: -1, allIDs: orderedIDs)
         let canMoveDown = preferences.canMoveWidget(entry.id, delta: 1, allIDs: orderedIDs)
+        let isDropTarget = dropTargetWidgetID == entry.id && draggingWidgetID != entry.id
+        let isDraggingRow = draggingWidgetID == entry.id
 
         return EdgeFocusWidgetRow(
             widgetID: entry.id,
@@ -398,37 +444,11 @@ public struct EdgeDrawerView: View {
             showBottomDivider: true,
             canMoveUp: canMoveUp,
             canMoveDown: canMoveDown,
-            onHoverChange: { hovering in
-                if hovering {
-                    focusCoordinator.pointerEnteredWidget(
-                        id: entry.id,
-                        orderedIDs: orderedIDs,
-                        preferences: preferences.widgetFocusPreferences
-                    )
-                } else {
-                    focusCoordinator.pointerExitedWidget(id: entry.id)
-                }
-            },
             onClickHeader: {
                 let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
-                    if pref.expandPolicy == .pinnedOpen {
-                        preferences.setWidgetExpandPolicy(entry.id, policy: .hover)
-                        focusCoordinator.resetImmediately()
-                    } else {
-                        focusCoordinator.toggleClickExpand(
-                            id: entry.id,
-                            orderedIDs: orderedIDs,
-                            preferences: preferences.widgetFocusPreferences
-                        )
-                    }
-                }
-            },
-            onToggleExpandPolicy: {
-                let next: EdgeWidgetExpandPolicy = pref.expandPolicy == .pinnedOpen ? .hover : .pinnedOpen
-                let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
-                    preferences.setWidgetExpandPolicy(entry.id, policy: next)
+                    preferences.setWidgetExpandPolicy(entry.id, policy: expanded ? .hover : .pinnedOpen)
+                    focusCoordinator.resetImmediately()
                 }
             },
             onTogglePin: {
@@ -448,10 +468,210 @@ public struct EdgeDrawerView: View {
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                     preferences.moveWidget(entry.id, delta: 1, allIDs: orderedIDs)
                 }
+            },
+            onCollapseAll: {
+                let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
+                    preferences.collapseAllWidgets(allIDs: orderedIDs, keepPinnedOpen: false)
+                    focusCoordinator.resetImmediately()
+                }
+            },
+            onCollapseUnpinned: {
+                let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
+                    preferences.collapseAllWidgets(allIDs: orderedIDs, keepPinnedOpen: true)
+                    focusCoordinator.resetImmediately()
+                }
             }
         ) { isExpanded in
             focusExpandedBody(for: entry, isExpanded: isExpanded)
         }
+        .overlay(alignment: .top) {
+            if isDropTarget {
+                Capsule(style: .continuous)
+                    .fill(tokens.accent)
+                    .frame(height: 2)
+                    .padding(.horizontal, surfaceStyle == .hairline ? 12 : 4)
+                    .allowsHitTesting(false)
+            }
+        }
+        .opacity(isDraggingRow ? 0.55 : 1.0)
+        .onDrag {
+            draggingWidgetID = entry.id
+            return NSItemProvider(object: entry.id as NSString)
+        }
+        .onDrop(
+            of: [.plainText],
+            delegate: EdgeWidgetReorderDropDelegate(
+                targetID: entry.id,
+                orderedIDs: orderedIDs,
+                preferences: preferences,
+                draggingWidgetID: $draggingWidgetID,
+                dropTargetWidgetID: $dropTargetWidgetID,
+                isDropTargetedTail: $isDropTargetedTail
+            )
+        )
+    }
+
+    private var pendingTrustBanner: some View {
+        let tokens = self.tokens
+        let pendingItems = extensionManager.pendingTrustItems
+        let pendingIDs = pendingItems.map(\.id)
+        let pendingSet = Set(pendingIDs)
+        let validSelectedIDs = selectedTrustIDs.intersection(pendingSet)
+        let allSelected = !pendingIDs.isEmpty && validSelectedIDs.count == pendingIDs.count
+        let warnColor = EdgeChromePalette.toneColor("warn", for: tokens)
+        let errorColor = EdgeChromePalette.toneColor("error", for: tokens)
+        let isHairline = surfaceStyle == .hairline
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "shield.lefthalf.filled")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(warnColor)
+
+                Text("有 \(pendingItems.count) 项扩展待确认信任")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(tokens.primaryText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.9)
+
+                Spacer(minLength: 4)
+
+                Button(isSelectingTrustItems ? "收起勾选" : "勾选信任") {
+                    let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                        if !isSelectingTrustItems {
+                            let existing = selectedTrustIDs.intersection(pendingSet)
+                            selectedTrustIDs = existing.isEmpty ? pendingSet : existing
+                        }
+                        isSelectingTrustItems.toggle()
+                    }
+                }
+                .buttonStyle(EdgeTextActionButtonStyle())
+                .disabled(extensionManager.isBatchTrusting)
+                .accessibilityIdentifier("edgedeck.drawer.pendingTrust.toggleSelect")
+
+                Button("全部信任") {
+                    _ = extensionManager.trustBatch(pendingIDs)
+                    selectedTrustIDs.removeAll()
+                    isSelectingTrustItems = false
+                }
+                .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
+                .disabled(extensionManager.isBatchTrusting)
+                .accessibilityIdentifier("edgedeck.drawer.pendingTrust.trustAll")
+            }
+
+            if isSelectingTrustItems {
+                Rectangle()
+                    .fill(tokens.effectiveHairline)
+                    .frame(height: 0.75)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(pendingItems) { item in
+                        let isSelected = validSelectedIDs.contains(item.id)
+                        let isCodeChanged: Bool = {
+                            if case .pendingReTrust = item.trustStatus { return true }
+                            return false
+                        }()
+                        let statusLabel = isCodeChanged ? "代码变更" : "首次信任"
+                        let statusColor = isCodeChanged ? errorColor : warnColor
+                        let fingerprintPrefix = pendingTrustFingerprintPrefix(for: item)
+
+                        Button {
+                            if selectedTrustIDs.contains(item.id) {
+                                selectedTrustIDs.remove(item.id)
+                            } else {
+                                selectedTrustIDs.insert(item.id)
+                            }
+                        } label: {
+                            HStack(spacing: 7) {
+                                Image(systemName: isSelected ? "checkmark.square.fill" : "square")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(isSelected ? tokens.accent : tokens.tertiaryText)
+
+                                Text(item.descriptor.manifest.name)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(tokens.primaryText)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+
+                                Text(statusLabel)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(statusColor)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(
+                                        Capsule(style: .continuous)
+                                            .fill(statusColor.opacity(tokens.isDark ? 0.16 : 0.11))
+                                    )
+                                    .fixedSize()
+
+                                Spacer(minLength: 4)
+
+                                Text(fingerprintPrefix)
+                                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(tokens.tertiaryText)
+                                    .lineLimit(1)
+                            }
+                            .padding(.vertical, 3.5)
+                            .padding(.horizontal, 4)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("edgedeck.drawer.pendingTrust.item.\(item.id)")
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Button(allSelected ? "全不选" : "全选") {
+                        if allSelected {
+                            selectedTrustIDs.removeAll()
+                        } else {
+                            selectedTrustIDs = pendingSet
+                        }
+                    }
+                    .buttonStyle(EdgeTextActionButtonStyle())
+                    .disabled(extensionManager.isBatchTrusting)
+                    .accessibilityIdentifier("edgedeck.drawer.pendingTrust.selectAllToggle")
+
+                    Spacer(minLength: 4)
+
+                    Button("信任所选 (\(validSelectedIDs.count))") {
+                        let orderedSelected = pendingIDs.filter { validSelectedIDs.contains($0) }
+                        _ = extensionManager.trustBatch(orderedSelected)
+                        selectedTrustIDs.subtract(orderedSelected)
+                        if extensionManager.pendingTrustItems.isEmpty {
+                            isSelectingTrustItems = false
+                        }
+                    }
+                    .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
+                    .disabled(validSelectedIDs.isEmpty || extensionManager.isBatchTrusting)
+                    .accessibilityIdentifier("edgedeck.drawer.pendingTrust.trustSelected")
+                }
+            }
+        }
+        .padding(.horizontal, isHairline ? 12 : 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            if isHairline {
+                warnColor.opacity(tokens.isDark ? 0.085 : 0.065)
+            } else {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(warnColor.opacity(tokens.isDark ? 0.11 : 0.085))
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("edgedeck.drawer.pendingTrust.banner")
+    }
+
+    private func pendingTrustFingerprintPrefix(for item: EdgeExtensionItem) -> String {
+        if case let .pendingReTrust(_, currentHash) = item.trustStatus, !currentHash.isEmpty {
+            return String(currentHash.prefix(8))
+        }
+        let base = item.fingerprintSummary.split(separator: "·").first.map(String.init) ?? item.fingerprintSummary
+        return String(base.prefix(8))
     }
 
     private func focusHeaderMetadata(for entry: FocusRailEntry) -> (symbol: String, title: String, metricText: String, metricTone: String?) {
@@ -675,6 +895,9 @@ public struct EdgeDrawerView: View {
     }
 
     private func toggleCustomizing() {
+        draggingWidgetID = nil
+        dropTargetWidgetID = nil
+        isDropTargetedTail = false
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.32, dampingFraction: 1.0)) {
             isCustomizing.toggle()
@@ -1271,6 +1494,74 @@ public struct EdgeDrawerView: View {
                 .padding(.top, 2)
             }
         }
+    }
+}
+
+// MARK: - Native Vertical Widget Drag-and-Drop Reorder Delegate
+
+@MainActor
+private struct EdgeWidgetReorderDropDelegate: DropDelegate {
+    let targetID: String?
+    let orderedIDs: [String]
+    let preferences: EdgeDeckPreferences
+    @Binding var draggingWidgetID: String?
+    @Binding var dropTargetWidgetID: String?
+    @Binding var isDropTargetedTail: Bool
+
+    func validateDrop(info: DropInfo) -> Bool {
+        guard let draggedID = draggingWidgetID else { return false }
+        return orderedIDs.contains(draggedID)
+    }
+
+    func dropEntered(info: DropInfo) {
+        guard let draggedID = draggingWidgetID else { return }
+        if let targetID {
+            isDropTargetedTail = false
+            dropTargetWidgetID = (draggedID != targetID) ? targetID : nil
+        } else {
+            dropTargetWidgetID = nil
+            isDropTargetedTail = true
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        guard draggingWidgetID != nil else { return DropProposal(operation: .forbidden) }
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        if let targetID {
+            if dropTargetWidgetID == targetID {
+                dropTargetWidgetID = nil
+            }
+        } else {
+            isDropTargetedTail = false
+        }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        defer {
+            draggingWidgetID = nil
+            dropTargetWidgetID = nil
+            isDropTargetedTail = false
+        }
+        guard let draggedID = draggingWidgetID,
+              orderedIDs.contains(draggedID) else {
+            return false
+        }
+        if let targetID, draggedID == targetID {
+            return false
+        }
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+            preferences.reorderWidget(
+                draggedID: draggedID,
+                beforeTargetID: targetID,
+                allIDs: orderedIDs,
+                allowCrossPartition: true
+            )
+        }
+        return true
     }
 }
 

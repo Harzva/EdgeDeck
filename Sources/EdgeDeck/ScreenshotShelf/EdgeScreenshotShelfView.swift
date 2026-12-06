@@ -40,14 +40,14 @@ public enum EdgeScreenshotLayout: String, CaseIterable, Identifiable, Sendable {
     public var displayName: String {
         switch self {
         case .grid: return "网格"
-        case .filmstrip: return "胶片"
+        case .filmstrip: return "列表"
         }
     }
 
     public var symbolName: String {
         switch self {
         case .grid: return "square.grid.2x2"
-        case .filmstrip: return "film"
+        case .filmstrip: return "list.bullet"
         }
     }
 }
@@ -180,8 +180,10 @@ public struct EdgeScreenshotShelfView: View {
     @Environment(\.edgeActiveSkin) private var activeSkin
 
     @ObservedObject public var store: EdgeScreenshotShelfStore
+    @ObservedObject public var preferences: EdgeDeckPreferences
     public let onAuthorizedFolderChanged: (@MainActor () -> Void)?
     public let onDropCompleted: (@MainActor () -> Void)?
+    public let onRouteNonImageDrop: (@MainActor ([URL]) -> Void)?
 
     @State private var selectedFilter: EdgeScreenshotFilter
     @State private var layout: EdgeScreenshotLayout
@@ -190,20 +192,24 @@ public struct EdgeScreenshotShelfView: View {
     @State private var feedbackTone: String = "info"
 
     private static let gridColumns: [GridItem] = [
-        GridItem(.flexible(), spacing: 8),
-        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(minimum: 0), spacing: 8),
+        GridItem(.flexible(minimum: 0), spacing: 8),
     ]
 
     public init(
         store: EdgeScreenshotShelfStore = .shared,
+        preferences: EdgeDeckPreferences = .shared,
         initialFilter: EdgeScreenshotFilter = .all,
         initialLayout: EdgeScreenshotLayout = .grid,
         onAuthorizedFolderChanged: (@MainActor () -> Void)? = nil,
-        onDropCompleted: (@MainActor () -> Void)? = nil
+        onDropCompleted: (@MainActor () -> Void)? = nil,
+        onRouteNonImageDrop: (@MainActor ([URL]) -> Void)? = nil
     ) {
         self.store = store
+        self.preferences = preferences
         self.onAuthorizedFolderChanged = onAuthorizedFolderChanged
         self.onDropCompleted = onDropCompleted
+        self.onRouteNonImageDrop = onRouteNonImageDrop
         self._selectedFilter = State(initialValue: initialFilter)
         self._layout = State(initialValue: initialLayout)
     }
@@ -233,8 +239,6 @@ public struct EdgeScreenshotShelfView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             headerActionStrip
-
-            sourceStatusStrip
 
             if store.requiresSystemFolderAuthorization {
                 systemFolderAuthorizationCallout
@@ -297,7 +301,7 @@ public struct EdgeScreenshotShelfView: View {
 
             Spacer(minLength: 4)
 
-            layoutToggleStrip
+            layoutToggleButton
 
             Button {
                 store.refreshNow()
@@ -317,120 +321,69 @@ public struct EdgeScreenshotShelfView: View {
             .buttonStyle(EdgeIconButtonStyle(size: 26))
             .help("在访达中打开截图暂存目录")
             .accessibilityIdentifier("edgedeck.screenshots.openStaging")
+
+            autoActionsMenuButton
         }
     }
 
-    private var layoutToggleStrip: some View {
-        HStack(spacing: 2) {
-            ForEach(EdgeScreenshotLayout.allCases) { option in
-                let isSelected = layout == option
-                Button {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.92)) {
-                        layout = option
-                    }
-                } label: {
-                    HStack(spacing: 3.5) {
-                        Image(systemName: option.symbolName)
-                            .font(.system(size: 10, weight: .semibold))
-                        Text(option.displayName)
-                            .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
-                    }
-                    .foregroundStyle(isSelected ? tokens.primaryText : tokens.secondaryText)
-                    .padding(.horizontal, 7.5)
-                    .padding(.vertical, 4.5)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(isSelected ? tokens.hoverSurface : Color.clear)
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("edgedeck.screenshots.layout.\(option.rawValue)")
+    private var layoutToggleButton: some View {
+        Button {
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.92)) {
+                layout = (layout == .grid) ? .filmstrip : .grid
             }
+        } label: {
+            HStack(spacing: 3.5) {
+                Image(systemName: layout.symbolName)
+                    .font(.system(size: 10, weight: .semibold))
+                Text(layout.displayName)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .foregroundStyle(tokens.primaryText)
+            .padding(.horizontal, 8.5)
+            .padding(.vertical, 5)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(tokens.subtleSurface)
+            )
         }
-        .padding(2)
-        .background(
-            Capsule(style: .continuous)
-                .fill(tokens.subtleSurface)
-        )
+        .buttonStyle(.plain)
+        .help(layout == .grid ? "当前网格视图，点击切换列表视图" : "当前列表视图，点击切换网格视图")
+        .accessibilityIdentifier("edgedeck.screenshots.layout.toggle")
     }
 
-    // MARK: - Source Status Pills
-
-    private struct EdgeScreenshotSourceEntry: Identifiable {
-        let source: EdgeScreenshotSource
-        let url: URL
-        var id: String { "\(source.rawValue)|\(url.path)" }
-    }
-
-    private var sourceStatusStrip: some View {
-        let activeSources = store.activeSourceDirectories().map {
-            EdgeScreenshotSourceEntry(source: $0.0, url: $0.1)
-        }
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 5) {
-                ForEach(activeSources) { entry in
-                    sourcePill(source: entry.source, url: entry.url)
-                }
-            }
-        }
-    }
-
-    private func sourcePill(source: EdgeScreenshotSource, url: URL) -> some View {
-        let label: String = {
-            switch source {
-            case .staging: return "暂存"
-            case .pinned: return "收藏"
-            case .tendedero: return "Tendedero"
-            case .systemNonTCC: return url.lastPathComponent
-            case .authorizedFolder: return url.lastPathComponent
-            }
-        }()
-        let icon: String = {
-            switch source {
-            case .staging: return "tray.and.arrow.down"
-            case .pinned: return "pin.fill"
-            case .tendedero: return "sparkles.rectangle.stack"
-            case .systemNonTCC, .authorizedFolder: return "folder.fill"
-            }
-        }()
-        let count = store.items.filter { $0.source == source }.count
-
-        return HStack(spacing: 4) {
-            Image(systemName: icon)
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(source == .pinned ? tokens.accent : tokens.secondaryText)
-
-            Text(label)
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(tokens.secondaryText)
-                .lineLimit(1)
-
-            if count > 0 {
-                Text("\(count)")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(tokens.tertiaryText)
-            }
-
-            if source == .authorizedFolder {
-                Button {
+    private var autoActionsMenuButton: some View {
+        Menu {
+            Toggle(
+                "截图后自动复制到剪贴板",
+                isOn: $preferences.autoCopyNewScreenshotToClipboard
+            )
+            Toggle(
+                "截图后自动弹出左侧栏并高亮预览",
+                isOn: $preferences.autoRevealDrawerOnNewScreenshot
+            )
+            if store.authorizedFolderURL != nil {
+                Divider()
+                Button("取消关联外部截图目录", role: .destructive) {
                     unlinkAuthorizedFolder()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(tokens.tertiaryText)
                 }
-                .buttonStyle(.plain)
-                .help("取消关联此目录")
             }
+        } label: {
+            Image(systemName: "gearshape")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(tokens.secondaryText)
+                .frame(width: 26, height: 26)
+                .background(
+                    Circle()
+                        .fill(tokens.subtleSurface)
+                )
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(
-            Capsule(style: .continuous)
-                .fill(tokens.subtleSurface)
-        )
-        .help(url.path)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("新截图自动动作设置")
+        .accessibilityIdentifier("edgedeck.screenshots.autoActions")
     }
 
     // MARK: - Zero-TCC System Folder Authorization Callout
@@ -745,28 +698,7 @@ public struct EdgeScreenshotShelfView: View {
     }
 
     private func copyScreenshotToPasteboard(_ item: EdgeScreenshotItem) {
-        let pasteboard = NSPasteboard.general
-        let pbItem = NSPasteboardItem()
-        pbItem.setString(item.url.absoluteString, forType: .fileURL)
-
-        let ext = item.url.pathExtension.lowercased()
-        if ext == "png",
-           let raw = try? Data(contentsOf: item.url),
-           raw.count <= 24 * 1024 * 1024 {
-            pbItem.setData(raw, forType: .png)
-        } else {
-            let options: [CFString: Any] = [kCGImageSourceShouldCache: false]
-            if let source = CGImageSourceCreateWithURL(item.url as CFURL, options as CFDictionary),
-               let cgImage = CGImageSourceCreateImageAtIndex(source, 0, options as CFDictionary) {
-                let rep = NSBitmapImageRep(cgImage: cgImage)
-                if let pngData = rep.representation(using: .png, properties: [:]) {
-                    pbItem.setData(pngData, forType: .png)
-                }
-            }
-        }
-
-        pasteboard.clearContents()
-        pasteboard.writeObjects([pbItem])
+        _ = EdgeScreenshotShelfStore.copyScreenshotToPasteboard(item)
         showFeedback("已复制图片到剪贴板：\(item.filename)", tone: "ok")
     }
 
@@ -803,15 +735,42 @@ public struct EdgeScreenshotShelfView: View {
         let collector = EdgeDroppedURLCollector(expectedCount: matching.count) { urls in
             Task { @MainActor in
                 guard !urls.isEmpty else { return }
-                do {
-                    let staged = try store.stageDroppedImageURLs(urls)
-                    if staged.isEmpty {
+                var imageURLs: [URL] = []
+                var otherURLs: [URL] = []
+                for url in urls {
+                    let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+                    if !isDir && EdgeScreenshotShelfStore.supportedExtensions.contains(url.pathExtension.lowercased()) {
+                        imageURLs.append(url)
+                    } else {
+                        otherURLs.append(url)
+                    }
+                }
+
+                var stagedCount = 0
+                if !imageURLs.isEmpty {
+                    do {
+                        let staged = try store.stageDroppedImageURLs(imageURLs)
+                        stagedCount = staged.count
+                    } catch {
+                        showFeedback(error.localizedDescription, tone: "error")
+                    }
+                }
+
+                if !otherURLs.isEmpty {
+                    if let onRouteNonImageDrop {
+                        onRouteNonImageDrop(otherURLs)
+                        if stagedCount > 0 {
+                            showFeedback("已暂存 \(stagedCount) 张截图，其余文件已自动归类", tone: "ok")
+                        }
+                    } else if stagedCount == 0 {
                         showFeedback("未识别到完整图片文件（支持 PNG / JPG / HEIC / WebP）", tone: "warn")
                     } else {
-                        showFeedback("已暂存 \(staged.count) 张截图", tone: "ok")
+                        showFeedback("已暂存 \(stagedCount) 张截图", tone: "ok")
                     }
-                } catch {
-                    showFeedback(error.localizedDescription, tone: "error")
+                } else if stagedCount > 0 {
+                    showFeedback("已暂存 \(stagedCount) 张截图", tone: "ok")
+                } else {
+                    showFeedback("未识别到完整图片文件（支持 PNG / JPG / HEIC / WebP）", tone: "warn")
                 }
             }
         }
@@ -857,12 +816,22 @@ private struct EdgeScreenshotGridTile: View {
     @State private var thumbnail: NSImage?
     @State private var isHovered: Bool = false
 
+    private var isHighlighted: Bool {
+        store.highlightedScreenshotID == item.id
+    }
+
     var body: some View {
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let highlightColor = EdgeLiveRunningDot.emeraldColor(isDark: tokens.isDark)
+
         VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .topLeading) {
-                thumbnailSurface
-                    .frame(height: 86)
-                    .frame(maxWidth: .infinity)
+                Color.clear
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 86, maxHeight: 86)
+                    .overlay {
+                        thumbnailSurface
+                    }
+                    .clipped()
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .onTapGesture {
@@ -891,6 +860,26 @@ private struct EdgeScreenshotGridTile: View {
                 }
                 .padding(5)
                 .allowsHitTesting(false)
+            }
+            .overlay(alignment: .bottomLeading) {
+                if isHighlighted {
+                    Text("新截图")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(highlightColor)
+                        )
+                        .padding(5)
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .scale(scale: 0.85).combined(with: .opacity)
+                        )
+                        .allowsHitTesting(false)
+                }
             }
 
             VStack(alignment: .leading, spacing: 2) {
@@ -921,6 +910,7 @@ private struct EdgeScreenshotGridTile: View {
             }
             .padding(.horizontal, 2)
         }
+        .frame(minWidth: 0, maxWidth: .infinity)
         .padding(7)
         .background(
             RoundedRectangle(cornerRadius: 13, style: .continuous)
@@ -938,10 +928,24 @@ private struct EdgeScreenshotGridTile: View {
         .overlay(
             RoundedRectangle(cornerRadius: 13, style: .continuous)
                 .strokeBorder(
-                    isHovered ? tokens.accent.opacity(0.38) : tokens.cardStrokeTop,
-                    lineWidth: 0.75
+                    isHighlighted
+                        ? highlightColor
+                        : (isHovered ? tokens.accent.opacity(0.38) : tokens.cardStrokeTop),
+                    lineWidth: isHighlighted ? 2.0 : 0.75
                 )
                 .allowsHitTesting(false)
+        )
+        .shadow(
+            color: isHighlighted ? highlightColor.opacity(tokens.isDark ? 0.42 : 0.28) : .clear,
+            radius: isHighlighted ? 8 : 0,
+            y: 0
+        )
+        .scaleEffect(isHighlighted && !reduceMotion ? 1.03 : 1.0)
+        .animation(
+            reduceMotion
+                ? .easeOut(duration: 0.14)
+                : .spring(response: 0.32, dampingFraction: 0.72),
+            value: isHighlighted
         )
         .onHover { isHovered = $0 }
         .onDrag {
@@ -1039,30 +1043,39 @@ private struct EdgeScreenshotFilmstripCard: View {
     @State private var thumbnail: NSImage?
     @State private var isHovered: Bool = false
 
+    private var isHighlighted: Bool {
+        store.highlightedScreenshotID == item.id
+    }
+
     var body: some View {
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let highlightColor = EdgeLiveRunningDot.emeraldColor(isDark: tokens.isDark)
+
         HStack(spacing: 10) {
             ZStack(alignment: .topLeading) {
-                Group {
-                    if let thumbnail {
-                        Image(nsImage: thumbnail)
-                            .resizable()
-                            .interpolation(.high)
-                            .aspectRatio(contentMode: .fill)
-                    } else {
-                        ZStack {
-                            tokens.subtleSurface
-                            Image(systemName: "photo")
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(tokens.tertiaryText)
+                Color.clear
+                    .frame(width: 82, height: 56)
+                    .overlay {
+                        if let thumbnail {
+                            Image(nsImage: thumbnail)
+                                .resizable()
+                                .interpolation(.high)
+                                .aspectRatio(contentMode: .fill)
+                        } else {
+                            ZStack {
+                                tokens.subtleSurface
+                                Image(systemName: "photo")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(tokens.tertiaryText)
+                            }
                         }
                     }
-                }
-                .frame(width: 82, height: 56)
-                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .onTapGesture {
-                    onQuickLook()
-                }
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .onTapGesture {
+                        onQuickLook()
+                    }
 
                 if item.isPinned {
                     Image(systemName: "pin.fill")
@@ -1071,6 +1084,26 @@ private struct EdgeScreenshotFilmstripCard: View {
                         .padding(3.5)
                         .background(Circle().fill(tokens.accent))
                         .padding(4)
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if isHighlighted {
+                    Text("新截图")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(highlightColor)
+                        )
+                        .padding(4)
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .scale(scale: 0.85).combined(with: .opacity)
+                        )
                         .allowsHitTesting(false)
                 }
             }
@@ -1145,10 +1178,24 @@ private struct EdgeScreenshotFilmstripCard: View {
         .overlay(
             RoundedRectangle(cornerRadius: 13, style: .continuous)
                 .strokeBorder(
-                    isHovered ? tokens.accent.opacity(0.38) : tokens.cardStrokeTop,
-                    lineWidth: 0.75
+                    isHighlighted
+                        ? highlightColor
+                        : (isHovered ? tokens.accent.opacity(0.38) : tokens.cardStrokeTop),
+                    lineWidth: isHighlighted ? 2.0 : 0.75
                 )
                 .allowsHitTesting(false)
+        )
+        .shadow(
+            color: isHighlighted ? highlightColor.opacity(tokens.isDark ? 0.42 : 0.28) : .clear,
+            radius: isHighlighted ? 8 : 0,
+            y: 0
+        )
+        .scaleEffect(isHighlighted && !reduceMotion ? 1.03 : 1.0)
+        .animation(
+            reduceMotion
+                ? .easeOut(duration: 0.14)
+                : .spring(response: 0.32, dampingFraction: 0.72),
+            value: isHighlighted
         )
         .onHover { isHovered = $0 }
         .onDrag {

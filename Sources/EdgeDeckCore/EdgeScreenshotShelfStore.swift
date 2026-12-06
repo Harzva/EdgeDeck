@@ -104,11 +104,17 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
     @Published public private(set) var authorizedFolderURL: URL?
     @Published public private(set) var lastStatusMessage: String?
     @Published public private(set) var lastErrorMessage: String?
+    @Published public var highlightedScreenshotID: String? = nil
+
+    public var onNewScreenshotsDetected: (@MainActor ([EdgeScreenshotItem]) -> Void)?
 
     private let thumbnailCache: NSCache<NSString, NSImage>
     private var activeSecurityScopedURL: URL?
     private var coalesceRefreshTask: Task<Void, Never>?
     private var idlePurgeTask: Task<Void, Never>?
+    private var hasCompletedInitialScan = false
+    private var knownItemPaths: Set<String> = []
+    private var selfStagedPaths: Set<String> = []
 
     public var thumbnailCacheTotalCostLimit: Int {
         thumbnailCache.totalCostLimit
@@ -212,7 +218,30 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
             }
             return lhs.filename < rhs.filename
         }
+
+        let now = Date()
+        let currentPaths = Set(discovered.map { $0.url.path })
+        let newlyDetected: [EdgeScreenshotItem]
+        if hasCompletedInitialScan {
+            newlyDetected = discovered.filter { item in
+                let path = item.url.path
+                guard !knownItemPaths.contains(path), !selfStagedPaths.contains(path) else {
+                    return false
+                }
+                return abs(now.timeIntervalSince(item.modifiedAt)) <= 20.0
+            }
+        } else {
+            newlyDetected = []
+            hasCompletedInitialScan = true
+        }
+
+        knownItemPaths = currentPaths
+        selfStagedPaths = selfStagedPaths.intersection(currentPaths)
         items = discovered
+
+        if !newlyDetected.isEmpty {
+            onNewScreenshotsDetected?(newlyDetected)
+        }
     }
 
     /// Stores an explicitly user-authorized folder (typically obtained via `NSOpenPanel`).
@@ -255,6 +284,7 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
 
         if let pngData = pasteboard.data(forType: .png),
            let written = try writeStagedImageData(pngData, preferredExtension: "png") {
+            selfStagedPaths.insert(written.url.path)
             lastErrorMessage = nil
             lastStatusMessage = "已从剪贴板暂存截图"
             refreshNow()
@@ -265,6 +295,7 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
            let rep = NSBitmapImageRep(data: tiffData),
            let pngData = rep.representation(using: .png, properties: [:]),
            let written = try writeStagedImageData(pngData, preferredExtension: "png") {
+            selfStagedPaths.insert(written.url.path)
             lastErrorMessage = nil
             lastStatusMessage = "已从剪贴板暂存截图"
             refreshNow()
@@ -308,6 +339,7 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
                 throw EdgeScreenshotError.io("Unable to stage screenshot \(url.lastPathComponent): \(error.localizedDescription)")
             }
             if let item = Self.buildItem(at: destination, source: .staging) {
+                selfStagedPaths.insert(item.url.path)
                 staged.append(item)
             }
         }
@@ -339,6 +371,7 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         guard let pinnedItem = Self.buildItem(at: destination, source: .pinned) else {
             throw EdgeScreenshotError.invalidOrIncompleteImage(destination.path)
         }
+        selfStagedPaths.insert(pinnedItem.url.path)
         lastErrorMessage = nil
         lastStatusMessage = "已固定截图：\(pinnedItem.filename)"
         refreshNow()
@@ -439,6 +472,43 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
     }
 
     // MARK: - Pure Static Helpers
+
+    /// Copies a screenshot item onto `pasteboard` with both `.fileURL` and `.png` representations
+    /// decoded safely via ImageIO / `NSBitmapImageRep`.
+    @discardableResult
+    nonisolated public static func copyScreenshotToPasteboard(
+        _ item: EdgeScreenshotItem,
+        pasteboard: NSPasteboard = .general
+    ) -> Bool {
+        let fileURL = item.url.standardizedFileURL
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            return false
+        }
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, sourceOptions as CFDictionary),
+              CGImageSourceGetStatus(source) == .statusComplete,
+              CGImageSourceGetCount(source) > 0 else {
+            return false
+        }
+
+        let pngData: Data
+        if fileURL.pathExtension.lowercased() == "png",
+           let rawData = try? Data(contentsOf: fileURL),
+           !rawData.isEmpty {
+            pngData = rawData
+        } else if let cgImage = CGImageSourceCreateImageAtIndex(source, 0, sourceOptions as CFDictionary),
+                  let encoded = NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:]) {
+            pngData = encoded
+        } else {
+            return false
+        }
+
+        let pbItem = NSPasteboardItem()
+        pbItem.setString(fileURL.absoluteString, forType: .fileURL)
+        pbItem.setData(pngData, forType: .png)
+        pasteboard.clearContents()
+        return pasteboard.writeObjects([pbItem])
+    }
 
     nonisolated public static func containsConcealedOrTransientMarker(in pasteboard: NSPasteboard) -> Bool {
         if let types = pasteboard.types, !concealedPasteboardTypes.isDisjoint(with: types) {

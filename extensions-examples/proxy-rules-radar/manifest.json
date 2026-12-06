@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 2,
+  "id": "proxy-rules-radar",
+  "name": "代理规则与连接雷达",
+  "subtitle": "零 TCC 透视 ProxyBridge 分流规则、Mihomo / Clash 内核状态与活跃连接",
+  "version": "1.0.0",
+  "icon": "network",
+  "order": 16,
+  "entry": "workbench/index.html",
+  "pinTo": ["drawer"],
+  "statusAction": "status",
+  "hasWorkbench": true,
+  "quickActionIDs": ["refresh"],
+  "configSchema": [
+    {
+      "key": "controllerPort",
+      "type": "number",
+      "title": "Mihomo / Clash 控制端口",
+      "description": "当未发现本地 Unix Socket 时探测的回环端口（仅允许 127.0.0.1 / localhost）",
+      "defaultValue": 9090,
+      "min": 1024,
+      "max": 65535,
+      "step": 1
+    },
+    {
+      "key": "showConnectionsCount",
+      "type": "boolean",
+      "title": "显示活跃连接数",
+      "description": "在抽屉卡片指标与摘要中展示当前代理内核的活跃连接数量",
+      "defaultValue": true
+    },
+    {
+      "key": "maxRulesInWorkbench",
+      "type": "number",
+      "title": "工作台最大规则展示数",
+      "description": "工作台规则表最多返回的 Mihomo / Clash 规则条数（ProxyBridge 规则始终完整展示）",
+      "defaultValue": 200,
+      "min": 20,
+      "max": 1000,
+      "step": 20
+    }
+  ],
+  "actions": [
+    {
+      "id": "status",
+      "title": "获取代理规则状态",
+      "icon": "network",
+      "path": "proxy_radar.py",
+      "args": ["status"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 6
+    },
+    {
+      "id": "refresh",
+      "title": "刷新代理雷达",
+      "icon": "arrow.clockwise",
+      "path": "proxy_radar.py",
+      "args": ["refresh"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 6
+    },
+    {
+      "id": "workbench",
+      "title": "加载工作台全量数据",
+      "icon": "list.bullet.rectangle",
+      "path": "proxy_radar.py",
+      "args": ["status", "--mode", "workbench"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 6
+    },
+    {
+      "id": "open_app",
+      "title": "打开已安装代理应用",
+      "icon": "arrow.up.forward.app",
+      "path": "proxy_radar.py",
+      "args": ["open_app"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5,
+      "params": {
+        "app": {
+          "type": "enum",
+          "description": "严格白名单允许打开的代理应用标识",
+          "allowedValues": [
+            "proxybridge",
+            "clashperapp",
+            "clash-party",
+            "clash-verge"
+          ]
+        }
+      }
+    }
+  ]
+}

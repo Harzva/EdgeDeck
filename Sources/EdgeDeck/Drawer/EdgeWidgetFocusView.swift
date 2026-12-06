@@ -174,13 +174,13 @@ public final class EdgeWidgetFocusCoordinator: ObservableObject {
     }
 }
 
-// MARK: - Focus-Mode Widget Row (Zero Accordions, Zero Left Chevron/Triangle)
+// MARK: - Focus-Mode Widget Row (Pure Click-to-Expand, Zero Hover-Expand, Zero Accordions)
 
-/// High-density Focus-Mode widget row supporting both `.cards` and `.hairline` (极简三线框) surfaces:
-/// - Compact `36–38pt` 1-line summary header: `[14pt icon] [title] [8pt pin mark] ... [metric]`
-/// - Hovering the header smoothly reveals ONLY 2 ghost buttons: `[固定/悬停]` + `[Pin 置顶]`
-/// - Expanded body transitions with `.easeOut(duration: 0.20)` and includes a subtle mini-bar with `[↑]` / `[↓]`
-/// - Full right-click `.contextMenu` for policy toggle, pin toggle, and intra-partition reorder.
+/// High-density widget row supporting both `.cards` and `.hairline` (极简三线框) surfaces:
+/// - Compact `36pt` 1-line summary header: `[drag handle] [14pt icon] [title] [top-pin mark] ... [metric]`
+/// - Hovering the header only updates subtle tint and reveals 1 unambiguous top-pin (`arrow.up.to.line`) button
+/// - Pure click-to-expand with `.easeOut(duration: 0.20)` and zero hover-expand timers
+/// - Full right-click `.contextMenu` for expand/collapse, top-pin toggle, reorder, and bulk collapse.
 public struct EdgeFocusWidgetRow<ExpandedContent: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.edgeAppearanceMode) private var appearanceMode
@@ -198,12 +198,12 @@ public struct EdgeFocusWidgetRow<ExpandedContent: View>: View {
     public let showBottomDivider: Bool
     public let canMoveUp: Bool
     public let canMoveDown: Bool
-    public let onHoverChange: @MainActor (Bool) -> Void
     public let onClickHeader: @MainActor () -> Void
-    public let onToggleExpandPolicy: @MainActor () -> Void
     public let onTogglePin: @MainActor () -> Void
     public let onMoveUp: @MainActor () -> Void
     public let onMoveDown: @MainActor () -> Void
+    public let onCollapseAll: @MainActor () -> Void
+    public let onCollapseUnpinned: @MainActor () -> Void
     private let expandedContent: (_ isExpanded: Bool) -> ExpandedContent
 
     @State private var isHeaderHovered = false
@@ -220,12 +220,12 @@ public struct EdgeFocusWidgetRow<ExpandedContent: View>: View {
         showBottomDivider: Bool = true,
         canMoveUp: Bool,
         canMoveDown: Bool,
-        onHoverChange: @escaping @MainActor (Bool) -> Void,
         onClickHeader: @escaping @MainActor () -> Void,
-        onToggleExpandPolicy: @escaping @MainActor () -> Void,
         onTogglePin: @escaping @MainActor () -> Void,
         onMoveUp: @escaping @MainActor () -> Void,
         onMoveDown: @escaping @MainActor () -> Void,
+        onCollapseAll: @escaping @MainActor () -> Void = {},
+        onCollapseUnpinned: @escaping @MainActor () -> Void = {},
         @ViewBuilder expandedContent: @escaping (_ isExpanded: Bool) -> ExpandedContent
     ) {
         self.widgetID = widgetID
@@ -239,12 +239,12 @@ public struct EdgeFocusWidgetRow<ExpandedContent: View>: View {
         self.showBottomDivider = showBottomDivider
         self.canMoveUp = canMoveUp
         self.canMoveDown = canMoveDown
-        self.onHoverChange = onHoverChange
         self.onClickHeader = onClickHeader
-        self.onToggleExpandPolicy = onToggleExpandPolicy
         self.onTogglePin = onTogglePin
         self.onMoveUp = onMoveUp
         self.onMoveDown = onMoveDown
+        self.onCollapseAll = onCollapseAll
+        self.onCollapseUnpinned = onCollapseUnpinned
         self.expandedContent = expandedContent
     }
 
@@ -281,8 +281,6 @@ public struct EdgeFocusWidgetRow<ExpandedContent: View>: View {
                 if isExpanded {
                     expandedContent(true)
                         .transition(.opacity)
-
-                    expandedMiniFooterBar(tokens: tokens)
                 }
             }
         }
@@ -292,11 +290,10 @@ public struct EdgeFocusWidgetRow<ExpandedContent: View>: View {
             withAnimation(.easeOut(duration: 0.14)) {
                 isHeaderHovered = hovering
             }
-            onHoverChange(hovering)
         }
         .contextMenu {
-            Button(preference.expandPolicy == .pinnedOpen ? "切换为悬停展开" : "切换为固定展开") {
-                onToggleExpandPolicy()
+            Button(isExpanded ? "收起卡片" : "展开卡片") {
+                onClickHeader()
             }
             Button(preference.isPinned ? "取消置顶" : "置顶到顶部") {
                 onTogglePin()
@@ -310,6 +307,13 @@ public struct EdgeFocusWidgetRow<ExpandedContent: View>: View {
                 onMoveDown()
             }
             .disabled(!canMoveDown)
+            Divider()
+            Button("全部收起") {
+                onCollapseAll()
+            }
+            Button("仅保留置顶展开") {
+                onCollapseUnpinned()
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("edgedeck.focus.row.\(widgetID)")
@@ -323,13 +327,18 @@ public struct EdgeFocusWidgetRow<ExpandedContent: View>: View {
             return tokens.secondaryText
         }()
 
-        return HStack(spacing: 7) {
+        return HStack(spacing: 6) {
             Button(action: onClickHeader) {
-                HStack(spacing: 7) {
+                HStack(spacing: 6) {
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(tokens.secondaryText.opacity(isHeaderHovered ? 0.85 : 0.32))
+                        .frame(width: 11, height: 14)
+
                     Image(systemName: symbol)
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(tokens.accent)
-                        .frame(width: 16, height: 16)
+                        .frame(width: 14, height: 14)
 
                     Text(title)
                         .font(.system(size: 12, weight: isExpanded ? .semibold : .medium))
@@ -339,9 +348,9 @@ public struct EdgeFocusWidgetRow<ExpandedContent: View>: View {
                         .truncationMode(.tail)
 
                     if preference.isPinned {
-                        Image(systemName: "pin.fill")
-                            .font(.system(size: 8, weight: .semibold))
-                            .foregroundStyle(tokens.accent.opacity(0.75))
+                        Image(systemName: "arrow.up.to.line")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(tokens.accent.opacity(0.8))
                             .help("已置顶")
                     }
 
@@ -352,45 +361,23 @@ public struct EdgeFocusWidgetRow<ExpandedContent: View>: View {
             .buttonStyle(.plain)
 
             if isHeaderHovered {
-                HStack(spacing: 3) {
-                    Button(action: onToggleExpandPolicy) {
-                        Image(systemName: preference.expandPolicy == .pinnedOpen ? "lock.fill" : "hand.point.up.left")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(
-                                preference.expandPolicy == .pinnedOpen ? tokens.accent : tokens.secondaryText
-                            )
-                            .frame(width: 22, height: 22)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(
-                                        preference.expandPolicy == .pinnedOpen
-                                            ? tokens.accent.opacity(tokens.isDark ? 0.18 : 0.12)
-                                            : tokens.subtleSurface
-                                    )
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .help(preference.expandPolicy == .pinnedOpen ? "固定展开（点击切换为悬停展开）" : "悬停展开（点击切换为固定展开）")
-                    .accessibilityIdentifier("edgedeck.focus.policy.\(widgetID)")
-
-                    Button(action: onTogglePin) {
-                        Image(systemName: preference.isPinned ? "pin.fill" : "pin")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(preference.isPinned ? tokens.accent : tokens.secondaryText)
-                            .frame(width: 22, height: 22)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(
-                                        preference.isPinned
-                                            ? tokens.accent.opacity(tokens.isDark ? 0.18 : 0.12)
-                                            : tokens.subtleSurface
-                                    )
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .help(preference.isPinned ? "取消置顶" : "置顶到顶部")
-                    .accessibilityIdentifier("edgedeck.focus.pin.\(widgetID)")
+                Button(action: onTogglePin) {
+                    Image(systemName: "arrow.up.to.line")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(preference.isPinned ? tokens.accent : tokens.secondaryText)
+                        .frame(width: 22, height: 22)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(
+                                    preference.isPinned
+                                        ? tokens.accent.opacity(tokens.isDark ? 0.18 : 0.12)
+                                        : tokens.subtleSurface
+                                )
+                        )
                 }
+                .buttonStyle(.plain)
+                .help(preference.isPinned ? "取消置顶" : "置顶到顶部")
+                .accessibilityIdentifier("edgedeck.focus.pin.\(widgetID)")
                 .transition(.opacity)
             } else if !metricText.isEmpty {
                 Text(metricText)
@@ -403,46 +390,5 @@ public struct EdgeFocusWidgetRow<ExpandedContent: View>: View {
             }
         }
         .frame(minHeight: isExpanded ? 24 : 36)
-    }
-
-    private func expandedMiniFooterBar(tokens: EdgeSkinTokens) -> some View {
-        HStack(spacing: 6) {
-            Text(preference.expandPolicy == .pinnedOpen ? "固定展开" : "悬停聚焦")
-                .font(.system(size: 9.5, weight: .medium))
-                .foregroundStyle(tokens.tertiaryText)
-
-            if preference.isPinned {
-                Text("· 已置顶")
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(tokens.accent.opacity(0.85))
-            }
-
-            Spacer(minLength: 4)
-
-            if canMoveUp || canMoveDown {
-                HStack(spacing: 2) {
-                    Button(action: onMoveUp) {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(canMoveUp ? tokens.secondaryText : tokens.tertiaryText.opacity(0.35))
-                            .frame(width: 18, height: 18)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!canMoveUp)
-                    .help("分区内上移")
-
-                    Button(action: onMoveDown) {
-                        Image(systemName: "arrow.down")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(canMoveDown ? tokens.secondaryText : tokens.tertiaryText.opacity(0.35))
-                            .frame(width: 18, height: 18)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!canMoveDown)
-                    .help("分区内下移")
-                }
-            }
-        }
-        .padding(.top, 2)
     }
 }
