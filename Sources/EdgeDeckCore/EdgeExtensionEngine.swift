@@ -800,12 +800,109 @@ public struct EdgeExtensionCardRow: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+public struct EdgeExtensionAppBadge: Codable, Equatable, Sendable, Identifiable {
+    public var id: String { appKey }
+    public let appKey: String
+    public let bundleIDs: [String]
+    public let appNames: [String]
+    public let activeSessions: Int
+    public let label: String
+    public let detail: String?
+    public let tone: String?
+
+    public init(
+        appKey: String,
+        bundleIDs: [String] = [],
+        appNames: [String] = [],
+        activeSessions: Int,
+        label: String? = nil,
+        detail: String? = nil,
+        tone: String? = "accent"
+    ) {
+        self.appKey = appKey
+        self.bundleIDs = bundleIDs
+        self.appNames = appNames
+        let clamped = max(0, activeSessions)
+        self.activeSessions = clamped
+        self.label = label ?? "\(clamped)"
+        self.detail = detail
+        self.tone = tone
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case appKey
+        case appKeySnake = "app_key"
+        case bundleIDs
+        case bundleIdsCamel = "bundleIds"
+        case bundleIDsSnake = "bundle_ids"
+        case appNames
+        case appNamesSnake = "app_names"
+        case activeSessions
+        case activeSessionsSnake = "active_sessions"
+        case label
+        case detail
+        case tone
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        appKey = try values.decodeIfPresent(String.self, forKey: .appKey)
+            ?? values.decodeIfPresent(String.self, forKey: .appKeySnake)
+            ?? UUID().uuidString
+        bundleIDs = try values.decodeIfPresent([String].self, forKey: .bundleIDs)
+            ?? values.decodeIfPresent([String].self, forKey: .bundleIdsCamel)
+            ?? values.decodeIfPresent([String].self, forKey: .bundleIDsSnake)
+            ?? []
+        appNames = try values.decodeIfPresent([String].self, forKey: .appNames)
+            ?? values.decodeIfPresent([String].self, forKey: .appNamesSnake)
+            ?? []
+        let rawCount = try values.decodeIfPresent(Int.self, forKey: .activeSessions)
+            ?? values.decodeIfPresent(Int.self, forKey: .activeSessionsSnake)
+            ?? 0
+        let clamped = max(0, rawCount)
+        activeSessions = clamped
+        label = try values.decodeIfPresent(String.self, forKey: .label) ?? "\(clamped)"
+        detail = try values.decodeIfPresent(String.self, forKey: .detail)
+        tone = try values.decodeIfPresent(String.self, forKey: .tone)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(appKey, forKey: .appKey)
+        if !bundleIDs.isEmpty { try values.encode(bundleIDs, forKey: .bundleIDs) }
+        if !appNames.isEmpty { try values.encode(appNames, forKey: .appNames) }
+        try values.encode(activeSessions, forKey: .activeSessions)
+        try values.encode(label, forKey: .label)
+        try values.encodeIfPresent(detail, forKey: .detail)
+        try values.encodeIfPresent(tone, forKey: .tone)
+    }
+
+    public func matches(title: String, targetPath: String, bundleIdentifier: String?) -> Bool {
+        if let bid = bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !bid.isEmpty,
+           bundleIDs.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == bid }) {
+            return true
+        }
+        let normalizedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let url = URL(fileURLWithPath: targetPath)
+        let stem = url.deletingPathExtension().lastPathComponent.lowercased()
+        let leaf = url.lastPathComponent.lowercased()
+        return appNames.contains { candidate in
+            let c = candidate.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !c.isEmpty else { return false }
+            return normalizedTitle == c || stem == c || leaf == c
+                || normalizedTitle.contains(c) || stem.contains(c)
+        }
+    }
+}
+
 public struct EdgeExtensionCardSnapshot: Codable, Equatable, Sendable {
     public let badge: String?
     public let tone: String?
     public let summary: String?
     public let metrics: [EdgeExtensionCardMetric]?
     public let items: [EdgeExtensionCardRow]?
+    public let appBadges: [EdgeExtensionAppBadge]?
     public let updatedAt: String?
 
     public init(
@@ -814,6 +911,7 @@ public struct EdgeExtensionCardSnapshot: Codable, Equatable, Sendable {
         summary: String? = nil,
         metrics: [EdgeExtensionCardMetric]? = nil,
         items: [EdgeExtensionCardRow]? = nil,
+        appBadges: [EdgeExtensionAppBadge]? = nil,
         updatedAt: String? = nil
     ) {
         self.badge = badge
@@ -821,11 +919,14 @@ public struct EdgeExtensionCardSnapshot: Codable, Equatable, Sendable {
         self.summary = summary
         self.metrics = metrics
         self.items = items
+        self.appBadges = appBadges
         self.updatedAt = updatedAt
     }
 
     private enum CodingKeys: String, CodingKey {
         case badge, tone, summary, metrics, items, rows
+        case appBadges
+        case appBadgesSnake = "app_badges"
         case updatedAt
         case updatedAtSnake = "updated_at"
     }
@@ -838,6 +939,8 @@ public struct EdgeExtensionCardSnapshot: Codable, Equatable, Sendable {
         metrics = try values.decodeIfPresent([EdgeExtensionCardMetric].self, forKey: .metrics)
         items = try values.decodeIfPresent([EdgeExtensionCardRow].self, forKey: .items)
             ?? values.decodeIfPresent([EdgeExtensionCardRow].self, forKey: .rows)
+        appBadges = try values.decodeIfPresent([EdgeExtensionAppBadge].self, forKey: .appBadges)
+            ?? values.decodeIfPresent([EdgeExtensionAppBadge].self, forKey: .appBadgesSnake)
         updatedAt = try values.decodeIfPresent(String.self, forKey: .updatedAt)
             ?? values.decodeIfPresent(String.self, forKey: .updatedAtSnake)
     }
@@ -849,6 +952,7 @@ public struct EdgeExtensionCardSnapshot: Codable, Equatable, Sendable {
         try values.encodeIfPresent(summary, forKey: .summary)
         try values.encodeIfPresent(metrics, forKey: .metrics)
         try values.encodeIfPresent(items, forKey: .items)
+        try values.encodeIfPresent(appBadges, forKey: .appBadges)
         try values.encodeIfPresent(updatedAt, forKey: .updatedAt)
     }
 }

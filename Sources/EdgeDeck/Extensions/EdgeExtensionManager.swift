@@ -932,4 +932,37 @@ public final class EdgeExtensionManager: ObservableObject {
         }
         return port
     }
+
+    /// Returns the highest-count active session badge emitted by any trusted extension matching `item`.
+    public func activeSessionBadge(for item: EdgePinnedItem) -> EdgeExtensionAppBadge? {
+        guard item.kind == .application || item.kind == .cliAgent else {
+            return nil
+        }
+        let bundleIdentifier: String?
+        if item.kind == .application {
+            bundleIdentifier = Bundle(url: URL(fileURLWithPath: item.target))?.bundleIdentifier
+        } else {
+            bundleIdentifier = nil
+        }
+        var bestBadge: EdgeExtensionAppBadge?
+        for extensionItem in items where extensionItem.isTrusted {
+            guard let badges = extensionItem.cardSnapshot?.appBadges, !badges.isEmpty else {
+                continue
+            }
+            for badge in badges where badge.matches(
+                title: item.title,
+                targetPath: item.target,
+                bundleIdentifier: bundleIdentifier
+            ) {
+                if let currentBest = bestBadge {
+                    if badge.activeSessions > currentBest.activeSessions {
+                        bestBadge = badge
+                    }
+                } else {
+                    bestBadge = badge
+                }
+            }
+        }
+        return bestBadge
+    }
 }

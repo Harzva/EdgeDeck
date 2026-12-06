@@ -18,6 +18,7 @@ public struct EdgeAIAgentCollectorView: View {
     public let onDone: @MainActor () -> Void
 
     @State private var discoveredApps: [EdgeDiscoveredAIApp]
+    @State private var detectedCLIs: [EdgeDetectedCLIAgent]
     @State private var hasLoaded: Bool
     @State private var didJustCollectAll: Bool = false
 
@@ -62,6 +63,7 @@ public struct EdgeAIAgentCollectorView: View {
             publicAIOnly: publicAIOnly
         )
         self._discoveredApps = State(initialValue: initialApps)
+        self._detectedCLIs = State(initialValue: publicAIOnly ? [] : EdgeAgentTaskBriefGenerator.detectInstalledAgents())
         self._hasLoaded = State(initialValue: true)
     }
 
@@ -92,6 +94,18 @@ public struct EdgeAIAgentCollectorView: View {
         discoveredApps.filter { existingPinnedItem(for: $0) == nil }
     }
 
+    private var unpinnedCLIs: [EdgeDetectedCLIAgent] {
+        detectedCLIs.filter { existingPinnedCLI(for: $0) == nil }
+    }
+
+    private var totalUnpinnedCount: Int {
+        unpinnedApps.count + unpinnedCLIs.count
+    }
+
+    private var totalDiscoveredCount: Int {
+        discoveredApps.count + detectedCLIs.count
+    }
+
     public var body: some View {
         let emerald = EdgeLiveRunningDot.emeraldColor(isDark: tokens.isDark)
 
@@ -102,11 +116,35 @@ public struct EdgeAIAgentCollectorView: View {
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 6) {
-                    if discoveredApps.isEmpty {
+                    if discoveredApps.isEmpty && detectedCLIs.isEmpty {
                         emptyDiscoveryCard
                     } else {
                         ForEach(discoveredApps) { app in
                             aiAppRowCard(app: app, emerald: emerald)
+                        }
+
+                        if !detectedCLIs.isEmpty {
+                            HStack(spacing: 5) {
+                                Image(systemName: "terminal.fill")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(tokens.accent)
+                                Text("本机 AI 终端 CLI")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(tokens.primaryText)
+                                Text(verbatim: "(\(detectedCLIs.count))")
+                                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(tokens.tertiaryText)
+                                Spacer(minLength: 4)
+                                Text("点击直开 Terminal")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(tokens.tertiaryText)
+                            }
+                            .padding(.top, discoveredApps.isEmpty ? 0 : 8)
+                            .padding(.bottom, 2)
+
+                            ForEach(detectedCLIs) { cli in
+                                cliAgentRowCard(cli: cli, emerald: emerald)
+                            }
                         }
                     }
                 }
@@ -132,7 +170,8 @@ public struct EdgeAIAgentCollectorView: View {
 
     private func summaryHeaderCard(emerald: Color) -> some View {
         let collectButtonTitle = "全部一键收入\(side.displayName)甲板"
-        let allCollected = !discoveredApps.isEmpty && unpinnedApps.isEmpty
+        let allCollected = totalDiscoveredCount > 0 && totalUnpinnedCount == 0
+        let warningColor = EdgeChromePalette.toneColor("warning", for: tokens)
 
         return EdgeGlassCard(cornerRadius: EdgeArchitecturalMetrics.innerCardCornerRadius, padding: 13) {
             VStack(alignment: .leading, spacing: 9) {
@@ -140,7 +179,7 @@ public struct EdgeAIAgentCollectorView: View {
                     Image(systemName: "sparkles")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(tokens.accent)
-                    Text("一键收拢本机 AI / 智能体软件")
+                    Text("一键收拢本机 AI / 智能体与 CLI")
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(tokens.primaryText)
                         .lineLimit(1)
@@ -151,10 +190,10 @@ public struct EdgeAIAgentCollectorView: View {
                     .buttonStyle(EdgeTextActionButtonStyle())
                 }
 
-                if !discoveredApps.isEmpty {
+                if totalDiscoveredCount > 0 {
                     HStack(spacing: 6) {
                         Text(
-                            verbatim: "发现 \(discoveredApps.count) 款本机 AI / 智能体软件 · \(inDockCount) 款当前在底部 Dock"
+                            verbatim: "发现 \(discoveredApps.count) 款桌面 AI · \(detectedCLIs.count) 个终端 CLI · \(inDockCount) 款在底部 Dock"
                         )
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(tokens.primaryText.opacity(0.90))
@@ -173,16 +212,22 @@ public struct EdgeAIAgentCollectorView: View {
                     }
                 }
 
-                Text(
-                    didJustCollectAll || allCollected
-                        ? "已收入\(side.displayName)工作台甲板 — 现在可以放心将这些图标从 macOS 底部 Dock 移出保持清爽，原应用完全不受影响。"
-                        : "集中收纳到\(side.displayName)甲板后，可在屏幕边缘一键唤起，并可放心将重复图标从 macOS 底部 Dock 移出以释放空间。"
-                )
-                .font(.system(size: 10.5))
-                .foregroundStyle(didJustCollectAll || allCollected ? emerald : tokens.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .top, spacing: 5) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(warningColor)
+                        .padding(.top, 1.5)
+                    Text(
+                        didJustCollectAll || allCollected
+                            ? "已全部收入\(side.displayName)甲板。请用下方按钮收拢或从访达「应用程序」拖入；勿直接从 macOS 底部 Dock 往外拖，否则系统会直接移除底部图标。"
+                            : "防误删提示：勿直接从 macOS 底部 Dock 往外拖（系统会直接移除底部图标）；请用下方一键收拢，或从访达「应用程序」拖入。"
+                    )
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(didJustCollectAll || allCollected ? emerald : tokens.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
 
-                if !unpinnedApps.isEmpty {
+                if totalUnpinnedCount > 0 {
                     Button {
                         collectAllApps()
                     } label: {
@@ -192,7 +237,7 @@ public struct EdgeAIAgentCollectorView: View {
                             Text(collectButtonTitle)
                                 .font(.system(size: 12, weight: .semibold))
                             Spacer(minLength: 4)
-                            Text(verbatim: "+\(unpinnedApps.count)")
+                            Text(verbatim: "+\(totalUnpinnedCount)")
                                 .font(.system(size: 10.5, weight: .bold).monospacedDigit())
                                 .padding(.horizontal, 6.5)
                                 .padding(.vertical, 2)
@@ -212,12 +257,12 @@ public struct EdgeAIAgentCollectorView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("edgedeck.dock.aiCollector.collectAll")
-                } else if !discoveredApps.isEmpty {
+                } else if totalDiscoveredCount > 0 {
                     HStack(spacing: 8) {
                         HStack(spacing: 5) {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.system(size: 11.5, weight: .semibold))
-                            Text(verbatim: "全部 \(discoveredApps.count) 款已收入\(side.displayName)甲板")
+                            Text(verbatim: "全部 \(totalDiscoveredCount) 项已收入\(side.displayName)甲板")
                                 .font(.system(size: 11, weight: .semibold))
                         }
                         .foregroundStyle(emerald)
@@ -373,18 +418,117 @@ public struct EdgeAIAgentCollectorView: View {
             publicAIOnly: publicAIOnly
         )
         discoveredApps = found
+        detectedCLIs = publicAIOnly ? [] : EdgeAgentTaskBriefGenerator.detectInstalledAgents()
         if manual {
-            onStatusNotice(found.isEmpty ? "暂未发现本机 AI / 智能体软件" : "已刷新，发现 \(found.count) 款 AI / 智能体软件")
+            onStatusNotice((found.isEmpty && detectedCLIs.isEmpty) ? "暂未发现本机 AI / 智能体与 CLI" : "已刷新，发现 \(found.count) 款桌面 AI 与 \(detectedCLIs.count) 个 CLI")
         }
     }
 
     private func collectAllApps() {
-        let added = pinnedStore.pinAIAgents(discoveredApps, side: side)
+        var added = pinnedStore.pinAIAgents(discoveredApps, side: side)
+        for cli in detectedCLIs where existingPinnedCLI(for: cli) == nil {
+            if pinnedStore.pinCLIAgent(title: cli.displayName, executablePath: cli.executableURL.path, side: side) != nil {
+                added += 1
+            }
+        }
         didJustCollectAll = true
         if added > 0 {
-            onStatusNotice("已一键收入 \(added) 款 AI / 智能体软件，可放心清理底部 Dock")
+            onStatusNotice("已一键收入 \(added) 项 AI 工具，可放心清理底部 Dock")
         } else {
-            onStatusNotice("发现的 AI / 智能体软件已全部收纳")
+            onStatusNotice("发现的 AI 软件与 CLI 已全部收纳")
+        }
+    }
+
+    @ViewBuilder
+    private func cliAgentRowCard(cli: EdgeDetectedCLIAgent, emerald: Color) -> some View {
+        let existing = existingPinnedCLI(for: cli)
+        let isPinned = existing != nil
+
+        HStack(spacing: 9) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.14, green: 0.72, blue: 0.56).opacity(tokens.isDark ? 0.30 : 0.18),
+                                Color(red: 0.24, green: 0.48, blue: 0.96).opacity(tokens.isDark ? 0.24 : 0.12),
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                Image(systemName: "terminal.fill")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(tokens.isDark ? Color(red: 0.46, green: 0.92, blue: 0.74) : Color(red: 0.08, green: 0.52, blue: 0.38))
+            }
+            .frame(width: 28, height: 28)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(cli.displayName)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(tokens.primaryText)
+                        .lineLimit(1)
+                    Text("CLI")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(tokens.accent)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(tokens.accent.opacity(tokens.isDark ? 0.16 : 0.10))
+                        )
+                }
+
+                Text(cli.executableURL.path)
+                    .font(.system(size: 10))
+                    .foregroundStyle(tokens.tertiaryText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            Spacer(minLength: 4)
+
+            if isPinned {
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 10.5))
+                    Text("已收纳")
+                        .font(.system(size: 10.5, weight: .medium))
+                }
+                .foregroundStyle(emerald)
+                .padding(.horizontal, 6)
+            } else {
+                Button("收进\(side.displayName)") {
+                    if pinnedStore.pinCLIAgent(
+                        title: cli.displayName,
+                        executablePath: cli.executableURL.path,
+                        side: side
+                    ) != nil {
+                        onStatusNotice("已将 \(cli.displayName) CLI 收入\(side.displayName)甲板")
+                    }
+                }
+                .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
+                .help("将 \(cli.displayName) 收入\(side.displayName)甲板「AI 终端 CLI」分组")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(isPinned ? emerald.opacity(tokens.isDark ? 0.08 : 0.05) : tokens.subtleSurface)
+        )
+    }
+
+    private func existingPinnedCLI(for cli: EdgeDetectedCLIAgent) -> EdgePinnedItem? {
+        let canonical = cli.executableURL.standardizedFileURL.resolvingSymlinksInPath().path
+        return pinnedStore.items(for: side).first { item in
+            guard item.kind == .cliAgent else { return false }
+            let itemPath = URL(fileURLWithPath: item.target)
+                .standardizedFileURL
+                .resolvingSymlinksInPath()
+                .path
+            return itemPath == canonical
         }
     }
 
@@ -455,10 +599,16 @@ internal struct EdgeDockAppsDiscoveryCard: View {
                         .buttonStyle(EdgeTextActionButtonStyle())
                 }
 
-                Text("macOS 系统限制无法直接从底部程序坞拖出图标；点下方图标一键固定，或从访达「应用程序」与浏览器拖入")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(tokens.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .top, spacing: 5) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(EdgeChromePalette.toneColor("warning", for: tokens))
+                        .padding(.top, 1.5)
+                    Text("防误删提示：请勿直接从 macOS 底部程序坞往外拖（系统会直接移除底部图标）；请点下方图标一键固定，或从访达「应用程序」拖入。")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(tokens.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 if dockApps.isEmpty {
                     Text("未读取到底部程序坞应用，可点击下方「选择 macOS 应用」添加。")

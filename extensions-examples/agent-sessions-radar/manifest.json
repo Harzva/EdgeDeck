@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 2,
+  "id": "agent-sessions-radar",
+  "name": "智能体活跃会话雷达",
+  "subtitle": "零 TCC 探测 Antigravity / Bot Studio / Codex / Claude Code / Kimi 活跃会话并推送左侧角标",
+  "version": "1.0.0",
+  "icon": "bubble.left.and.text.bubble.right",
+  "order": 14,
+  "entry": "workbench/index.html",
+  "pinTo": ["drawer"],
+  "statusAction": "status",
+  "hasWorkbench": true,
+  "quickActionIDs": ["status"],
+  "configSchema": [
+    {
+      "key": "enabledAgents",
+      "type": "multiSelect",
+      "title": "监控的智能体",
+      "description": "勾选需要探测活跃会话并推送到左侧图标角标的智能体",
+      "defaultValue": ["antigravity", "botstudio", "codex", "claude", "kimi"],
+      "options": [
+        { "value": "antigravity", "label": "Antigravity" },
+        { "value": "botstudio", "label": "Bot Studio" },
+        { "value": "codex", "label": "Codex" },
+        { "value": "claude", "label": "Claude Code" },
+        { "value": "kimi", "label": "Kimi Code" }
+      ]
+    },
+    {
+      "key": "activeWindowMinutes",
+      "type": "number",
+      "title": "活跃判定时间窗（分钟）",
+      "description": "最近多少分钟内有更新的本地会话计为活跃会话（2–120 分钟）",
+      "defaultValue": 15,
+      "min": 2,
+      "max": 120,
+      "step": 1
+    },
+    {
+      "key": "includeIdleAgents",
+      "type": "boolean",
+      "title": "展示空闲智能体",
+      "description": "开启后在卡片与工作台中同时显示当前 0 活跃会话的已安装智能体",
+      "defaultValue": true
+    },
+    {
+      "key": "queryBotStudioCLI",
+      "type": "boolean",
+      "title": "查询 Bot Studio 运行任务",
+      "description": "当 Bot Studio 正在运行时，调用本机 botstudio CLI 读取运行中任务数（1.8s 超时保护）",
+      "defaultValue": true
+    }
+  ],
+  "actions": [
+    {
+      "id": "status",
+      "title": "刷新会话雷达",
+      "icon": "arrow.clockwise",
+      "path": "radar.py",
+      "args": ["status"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 6
+    }
+  ]
+}

@@ -314,9 +314,10 @@ final class EdgeV31CoreTests: XCTestCase {
     // MARK: - 4. Marketplace Categories, Curated Catalog & 1-Click Safe Uninstall
 
     func testMarketplaceCategoriesCuratedCatalogAndSafeUninstall() throws {
-        // 7 official widgets including mac-task-manager & html-workbench-radar.
+        // 8 official widgets including mac-task-manager, html-workbench-radar & agent-sessions-radar.
         let curated = EdgeMarketplaceCatalog.curatedItems
-        XCTAssertEqual(curated.count, 7)
+        XCTAssertEqual(curated.count, 8)
+        XCTAssertTrue(curated.contains(where: { $0.id == "agent-sessions-radar" && $0.category == "connector" }))
         XCTAssertTrue(curated.allSatisfy(\.isOfficial))
 
         let taskMgr = try XCTUnwrap(curated.first { $0.id == "mac-task-manager" })

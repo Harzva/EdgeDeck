@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>智能体活跃会话雷达 · EdgeDeck</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f5f7;
+      --surface: rgba(255, 255, 255, 0.86);
+      --surface-subtle: rgba(15, 23, 42, 0.045);
+      --text: #1d1d1f;
+      --muted: #63666f;
+      --line: rgba(29, 29, 31, 0.11);
+      --accent: #0071e3;
+      --accent-soft: rgba(0, 113, 227, 0.12);
+      --ok: #1f8a4c;
+      --ok-soft: rgba(31, 138, 76, 0.13);
+      --radius: 14px;
+      font: 13.5px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #14161a;
+        --surface: rgba(34, 37, 44, 0.84);
+        --surface-subtle: rgba(255, 255, 255, 0.055);
+        --text: #f3f5f8;
+        --muted: #98a0ae;
+        --line: rgba(255, 255, 255, 0.11);
+        --accent: #4aa3ff;
+        --accent-soft: rgba(74, 163, 255, 0.16);
+        --ok: #34d399;
+        --ok-soft: rgba(52, 211, 153, 0.15);
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 20px; background: var(--bg); color: var(--text); }
+    main { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+    header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+    .title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 18px; font-weight: 650; }
+    .sub { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+    .pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 560; background: var(--surface-subtle); color: var(--muted); }
+    .pill[data-tone="ok"] { background: var(--ok-soft); color: var(--ok); }
+    .pill[data-tone="accent"] { background: var(--accent-soft); color: var(--accent); }
+    .btn { appearance: none; border: none; border-radius: 9px; padding: 7px 12px; font: inherit; font-weight: 560; cursor: pointer; background: var(--surface-subtle); color: var(--text); }
+    .btn:hover { background: var(--accent-soft); color: var(--accent); }
+    .config-bar { display: flex; flex-wrap: wrap; gap: 10px; padding: 10px 14px; border-radius: 12px; background: var(--surface-subtle); font-size: 12px; color: var(--muted); }
+    .config-bar strong { color: var(--text); font-weight: 560; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+    .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+    .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .agent-name { display: inline-flex; align-items: center; gap: 7px; font-size: 14.5px; font-weight: 620; }
+    .dot { width: 8px; height: 8px; border-radius: 999px; background: var(--muted); opacity: 0.45; }
+    .dot.live { background: var(--ok); opacity: 1; box-shadow: 0 0 0 3px var(--ok-soft); }
+    .count { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 26px; font-weight: 700; line-height: 1.1; }
+    .meta { font-size: 11.5px; color: var(--muted); }
+    .tags { display: flex; flex-wrap: wrap; gap: 5px; }
+    .tag { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; padding: 2px 7px; border-radius: 6px; background: var(--surface-subtle); color: var(--muted); }
+    .toast { padding: 9px 12px; border-radius: 10px; font-size: 12.5px; background: var(--accent-soft); color: var(--accent); }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <div class="title-row">
+          <h1>智能体活跃会话雷达</h1>
+          <span id="badge" class="pill" data-tone="accent">探测中</span>
+        </div>
+        <p id="summary" class="sub">零 TCC 探测本机 AI 会话目录与进程 · 自动推送左侧应用角标</p>
+      </div>
+      <button id="btn-refresh" class="btn" type="button">刷新探测</button>
+    </header>
+    <div id="toast" class="toast" hidden></div>
+    <div id="config-bar" class="config-bar"></div>
+    <section id="agents-grid" class="grid"></section>
+  </main>
+  <script>
+    (() => {
+      const $ = (id) => document.getElementById(id);
+      const api = window.edgedeck || window.harvis || null;
+
+      function showToast(msg) {
+        const el = $('toast');
+        if (!msg) { el.hidden = true; return; }
+        el.textContent = String(msg);
+        el.hidden = false;
+      }
+
+      function render(snap) {
+        $('badge').textContent = snap.badge || '就绪';
+        $('badge').dataset.tone = snap.tone || 'accent';
+        $('summary').textContent = snap.summary || '';
+
+        const cfg = snap.config || {};
+        const bar = $('config-bar');
+        bar.textContent = '';
+        const pairs = [
+          ['监控智能体', `${(cfg.enabledAgents || []).length} 项`],
+          ['活跃窗口', `${cfg.activeWindowMinutes || 15} 分钟`],
+          ['Bot Studio CLI', cfg.queryBotStudioCLI === false ? '已关闭' : '已启用'],
+        ];
+        pairs.forEach(([k, v]) => {
+          const span = document.createElement('span');
+          span.textContent = `${k}: `;
+          const strong = document.createElement('strong');
+          strong.textContent = v;
+          span.appendChild(strong);
+          bar.appendChild(span);
+        });
+
+        const grid = $('agents-grid');
+        grid.textContent = '';
+        const agents = (snap.state && Array.isArray(snap.state.agents)) ? snap.state.agents : [];
+        agents.forEach((a) => {
+          const card = document.createElement('article');
+          card.className = 'card';
+          const head = document.createElement('div');
+          head.className = 'card-head';
+
+          const left = document.createElement('div');
+          left.className = 'agent-name';
+          const dot = document.createElement('span');
+          dot.className = a.running ? 'dot live' : 'dot';
+          const name = document.createElement('span');
+          name.textContent = a.name || a.id;
+          left.append(dot, name);
+
+          const statusPill = document.createElement('span');
+          statusPill.className = 'pill';
+          statusPill.dataset.tone = a.activeSessions > 0 ? 'accent' : (a.running ? 'ok' : '');
+          statusPill.textContent = a.running ? '运行中' : '未运行';
+          head.append(left, statusPill);
+
+          const count = document.createElement('div');
+          count.className = 'count';
+          count.textContent = `${a.activeSessions || 0} 会话`;
+
+          const meta = document.createElement('div');
+          meta.className = 'meta';
+          meta.textContent = a.source || '';
+
+          card.append(head, count, meta);
+          if (Array.isArray(a.recentLabels) && a.recentLabels.length) {
+            const tags = document.createElement('div');
+            tags.className = 'tags';
+            a.recentLabels.forEach((t) => {
+              const tag = document.createElement('span');
+              tag.className = 'tag';
+              tag.textContent = t;
+              tags.appendChild(tag);
+            });
+            card.appendChild(tags);
+          }
+          grid.appendChild(card);
+        });
+      }
+
+      async function refresh() {
+        showToast('');
+        try {
+          if (!api || typeof api.invoke !== 'function') {
+            throw new Error('请在 EdgeDeck 扩展工作台内打开以刷新实时智能体会话。');
+          }
+          const res = await api.invoke('status', {});
+          const snap = typeof res === 'string' ? JSON.parse(res) : res;
+          if (snap && typeof snap === 'object') render(snap);
+        } catch (err) {
+          showToast(err && err.message ? err.message : String(err));
+        }
+      }
+
+      $('btn-refresh').addEventListener('click', refresh);
+      window.addEventListener('edgedeck:config-changed', refresh);
+      refresh();
+    })();
+  </script>
+</body>
+</html>

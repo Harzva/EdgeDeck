@@ -297,6 +297,18 @@ public enum EdgeMarketplaceCatalog {
             isOfficial: true
         ),
         EdgeMarketplaceItem(
+            id: "agent-sessions-radar",
+            name: "智能体活跃会话雷达",
+            subtitle: "零 TCC 探测 Antigravity / Bot Studio / Codex / Claude Code / Kimi 活跃会话并推送左侧角标",
+            version: "1.0.0",
+            author: "EdgeDeck Official",
+            icon: "bubble.left.and.text.bubble.right",
+            category: "connector",
+            tags: ["AI会话", "角标", "连接器", "零TCC"],
+            bundledTemplateName: "agent-sessions-radar",
+            isOfficial: true
+        ),
+        EdgeMarketplaceItem(
             id: "hello-widget",
             name: "Hello Widget",
             subtitle: "40 行免编译 EdgeDeck 扩展起点，可随时让 AI 续写",

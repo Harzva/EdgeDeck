@@ -201,6 +201,7 @@ internal struct EdgePinnedItemBadgeIcon: View {
     let item: EdgePinnedItem
     let isAvailable: Bool
     let isRunning: Bool
+    let sessionBadge: EdgeExtensionAppBadge?
     let size: CGFloat
 
     @State private var loadedFavicon: NSImage?
@@ -209,16 +210,20 @@ internal struct EdgePinnedItemBadgeIcon: View {
         item: EdgePinnedItem,
         isAvailable: Bool,
         isRunning: Bool = false,
+        sessionBadge: EdgeExtensionAppBadge? = nil,
         size: CGFloat
     ) {
         self.item = item
         self.isAvailable = isAvailable
         self.isRunning = isRunning
+        self.sessionBadge = sessionBadge
         self.size = size
     }
 
     var body: some View {
         let tokens = EdgeChromePalette.tokens(for: appearanceMode, activeSkin: activeSkin, colorScheme: colorScheme)
+        let activeSessionsCount = sessionBadge?.activeSessions ?? 0
+        let showsLiveDot = isAvailable && ((item.kind == .application && isRunning) || (item.kind == .cliAgent && activeSessionsCount > 0))
         ZStack(alignment: .bottomTrailing) {
             mainGlyph(tokens: tokens)
                 .frame(width: size, height: size)
@@ -237,13 +242,38 @@ internal struct EdgePinnedItemBadgeIcon: View {
                 }
                 .frame(width: max(13, size * 0.40), height: max(13, size * 0.40))
                 .offset(x: 2, y: 2)
-            } else if item.kind == .application && isRunning && isAvailable {
+            } else if showsLiveDot {
                 EdgeLiveRunningDot(
                     size: max(8, size * 0.27),
                     ringWidth: 1.8,
                     ringColor: tokens.isDark ? tokens.shellBottom : Color.white
                 )
                 .offset(x: 2, y: 2)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if size >= 28, activeSessionsCount > 0 {
+                let badgeText = activeSessionsCount > 99 ? "99+" : "\(activeSessionsCount)"
+                let shellStroke = tokens.isDark ? tokens.shellBottom : Color.white
+                Text(badgeText)
+                    .font(.system(size: size >= 38 ? 9.5 : 8.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, size >= 38 ? 5 : 4)
+                    .frame(minWidth: size >= 38 ? 17 : 14, minHeight: size >= 38 ? 16 : 13)
+                    .background(
+                        Capsule()
+                            .fill(
+                                tokens.isDark
+                                    ? Color(red: 0.16, green: 0.78, blue: 0.56)
+                                    : Color(red: 0.08, green: 0.62, blue: 0.42)
+                            )
+                    )
+                    .overlay(
+                        Capsule()
+                            .stroke(shellStroke, lineWidth: 1.4)
+                    )
+                    .offset(x: size >= 38 ? 4 : 3, y: size >= 38 ? -4 : -3)
+                    .accessibilityLabel("\(activeSessionsCount) 个活跃会话")
             }
         }
         .task(id: item.faviconURLString) {
@@ -319,6 +349,18 @@ internal struct EdgePinnedItemBadgeIcon: View {
                 tint: isDark
                     ? Color(red: 0.50, green: 0.80, blue: 1.0)
                     : Color(red: 0.14, green: 0.46, blue: 0.88)
+            )
+
+        case .cliAgent:
+            fallbackTile(
+                symbol: item.iconSymbol ?? "terminal.fill",
+                colors: [
+                    Color(red: 0.14, green: 0.72, blue: 0.56).opacity(isDark ? 0.30 : 0.18),
+                    Color(red: 0.24, green: 0.48, blue: 0.96).opacity(isDark ? 0.24 : 0.12),
+                ],
+                tint: isDark
+                    ? Color(red: 0.46, green: 0.92, blue: 0.74)
+                    : Color(red: 0.08, green: 0.52, blue: 0.38)
             )
 
         case .textSnippet:

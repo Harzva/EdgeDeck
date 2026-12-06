@@ -61,6 +61,7 @@ internal struct EdgePinnedItemRow: View {
     let isRunning: Bool
     let isGroupedView: Bool
     let openWebExternally: Bool
+    var sessionBadge: EdgeExtensionAppBadge? = nil
     let onPrimaryAction: () -> Void
     let onQuickCopy: () -> Void
     let onInlinePreview: (() -> Void)?
@@ -82,6 +83,7 @@ internal struct EdgePinnedItemRow: View {
         case .webURL: return openWebExternally ? "Web ↗" : "Web"
         case .localHTML: return openWebExternally ? "HTML ↗" : "HTML"
         case .application: return "应用"
+        case .cliAgent: return "CLI"
         case .fileLink: return "软链"
         case .folderLink: return "目录"
         case .textSnippet: return "文本"
@@ -95,9 +97,17 @@ internal struct EdgePinnedItemRow: View {
                 ? "点击在系统默认浏览器打开（右键或点击预览图标可侧边内置预览）"
                 : "点击在侧边内置预览（右键可在外部浏览器打开）"
         case .application:
+            if let count = sessionBadge?.activeSessions, count > 0 {
+                return "正在运行（\(count) 个活跃会话）· 点击切换至 \(item.title)"
+            }
             return isRunning
                 ? "正在运行 · 点击切换至 \(item.title)"
                 : "点击启动或切换至 \(item.title)"
+        case .cliAgent:
+            if let count = sessionBadge?.activeSessions, count > 0 {
+                return "\(count) 个活跃会话 · 点击在 Terminal 中启动 \(item.title)"
+            }
+            return "点击在 Terminal 中启动 \(item.title)"
         case .fileLink, .folderLink:
             return "点击通过受管软链打开 \(item.title)"
         case .textSnippet:
@@ -109,7 +119,7 @@ internal struct EdgePinnedItemRow: View {
         switch item.kind {
         case .webURL: return "快捷复制网址（累计使用频率）"
         case .textSnippet: return "快捷复制文本内容（累计使用频率）"
-        case .localHTML, .application, .fileLink, .folderLink:
+        case .localHTML, .application, .cliAgent, .fileLink, .folderLink:
             return "快捷复制路径（累计使用频率）"
         }
     }
@@ -127,6 +137,7 @@ internal struct EdgePinnedItemRow: View {
                         item: item,
                         isAvailable: isAvailable,
                         isRunning: isRunning,
+                        sessionBadge: sessionBadge,
                         size: 32
                     )
 
@@ -253,12 +264,14 @@ internal struct EdgePinnedItemRow: View {
             }
             .foregroundStyle(errorColor)
             .lineLimit(1)
-        } else if item.kind == .application && isRunning {
+        } else if (item.kind == .application && (isRunning || (sessionBadge?.activeSessions ?? 0) > 0))
+            || (item.kind == .cliAgent && (sessionBadge?.activeSessions ?? 0) > 0) {
+            let activeCount = sessionBadge?.activeSessions ?? 0
             HStack(spacing: 4) {
                 Circle()
                     .fill(emerald)
                     .frame(width: 5, height: 5)
-                Text("运行中")
+                Text(activeCount > 0 ? "\(activeCount) 活跃" : "运行中")
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(emerald)
                 Text("·")
@@ -311,6 +324,189 @@ internal struct EdgePinnedItemRow: View {
             return tokens.hoverSurface
         }
         return .clear
+    }
+}
+
+// MARK: - Pinned Grid Icon Wall Tile
+
+internal struct EdgePinnedGridTile: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.edgeAppearanceMode) private var appearanceMode
+    @Environment(\.edgeActiveSkin) private var activeSkin
+
+    let item: EdgePinnedItem
+    let isAvailable: Bool
+    let isActive: Bool
+    let isRunning: Bool
+    var sessionBadge: EdgeExtensionAppBadge? = nil
+    let onPrimaryAction: () -> Void
+    let onQuickCopy: () -> Void
+
+    @State private var isHovered = false
+    @State private var showCopiedFeedback = false
+    @State private var copyFeedbackNonce = 0
+
+    private var isMissingFile: Bool {
+        !isAvailable && item.kind != .webURL && item.kind != .textSnippet
+    }
+
+    private var activeSessionsCount: Int {
+        sessionBadge?.activeSessions ?? 0
+    }
+
+    var body: some View {
+        let tokens = EdgeChromePalette.tokens(for: appearanceMode, activeSkin: activeSkin, colorScheme: colorScheme)
+        let emerald = EdgeLiveRunningDot.emeraldColor(isDark: tokens.isDark)
+        let errorColor = EdgeChromePalette.toneColor("error", for: tokens)
+
+        Button(action: handlePrimaryTap) {
+            VStack(spacing: 5) {
+                EdgePinnedItemBadgeIcon(
+                    item: item,
+                    isAvailable: isAvailable,
+                    isRunning: isRunning,
+                    sessionBadge: sessionBadge,
+                    size: 40
+                )
+                .frame(width: 46, height: 46)
+
+                Text(item.title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .tracking(-0.1)
+                    .foregroundStyle(tokens.primaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity)
+
+                tileCaption(tokens: tokens, emerald: emerald, errorColor: errorColor)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(
+                        isActive
+                            ? tokens.selectedRow
+                            : (isHovered ? tokens.hoverSurface : tokens.subtleSurface.opacity(tokens.isDark ? 0.72 : 0.82))
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .stroke(
+                        isActive ? tokens.accent.opacity(0.45) : tokens.hairline,
+                        lineWidth: isActive ? 1.0 : 0.75
+                    )
+            )
+            .scaleEffect(isHovered ? 1.02 : 1.0)
+            .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .topLeading) {
+            if isHovered || showCopiedFeedback {
+                Button(action: handleQuickCopyTap) {
+                    Image(systemName: showCopiedFeedback ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(showCopiedFeedback ? emerald : tokens.secondaryText)
+                        .frame(width: 18, height: 18)
+                        .background(
+                            Circle()
+                                .fill(tokens.isDark ? tokens.cardTop.opacity(0.95) : Color.white.opacity(0.95))
+                        )
+                        .overlay(
+                            Circle()
+                                .stroke(tokens.hairline, lineWidth: 0.75)
+                        )
+                }
+                .buttonStyle(.plain)
+                .padding(5)
+                .help("快捷复制")
+                .transition(.opacity)
+            }
+        }
+        .onHover { hovering in
+            withAnimation(.spring(response: 0.20, dampingFraction: 0.85)) {
+                isHovered = hovering
+            }
+        }
+        .help(tileTooltip)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(item.title)，\(item.kind.displayName)")
+    }
+
+    @ViewBuilder
+    private func tileCaption(tokens: EdgeSkinTokens, emerald: Color, errorColor: Color) -> some View {
+        if isMissingFile {
+            Text("缺失")
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(errorColor)
+                .lineLimit(1)
+        } else if activeSessionsCount > 0 {
+            HStack(spacing: 3) {
+                Circle()
+                    .fill(emerald)
+                    .frame(width: 4.5, height: 4.5)
+                Text("\(activeSessionsCount) 活跃")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(emerald)
+            }
+            .lineLimit(1)
+        } else if item.kind == .application && isRunning {
+            HStack(spacing: 3) {
+                Circle()
+                    .fill(emerald)
+                    .frame(width: 4.5, height: 4.5)
+                Text("运行中")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(emerald)
+            }
+            .lineLimit(1)
+        } else if item.copyCount > 0 {
+            Text("\(item.kind.shortBadge) ×\(item.copyCount)")
+                .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
+                .foregroundStyle(tokens.accent)
+                .lineLimit(1)
+        } else {
+            Text(item.kind.shortBadge)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(tokens.tertiaryText)
+                .lineLimit(1)
+        }
+    }
+
+    private var tileTooltip: String {
+        if activeSessionsCount > 0 {
+            return "\(item.title) · \(activeSessionsCount) 个活跃会话\n\(item.subtitleText)"
+        }
+        return "\(item.title)\n\(item.subtitleText)"
+    }
+
+    private func handlePrimaryTap() {
+        if item.kind == .textSnippet {
+            triggerCopyFeedback()
+        }
+        onPrimaryAction()
+    }
+
+    private func handleQuickCopyTap() {
+        triggerCopyFeedback()
+        onQuickCopy()
+    }
+
+    private func triggerCopyFeedback() {
+        copyFeedbackNonce &+= 1
+        let expectedNonce = copyFeedbackNonce
+        withAnimation(.easeOut(duration: 0.14)) {
+            showCopiedFeedback = true
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.25))
+            if copyFeedbackNonce == expectedNonce {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    showCopiedFeedback = false
+                }
+            }
+        }
     }
 }
 

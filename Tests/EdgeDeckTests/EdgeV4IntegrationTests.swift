@@ -331,4 +331,109 @@ final class EdgeV4IntegrationTests: XCTestCase {
         controller.hide()
         XCTAssertFalse(controller.isDropTargeted)
     }
+
+    // MARK: - 7. Active Session Badge Requires Trusted Extension
+
+    func testActiveSessionBadgeRequiresTrustedExtension() async throws {
+        let fm = FileManager.default
+        let extRoot = tempDir.appendingPathComponent("Extensions", isDirectory: true)
+        let mockDir = extRoot.appendingPathComponent("mock-radar", isDirectory: true)
+        try fm.createDirectory(at: mockDir, withIntermediateDirectories: true)
+
+        let manifestJSON = #"""
+        {
+          "id": "mock-radar",
+          "name": "Mock Sessions Radar",
+          "version": "1.0.0",
+          "subtitle": "Mock session badge test",
+          "icon": "waveform.path.ecg",
+          "order": 10,
+          "statusAction": "status",
+          "actions": [
+            {
+              "id": "status",
+              "title": "Status",
+              "path": "radar.sh",
+              "args": [],
+              "readOnly": true,
+              "timeoutSeconds": 10
+            }
+          ]
+        }
+        """#
+        try Data(manifestJSON.utf8).write(to: mockDir.appendingPathComponent("manifest.json"))
+
+        let script = #"""
+        #!/bin/sh
+        cat <<'JSON'
+        {
+          "badge": "6 活跃",
+          "tone": "ok",
+          "appBadges": [
+            {
+              "appKey": "antigravity",
+              "bundleIDs": ["com.google.antigravity"],
+              "appNames": ["Antigravity"],
+              "activeSessions": 4
+            },
+            {
+              "appKey": "codex",
+              "appNames": ["Codex", "codex"],
+              "activeSessions": 2
+            }
+          ]
+        }
+        JSON
+        """#
+        let scriptURL = mockDir.appendingPathComponent("radar.sh")
+        try Data(script.utf8).write(to: scriptURL)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
+
+        let cliBin = tempDir.appendingPathComponent("codex")
+        try Data("#!/bin/sh\necho codex\n".utf8).write(to: cliBin)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cliBin.path)
+
+        let pinnedStore = EdgePinnedDockStore(
+            fileURL: tempDir.appendingPathComponent("pinned.json"),
+            linksDirectoryURL: tempDir.appendingPathComponent("PinnedLinks", isDirectory: true)
+        )
+        let antigravityItem = EdgePinnedItem(
+            kind: .application,
+            title: "Antigravity",
+            target: "/Applications/Antigravity.app",
+            side: .left
+        )
+        let codexItem = try XCTUnwrap(
+            pinnedStore.pinCLIAgent(title: "Codex CLI", executablePath: cliBin.path, side: .left)
+        )
+        let safariItem = EdgePinnedItem(
+            kind: .application,
+            title: "Safari",
+            target: "/Applications/Safari.app",
+            side: .left
+        )
+
+        let trustStore = EdgeExtensionTrustStore(fileURL: tempDir.appendingPathComponent("trust.json"))
+        let extManager = EdgeExtensionManager(
+            catalog: EdgeExtensionCatalog(directoryURL: extRoot),
+            trustStore: trustStore,
+            configStore: EdgeExtensionConfigStore(directoryURL: tempDir.appendingPathComponent("Configs", isDirectory: true)),
+            userDefaults: defaults
+        )
+        extManager.reload()
+        XCTAssertEqual(extManager.loadErrors, [])
+
+        // Untrusted extension cannot inject session badges even if refreshed
+        await extManager.refreshCard(extensionID: "mock-radar")
+        XCTAssertNil(extManager.activeSessionBadge(for: antigravityItem))
+        XCTAssertNil(extManager.activeSessionBadge(for: codexItem))
+
+        // After trusting & refreshing, matching app and CLI badges resolve cleanly
+        extManager.trust("mock-radar")
+        await extManager.refreshCard(extensionID: "mock-radar")
+
+        XCTAssertEqual(extManager.activeSessionBadge(for: antigravityItem)?.activeSessions, 4)
+        XCTAssertEqual(extManager.activeSessionBadge(for: codexItem)?.activeSessions, 2)
+        XCTAssertNil(extManager.activeSessionBadge(for: safariItem))
+    }
 }

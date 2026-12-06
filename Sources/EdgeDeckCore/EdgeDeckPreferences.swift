@@ -258,6 +258,7 @@ public final class EdgeDeckPreferences: ObservableObject {
         static let openWebInExternalBrowserByDefault = "EdgeDeck.openWebInExternalBrowserByDefault"
         static let pinnedSortMode = "EdgeDeck.pinnedSortMode"
         static let pinnedGroupedView = "EdgeDeck.pinnedGroupedView"
+        static let pinnedLayoutMode = "EdgeDeck.pinnedLayoutMode"
     }
 
     public let defaults: UserDefaults
@@ -497,6 +498,14 @@ public final class EdgeDeckPreferences: ObservableObject {
         }
     }
 
+    @Published public var pinnedLayoutMode: EdgePinnedLayoutMode {
+        didSet {
+            persistIfReady {
+                defaults.set(pinnedLayoutMode.rawValue, forKey: Keys.pinnedLayoutMode)
+            }
+        }
+    }
+
     @Published public var ambientEdgeIndicator: Bool {
         didSet { persistIfReady { defaults.set(ambientEdgeIndicator, forKey: Keys.ambientEdgeIndicator) } }
     }
@@ -581,6 +590,8 @@ public final class EdgeDeckPreferences: ObservableObject {
         let storedPinnedSortMode = defaults.string(forKey: Keys.pinnedSortMode)
             .flatMap(EdgePinnedSortMode.init(rawValue:)) ?? .frequency
         let storedPinnedGroupedView = defaults.object(forKey: Keys.pinnedGroupedView) as? Bool ?? true
+        let storedPinnedLayoutMode = defaults.string(forKey: Keys.pinnedLayoutMode)
+            .flatMap(EdgePinnedLayoutMode.init(rawValue:)) ?? .list
 
         var resolvedConfigs = Self.defaultSideConfigs()
         if let data = defaults.data(forKey: Keys.sideConfigs),
@@ -624,6 +635,7 @@ public final class EdgeDeckPreferences: ObservableObject {
         self.openWebInExternalBrowserByDefault = storedOpenWebExternal
         self.pinnedSortMode = storedPinnedSortMode
         self.pinnedGroupedView = storedPinnedGroupedView
+        self.pinnedLayoutMode = storedPinnedLayoutMode
         self.ambientEdgeIndicator = storedAmbient
         self.drawerShortcut = storedDrawerKey
         self.searchShortcut = storedSearchKey

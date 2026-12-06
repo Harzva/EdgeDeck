@@ -747,6 +747,14 @@ public enum EdgeQuickSearchEngine {
                 keywords.append(contentsOf: [bundleName, stem])
             }
 
+        case .cliAgent:
+            keywords.append(contentsOf: ["cli", "terminal", "agent", "终端", "命令行"])
+            if let url = item.targetURL {
+                let execName = url.lastPathComponent
+                let stem = url.deletingPathExtension().lastPathComponent
+                keywords.append(contentsOf: [execName, stem])
+            }
+
         case .fileLink:
             keywords.append(contentsOf: ["file", "symlink", "document", "文件", "软链", "快捷方式"])
             if let url = item.targetURL {
@@ -777,7 +785,7 @@ public enum EdgeQuickSearchEngine {
                 return 98
             case .textSnippet:
                 return item.copyCount > 0 ? 96 : 92
-            case .application:
+            case .application, .cliAgent:
                 return 93
             case .fileLink, .folderLink:
                 return 90

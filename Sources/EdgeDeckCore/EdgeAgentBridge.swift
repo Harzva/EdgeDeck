@@ -445,6 +445,7 @@ public enum EdgeAgentTaskBriefGenerator {
             ("codex", "Codex CLI", "codex"),
             ("claude", "Claude Code", "claude"),
             ("kimi", "Kimi Code", "kimi"),
+            ("botstudio", "Bot Studio CLI", "botstudio"),
         ]
 
         var found: [EdgeDetectedCLIAgent] = []

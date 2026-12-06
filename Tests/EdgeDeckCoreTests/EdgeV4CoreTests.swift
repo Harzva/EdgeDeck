@@ -421,4 +421,109 @@ final class EdgeV4CoreTests: XCTestCase {
         }
         XCTAssertEqual(scanField.defaultValue, .string("~/Projects,~/Developer"))
     }
+
+    // MARK: - 5. AppBadges, Dock Grid Mode & CLI Agents
+
+    func testAppBadgesDecodeAndMatching() throws {
+        let camelJSON = #"""
+        {
+          "badge": "6 活跃会话",
+          "tone": "ok",
+          "summary": "正在追踪活跃智能体",
+          "appBadges": [
+            {
+              "appKey": "antigravity",
+              "bundleIDs": ["com.google.antigravity"],
+              "appNames": ["Antigravity"],
+              "activeSessions": 3,
+              "label": "3",
+              "tone": "ok"
+            },
+            {
+              "appKey": "clamped",
+              "appNames": ["ClampedCLI"],
+              "activeSessions": -5
+            }
+          ]
+        }
+        """#
+        let camelSnapshot = try JSONDecoder().decode(EdgeExtensionCardSnapshot.self, from: Data(camelJSON.utf8))
+        let camelBadges = try XCTUnwrap(camelSnapshot.appBadges)
+        XCTAssertEqual(camelBadges.count, 2)
+        XCTAssertEqual(camelBadges[0].appKey, "antigravity")
+        XCTAssertEqual(camelBadges[0].activeSessions, 3)
+        XCTAssertTrue(camelBadges[0].matches(title: "Any", targetPath: "/Applications/Other.app", bundleIdentifier: "com.google.antigravity"))
+        XCTAssertTrue(camelBadges[0].matches(title: "Antigravity IDE", targetPath: "/Applications/Antigravity.app", bundleIdentifier: nil))
+        XCTAssertFalse(camelBadges[0].matches(title: "Safari", targetPath: "/Applications/Safari.app", bundleIdentifier: "com.apple.Safari"))
+        XCTAssertEqual(camelBadges[1].activeSessions, 0)
+        XCTAssertEqual(camelBadges[1].label, "0")
+
+        let snakeJSON = #"""
+        {
+          "app_badges": [
+            {
+              "app_key": "codex",
+              "bundle_ids": ["com.openai.codex"],
+              "app_names": ["Codex", "codex"],
+              "active_sessions": 6
+            }
+          ]
+        }
+        """#
+        let snakeSnapshot = try JSONDecoder().decode(EdgeExtensionCardSnapshot.self, from: Data(snakeJSON.utf8))
+        let snakeBadge = try XCTUnwrap(snakeSnapshot.appBadges?.first)
+        XCTAssertEqual(snakeBadge.appKey, "codex")
+        XCTAssertEqual(snakeBadge.activeSessions, 6)
+        XCTAssertTrue(snakeBadge.matches(title: "Codex CLI", targetPath: "/usr/local/bin/codex", bundleIdentifier: nil))
+    }
+
+    @MainActor
+    func testPinnedLayoutModePersistence() {
+        let suite = "EdgeV4LayoutMode.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let prefs1 = EdgeDeckPreferences(defaults: defaults)
+        XCTAssertEqual(prefs1.pinnedLayoutMode, .list)
+        prefs1.pinnedLayoutMode = .grid
+
+        let prefs2 = EdgeDeckPreferences(defaults: defaults)
+        XCTAssertEqual(prefs2.pinnedLayoutMode, .grid)
+    }
+
+    @MainActor
+    func testCLIAgentPinningGroupFilterAndLauncher() throws {
+        let tempRoot = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("EdgeV4CLITests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let binURL = tempRoot.appendingPathComponent("codex-test-cli")
+        try Data("#!/bin/sh\necho ok\n".utf8).write(to: binURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binURL.path)
+
+        let store = EdgePinnedDockStore(
+            fileURL: tempRoot.appendingPathComponent("pinned.json"),
+            linksDirectoryURL: tempRoot.appendingPathComponent("Links", isDirectory: true)
+        )
+        let pinned = try XCTUnwrap(
+            store.pinCLIAgent(title: "Codex CLI", executablePath: binURL.path, side: .left)
+        )
+        XCTAssertEqual(pinned.kind, .cliAgent)
+        XCTAssertEqual(EdgePinnedGroup.classify(pinned), .cliAgents)
+        XCTAssertTrue(EdgePinnedFilter.apps.matches(pinned.kind))
+        XCTAssertTrue(store.isTargetAvailable(pinned))
+
+        let cacheDir = tempRoot.appendingPathComponent("Scripts", isDirectory: true)
+        let commandURL = try EdgeCLILauncher.writeTerminalCommandScript(
+            executablePath: binURL.path,
+            cacheDirectory: cacheDir
+        )
+        XCTAssertEqual(commandURL.pathExtension, "command")
+        let attrs = try FileManager.default.attributesOfItem(atPath: commandURL.path)
+        XCTAssertEqual((attrs[.posixPermissions] as? NSNumber)?.intValue, 0o700)
+        let scriptContents = try String(contentsOf: commandURL, encoding: .utf8)
+        XCTAssertTrue(scriptContents.contains(binURL.path))
+    }
 }

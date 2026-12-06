@@ -416,6 +416,11 @@ public final class EdgeDrawerController: NSObject {
             self.pinnedStore.markOpened(id: item.id)
             NSWorkspace.shared.open(targetURL)
 
+        case .cliAgent:
+            if let scriptURL = try? EdgeCLILauncher.writeTerminalCommandScript(executablePath: item.target) {
+                self.pinnedStore.markOpened(id: item.id)
+                NSWorkspace.shared.open(scriptURL)
+            }
         case .textSnippet:
             let payload = item.copyPayload
             guard !payload.isEmpty else { return }
@@ -939,6 +944,7 @@ public final class EdgeDrawerController: NSObject {
                 activeWebState: activeWebState,
                 screenshotStore: screenshotStore,
                 skinStore: skinStore,
+                extensionManager: extensionManager,
                 activeItemID: activeWorkbenchItemID,
                 currentBodyWidth: currentBodyWidth,
                 isDropTargeted: isDropTargeted,

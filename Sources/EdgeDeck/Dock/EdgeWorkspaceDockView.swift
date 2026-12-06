@@ -72,6 +72,7 @@ public struct EdgeWorkspaceDockView: View {
     @ObservedObject public var activeWebState: EdgePinnedWebWorkbenchState
     @ObservedObject public var screenshotStore: EdgeScreenshotShelfStore
     @ObservedObject public var skinStore: EdgeSkinStore
+    @ObservedObject public var extensionManager: EdgeExtensionManager
     @ObservedObject private var memoryRegistry = EdgeMemoryRegistry.shared
     @ObservedObject private var runningAppsMonitor = EdgeRunningAppsMonitor.shared
 
@@ -115,6 +116,7 @@ public struct EdgeWorkspaceDockView: View {
         activeWebState: EdgePinnedWebWorkbenchState,
         screenshotStore: EdgeScreenshotShelfStore = .shared,
         skinStore: EdgeSkinStore = .shared,
+        extensionManager: EdgeExtensionManager = .shared,
         activeItemID: UUID?,
         currentBodyWidth: CGFloat,
         isDropTargeted: Bool = false,
@@ -140,6 +142,7 @@ public struct EdgeWorkspaceDockView: View {
         self.activeWebState = activeWebState
         self.screenshotStore = screenshotStore
         self.skinStore = skinStore
+        self.extensionManager = extensionManager
         self.activeItemID = activeItemID
         self.currentBodyWidth = currentBodyWidth
         self.isDropTargeted = isDropTargeted
@@ -577,21 +580,29 @@ public struct EdgeWorkspaceDockView: View {
         }
     }
 
+    private static let gridColumns: [GridItem] = Array(
+        repeating: GridItem(.flexible(), spacing: 7),
+        count: 3
+    )
+
     /// Compact 1-row quick action & sort/view toggle strip directly beneath filter pills.
     private var compactActionStrip: some View {
         let isFrequencySort = preferences.pinnedSortMode == .frequency
         let isGrouped = preferences.pinnedGroupedView
+        let isGridMode = preferences.pinnedLayoutMode == .grid
 
-        return HStack(spacing: 5) {
+        return HStack(spacing: 3.5) {
             Button(action: openAICollector) {
-                HStack(spacing: 4) {
+                HStack(spacing: 3) {
                     Image(systemName: "sparkles")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 9.5, weight: .semibold))
                     Text("AI 收拢")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 10, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
                 .foregroundStyle(tokens.accent)
-                .padding(.horizontal, 8.5)
+                .padding(.horizontal, 6.5)
                 .frame(height: 24)
                 .background(
                     Capsule(style: .continuous)
@@ -599,18 +610,20 @@ public struct EdgeWorkspaceDockView: View {
                 )
             }
             .buttonStyle(.plain)
-            .help("一键发现并收拢本机 AI / 智能体桌面软件到\(side.displayName)甲板")
+            .help("一键发现并收拢本机 AI / 智能体与终端 CLI 到\(side.displayName)甲板")
             .accessibilityIdentifier("edgedeck.dock.action.aiCollector")
 
             Button(action: pasteFromClipboard) {
-                HStack(spacing: 4) {
+                HStack(spacing: 3) {
                     Image(systemName: "doc.on.clipboard")
+                        .font(.system(size: 9.5, weight: .medium))
+                    Text("粘贴板")
                         .font(.system(size: 10, weight: .medium))
-                    Text("粘剪贴板")
-                        .font(.system(size: 10.5, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
                 .foregroundStyle(tokens.primaryText.opacity(0.88))
-                .padding(.horizontal, 8.5)
+                .padding(.horizontal, 6.5)
                 .frame(height: 24)
                 .background(
                     Capsule(style: .continuous)
@@ -621,21 +634,23 @@ public struct EdgeWorkspaceDockView: View {
             .help("读取剪贴板并自动分类固定（网页 / HTML / 应用 / 零拷贝软链 / 常用文本）")
             .accessibilityIdentifier("edgedeck.dock.action.pasteClipboard")
 
-            Spacer(minLength: 2)
+            Spacer(minLength: 4)
 
             Button {
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.92)) {
                     preferences.pinnedSortMode = isFrequencySort ? .manual : .frequency
                 }
             } label: {
-                HStack(spacing: 3.5) {
+                HStack(spacing: 2.5) {
                     Image(systemName: isFrequencySort ? "flame.fill" : "line.3.horizontal")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text(isFrequencySort ? "频率" : "手动")
                         .font(.system(size: 9.5, weight: .semibold))
-                    Text(isFrequencySort ? "按频率" : "手动")
-                        .font(.system(size: 10, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
                 .foregroundStyle(isFrequencySort ? tokens.accent : tokens.secondaryText)
-                .padding(.horizontal, 7.5)
+                .padding(.horizontal, 6)
                 .frame(height: 24)
                 .background(
                     Capsule(style: .continuous)
@@ -648,17 +663,44 @@ public struct EdgeWorkspaceDockView: View {
 
             Button {
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.92)) {
+                    preferences.pinnedLayoutMode = isGridMode ? .list : .grid
+                }
+            } label: {
+                HStack(spacing: 2.5) {
+                    Image(systemName: isGridMode ? "square.grid.3x3.fill" : "list.bullet")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text(isGridMode ? "网格" : "列表")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .foregroundStyle(isGridMode ? tokens.accent : tokens.secondaryText)
+                .padding(.horizontal, 6)
+                .frame(height: 24)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(isGridMode ? tokens.accent.opacity(tokens.isDark ? 0.14 : 0.09) : tokens.subtleSurface)
+                )
+            }
+            .buttonStyle(.plain)
+            .help(isGridMode ? "当前网格图标墙（带运行绿点与活跃会话角标），点击切换列表视图" : "当前列表视图，点击切换网格图标墙")
+            .accessibilityIdentifier("edgedeck.dock.toggle.layoutMode")
+
+            Button {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.92)) {
                     preferences.pinnedGroupedView.toggle()
                 }
             } label: {
-                HStack(spacing: 3.5) {
-                    Image(systemName: isGrouped ? "square.grid.2x2" : "list.bullet")
+                HStack(spacing: 2.5) {
+                    Image(systemName: isGrouped ? "rectangle.3.group" : "rectangle.stack")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text(isGrouped ? "分组" : "平铺")
                         .font(.system(size: 9.5, weight: .semibold))
-                    Text(isGrouped ? "分组" : "列表")
-                        .font(.system(size: 10, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
                 .foregroundStyle(isGrouped ? tokens.primaryText.opacity(0.92) : tokens.secondaryText)
-                .padding(.horizontal, 7.5)
+                .padding(.horizontal, 6)
                 .frame(height: 24)
                 .background(
                     Capsule(style: .continuous)
@@ -666,13 +708,14 @@ public struct EdgeWorkspaceDockView: View {
                 )
             }
             .buttonStyle(.plain)
-            .help(isGrouped ? "当前按分类分组显示，点击切换平铺列表" : "当前平铺列表，点击切换分类分组显示")
+            .help(isGrouped ? "当前按分类分组显示，点击切换平铺视图" : "当前平铺视图，点击切换分类分组显示")
             .accessibilityIdentifier("edgedeck.dock.toggle.groupedView")
         }
     }
 
     private var pinnedListScrollView: some View {
-        ScrollView(.vertical, showsIndicators: false) {
+        let isGridMode = preferences.pinnedLayoutMode == .grid
+        return ScrollView(.vertical, showsIndicators: false) {
             if preferences.pinnedGroupedView {
                 let sections = groupedSections
                 if sections.isEmpty {
@@ -680,12 +723,20 @@ public struct EdgeWorkspaceDockView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 16)
                 } else {
-                    LazyVStack(alignment: .leading, spacing: 10) {
+                    LazyVStack(alignment: .leading, spacing: isGridMode ? 12 : 10) {
                         ForEach(sections, id: \.group) { section in
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: isGridMode ? 6 : 3) {
                                 EdgePinnedGroupHeader(group: section.group, count: section.items.count)
-                                ForEach(section.items) { item in
-                                    pinnedRowView(for: item, isGrouped: true)
+                                if isGridMode {
+                                    LazyVGrid(columns: Self.gridColumns, spacing: 7) {
+                                        ForEach(section.items) { item in
+                                            pinnedGridTileView(for: item)
+                                        }
+                                    }
+                                } else {
+                                    ForEach(section.items) { item in
+                                        pinnedRowView(for: item, isGrouped: true)
+                                    }
                                 }
                             }
                         }
@@ -700,6 +751,15 @@ public struct EdgeWorkspaceDockView: View {
                     emptyRailState
                         .padding(.horizontal, 14)
                         .padding(.vertical, 16)
+                } else if isGridMode {
+                    LazyVGrid(columns: Self.gridColumns, spacing: 7) {
+                        ForEach(flatItems) { item in
+                            pinnedGridTileView(for: item)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.top, 2)
+                    .padding(.bottom, 22)
                 } else {
                     LazyVStack(spacing: 3) {
                         ForEach(flatItems) { item in
@@ -719,6 +779,7 @@ public struct EdgeWorkspaceDockView: View {
     private func pinnedRowView(for item: EdgePinnedItem, isGrouped: Bool) -> some View {
         let isAvailable = pinnedStore.isTargetAvailable(item)
         let isRunning = item.kind == .application && runningAppsMonitor.isRunning(path: item.target)
+        let sessionBadge = extensionManager.activeSessionBadge(for: item)
 
         return EdgePinnedItemRow(
             item: item,
@@ -727,10 +788,30 @@ public struct EdgeWorkspaceDockView: View {
             isRunning: isRunning,
             isGroupedView: isGrouped,
             openWebExternally: preferences.openWebInExternalBrowserByDefault,
+            sessionBadge: sessionBadge,
             onPrimaryAction: { activate(item: item) },
             onQuickCopy: { quickCopy(item: item) },
             onInlinePreview: item.kind.isEmbeddedWorkbench ? { openInlineWorkbench(item) } : nil,
             onPopout: item.kind.isEmbeddedWorkbench ? { onPopoutWorkbench(item) } : nil
+        )
+        .contextMenu {
+            itemContextMenu(for: item)
+        }
+    }
+
+    private func pinnedGridTileView(for item: EdgePinnedItem) -> some View {
+        let isAvailable = pinnedStore.isTargetAvailable(item)
+        let isRunning = item.kind == .application && runningAppsMonitor.isRunning(path: item.target)
+        let sessionBadge = extensionManager.activeSessionBadge(for: item)
+
+        return EdgePinnedGridTile(
+            item: item,
+            isAvailable: isAvailable,
+            isActive: activeItemID == item.id,
+            isRunning: isRunning,
+            sessionBadge: sessionBadge,
+            onPrimaryAction: { activate(item: item) },
+            onQuickCopy: { quickCopy(item: item) }
         )
         .contextMenu {
             itemContextMenu(for: item)
@@ -1004,7 +1085,7 @@ public struct EdgeWorkspaceDockView: View {
             }
             pinnedStore.markOpened(id: item.id)
             NSWorkspace.shared.open(fileURL)
-        case .application, .fileLink, .folderLink, .textSnippet:
+        case .application, .cliAgent, .fileLink, .folderLink, .textSnippet:
             break
         }
     }
@@ -1029,6 +1110,20 @@ public struct EdgeWorkspaceDockView: View {
             let config = NSWorkspace.OpenConfiguration()
             config.activates = true
             NSWorkspace.shared.openApplication(at: appURL, configuration: config, completionHandler: nil)
+
+        case .cliAgent:
+            guard FileManager.default.isExecutableFile(atPath: item.target) else {
+                flashStatus("原终端命令不存在或已失效")
+                return
+            }
+            do {
+                let scriptURL = try EdgeCLILauncher.writeTerminalCommandScript(executablePath: item.target)
+                pinnedStore.markOpened(id: item.id)
+                NSWorkspace.shared.open(scriptURL)
+                flashStatus("已在 Terminal 启动「\(item.title)」")
+            } catch {
+                flashStatus("启动终端命令失败：\(error.localizedDescription)")
+            }
 
         case .fileLink, .folderLink:
             let targetURL = URL(fileURLWithPath: item.target)
@@ -1059,7 +1154,7 @@ public struct EdgeWorkspaceDockView: View {
             } else if let url = item.targetURL {
                 NSWorkspace.shared.open(url)
             }
-        case .localHTML, .application, .fileLink, .folderLink:
+        case .localHTML, .application, .cliAgent, .fileLink, .folderLink:
             let url = URL(fileURLWithPath: item.target)
             if FileManager.default.fileExists(atPath: url.path) {
                 NSWorkspace.shared.activateFileViewerSelecting([url])

@@ -8,6 +8,7 @@ public enum EdgePinnedItemKind: String, CaseIterable, Codable, Identifiable, Sen
     case webURL
     case localHTML
     case application
+    case cliAgent
     case fileLink
     case folderLink
     case textSnippet
@@ -19,6 +20,7 @@ public enum EdgePinnedItemKind: String, CaseIterable, Codable, Identifiable, Sen
         case .webURL: return "网页工作台"
         case .localHTML: return "本地 HTML"
         case .application: return "应用程序"
+        case .cliAgent: return "终端 CLI"
         case .fileLink: return "文件软链"
         case .folderLink: return "文件夹软链"
         case .textSnippet: return "常用文本"
@@ -30,6 +32,7 @@ public enum EdgePinnedItemKind: String, CaseIterable, Codable, Identifiable, Sen
         case .webURL: return "Web"
         case .localHTML: return "HTML"
         case .application: return "App"
+        case .cliAgent: return "CLI"
         case .fileLink: return "软链"
         case .folderLink: return "目录"
         case .textSnippet: return "文本"
@@ -41,6 +44,7 @@ public enum EdgePinnedItemKind: String, CaseIterable, Codable, Identifiable, Sen
         case .webURL: return "globe"
         case .localHTML: return "doc.richtext"
         case .application: return "app.dashed"
+        case .cliAgent: return "terminal"
         case .fileLink: return "doc"
         case .folderLink: return "folder"
         case .textSnippet: return "doc.on.clipboard"
@@ -53,6 +57,28 @@ public enum EdgePinnedItemKind: String, CaseIterable, Codable, Identifiable, Sen
 
     public var usesManagedSymlink: Bool {
         self == .fileLink || self == .folderLink
+    }
+}
+
+/// Visual layout modes for pinned Workspace & Dock items.
+public enum EdgePinnedLayoutMode: String, CaseIterable, Codable, Identifiable, Sendable {
+    case list
+    case grid
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .list: return "列表"
+        case .grid: return "网格"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .list: return "list.bullet"
+        case .grid: return "square.grid.3x3"
+        }
     }
 }
 
@@ -81,6 +107,7 @@ public enum EdgePinnedSortMode: String, CaseIterable, Codable, Identifiable, Sen
 /// Logical presentation groups for the Workspace & Dock rail.
 public enum EdgePinnedGroup: String, CaseIterable, Identifiable, Sendable {
     case aiAgents
+    case cliAgents
     case webWorkbenches
     case apps
     case files
@@ -91,6 +118,7 @@ public enum EdgePinnedGroup: String, CaseIterable, Identifiable, Sendable {
     public var displayName: String {
         switch self {
         case .aiAgents: return "AI 智能体"
+        case .cliAgents: return "AI 终端 CLI"
         case .webWorkbenches: return "网页工作台"
         case .apps: return "常用应用"
         case .files: return "文件软链"
@@ -101,6 +129,7 @@ public enum EdgePinnedGroup: String, CaseIterable, Identifiable, Sendable {
     public var symbolName: String {
         switch self {
         case .aiAgents: return "sparkles"
+        case .cliAgents: return "terminal.fill"
         case .webWorkbenches: return "globe"
         case .apps: return "square.grid.2x2"
         case .files: return "folder"
@@ -114,6 +143,8 @@ public enum EdgePinnedGroup: String, CaseIterable, Identifiable, Sendable {
             switch rawTag {
             case "ai-agent", "aiagents", "ai":
                 return .aiAgents
+            case "cli-agent", "cliagents", "cli":
+                return .cliAgents
             case "web", "webworkbenches":
                 return .webWorkbenches
             case "app", "apps":
@@ -135,6 +166,8 @@ public enum EdgePinnedGroup: String, CaseIterable, Identifiable, Sendable {
                 return .aiAgents
             }
             return .apps
+        case .cliAgent:
+            return .cliAgents
         case .fileLink, .folderLink:
             return .files
         case .textSnippet:
@@ -168,7 +201,7 @@ public enum EdgePinnedFilter: String, CaseIterable, Identifiable, Sendable {
         case .web:
             return kind == .webURL || kind == .localHTML
         case .apps:
-            return kind == .application
+            return kind == .application || kind == .cliAgent
         case .files:
             return kind == .fileLink || kind == .folderLink
         }
@@ -320,7 +353,7 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
         switch kind {
         case .webURL:
             return URL(string: target)
-        case .localHTML, .application, .fileLink, .folderLink:
+        case .localHTML, .application, .cliAgent, .fileLink, .folderLink:
             return URL(fileURLWithPath: target)
         case .textSnippet:
             return nil
@@ -342,7 +375,7 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
             let portPart = url.port.map { ":\($0)" } ?? ""
             let path = url.path == "/" ? "" : url.path
             return "\(host)\(portPart)\(path)"
-        case .localHTML, .application, .fileLink, .folderLink:
+        case .localHTML, .application, .cliAgent, .fileLink, .folderLink:
             return (target as NSString).abbreviatingWithTildeInPath
         case .textSnippet:
             let collapsed = target
@@ -1011,6 +1044,62 @@ public final class EdgePinnedDockStore: ObservableObject {
         return addedCount
     }
 
+    /// Pins a verified local CLI agent executable (`agy`, `codex`, `claude`, `kimi`, `botstudio`) without duplication.
+    @discardableResult
+    public func pinCLIAgent(
+        title: String,
+        executablePath: String,
+        side: EdgeDockSide = .left
+    ) -> EdgePinnedItem? {
+        let trimmedPath = executablePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPath.isEmpty else { return nil }
+        let standardized = URL(fileURLWithPath: trimmedPath).standardizedFileURL.path
+        var isDir: ObjCBool = false
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: standardized, isDirectory: &isDir),
+              !isDir.boolValue,
+              fm.isExecutableFile(atPath: standardized) else {
+            return nil
+        }
+
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle = trimmedTitle.isEmpty
+            ? URL(fileURLWithPath: standardized).lastPathComponent
+            : trimmedTitle
+
+        if let existingIndex = items.firstIndex(where: {
+            $0.kind == .cliAgent && $0.target == standardized && $0.side == side
+        }) {
+            var existing = items[existingIndex]
+            existing.title = resolvedTitle
+            existing.groupTag = "cli-agent"
+            items[existingIndex] = existing
+            try? persist()
+            return existing
+        }
+
+        let item = EdgePinnedItem(
+            id: UUID(),
+            kind: .cliAgent,
+            title: resolvedTitle,
+            target: standardized,
+            readAccessDirectory: nil,
+            managedSymlinkPath: nil,
+            iconSymbol: "terminal.fill",
+            faviconURLString: nil,
+            side: side,
+            preferredWidth: EdgePinnedItem.defaultPreferredWidth,
+            createdAt: Date(),
+            lastOpenedAt: nil,
+            copyCount: 0,
+            lastCopiedAt: nil,
+            groupTag: "cli-agent"
+        )
+        items.append(item)
+        try? persist()
+        return item
+    }
+
     @discardableResult
     public func recordCopy(id: UUID, now: Date = Date()) -> EdgePinnedItem? {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return nil }
@@ -1196,6 +1285,11 @@ public final class EdgePinnedDockStore: ObservableObject {
 
         case .application:
             return fm.fileExists(atPath: item.target, isDirectory: &isDir) && isDir.boolValue
+
+        case .cliAgent:
+            return fm.fileExists(atPath: item.target, isDirectory: &isDir)
+                && !isDir.boolValue
+                && fm.isExecutableFile(atPath: item.target)
 
         case .fileLink:
             guard fm.fileExists(atPath: item.target, isDirectory: &isDir), !isDir.boolValue else {
@@ -1445,5 +1539,59 @@ public final class EdgePinnedDockStore: ObservableObject {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return decoder
+    }
+}
+
+/// Zero-TCC Terminal launcher writer for pinned CLI Agents.
+public enum EdgeCLILauncher {
+    public static var defaultCacheDirectory: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("EdgeDeck", isDirectory: true)
+            .appendingPathComponent("CLILaunchers", isDirectory: true)
+    }
+
+    /// Validates that `executablePath` is an existing regular executable without control characters,
+    /// and writes a `0o700` `.command` script using strict POSIX single-quote escaping.
+    public static func writeTerminalCommandScript(
+        executablePath: String,
+        cacheDirectory: URL = EdgeCLILauncher.defaultCacheDirectory
+    ) throws -> URL {
+        let trimmed = executablePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.contains("\0"),
+              !trimmed.contains("\n"),
+              !trimmed.contains("\r") else {
+            throw EdgePinError.invalidRoute("CLI executable path is invalid")
+        }
+
+        let standardized = URL(fileURLWithPath: trimmed).standardizedFileURL.path
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: standardized, isDirectory: &isDir),
+              !isDir.boolValue,
+              fm.isExecutableFile(atPath: standardized) else {
+            throw EdgePinError.fileNotFound(standardized)
+        }
+
+        let dir = cacheDirectory.standardizedFileURL
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let rawLeaf = URL(fileURLWithPath: standardized).lastPathComponent
+        let safeLeaf = rawLeaf.map { ch -> Character in
+            ch.isLetter || ch.isNumber || ch == "-" || ch == "_" ? ch : "-"
+        }
+        let stem = String(safeLeaf).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        let filename = "launch-\(stem.isEmpty ? "cli" : stem).command"
+        let scriptURL = dir.appendingPathComponent(filename, isDirectory: false)
+
+        let quoted = "'" + standardized.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        let body = "#!/bin/sh\nexec \(quoted)\n"
+        do {
+            try Data(body.utf8).write(to: scriptURL, options: .atomic)
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)
+            return scriptURL
+        } catch {
+            throw EdgePinError.persistenceFailed(error.localizedDescription)
+        }
     }
 }

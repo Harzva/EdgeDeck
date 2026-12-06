@@ -194,7 +194,7 @@ public final class EdgePinnedWebWorkbenchState: ObservableObject {
             }
             webView.loadFileURL(htmlURL, allowingReadAccessTo: readAccessDir)
 
-        case .application, .fileLink, .folderLink, .textSnippet:
+        case .application, .cliAgent, .fileLink, .folderLink, .textSnippet:
             markLoadFailed("此固定项不是网页或本地 HTML 工作台。")
         }
     }
@@ -277,7 +277,7 @@ public struct EdgePinnedWebWorkbenchView: NSViewRepresentable {
             let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
             return targetPath.hasPrefix(prefix)
 
-        case .application, .fileLink, .folderLink, .textSnippet:
+        case .application, .cliAgent, .fileLink, .folderLink, .textSnippet:
             return false
         }
     }

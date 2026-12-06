@@ -46,6 +46,7 @@ public enum EdgeDeckLaunchArguments {
     public static let assistantNamePrefix = "--assistant-name="
     public static let userNicknamePrefix = "--user-nickname="
     public static let railModePrefix = "--rail-mode="
+    public static let dockLayoutPrefix = "--dock-layout="
     public static let publicAIOnlyFlag = "--public-ai-only"
     public static let openWorkbenchFlag = "--open-workbench"
 
@@ -259,6 +260,16 @@ public enum EdgeDeckLaunchArguments {
         default:
             return .list
         }
+    }
+
+    public static func requestedDockLayout(_ arguments: [String]) -> EdgePinnedLayoutMode? {
+        guard let raw = value(after: dockLayoutPrefix, in: arguments)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased(),
+              !raw.isEmpty else {
+            return nil
+        }
+        return EdgePinnedLayoutMode(rawValue: raw)
     }
 
     public static func snapshotOutputURL(_ arguments: [String]) -> URL? {
@@ -1313,6 +1324,9 @@ final class EdgeDeckCoordinator: ObservableObject {
         let requestedFocusHoverID = EdgeDeckLaunchArguments.requestedFocusHoverID(arguments)
         if let requestedSurfaceStyle {
             snapshotPreferences.surfaceStyleOverride = requestedSurfaceStyle == .hairline ? .hairline : .cards
+        }
+        if let requestedDockLayout = EdgeDeckLaunchArguments.requestedDockLayout(arguments) {
+            snapshotPreferences.pinnedLayoutMode = requestedDockLayout
         }
 
         let snapshotDrawer = EdgeDrawerController(
