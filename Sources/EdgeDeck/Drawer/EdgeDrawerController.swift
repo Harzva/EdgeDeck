@@ -44,6 +44,8 @@ public final class EdgeDrawerController: NSObject {
 
     private var keyDownMonitor: Any?
     private var globalClickMonitor: Any?
+    private var dragReleaseLocalMonitor: Any?
+    private var dragReleaseGlobalMonitor: Any?
     private var hoverHideTask: Task<Void, Never>?
     var idleHibernationTask: Task<Void, Never>?
     private let reclaimHandlerID = UUID()
@@ -208,6 +210,7 @@ public final class EdgeDrawerController: NSObject {
         focusCoordinator.resetImmediately()
         snapPreviewOverlay.hide()
         isDragging = false
+        removeDragReleaseMonitors()
         isDropTargeted = false
         dragOriginFrame = nil
         removeDismissMonitors()
@@ -275,9 +278,7 @@ public final class EdgeDrawerController: NSObject {
         onOpenSearch: @escaping @MainActor () -> Void,
         onOpenWorkbench: @escaping @MainActor (String?) -> Void
     ) {
-        hoverHideTask?.cancel()
-        hoverHideTask = nil
-        isDropTargeted = true
+        setDropTargeted(true, refreshView: false)
         show(
             preferences: preferences,
             extensionManager: extensionManager,
@@ -289,10 +290,29 @@ public final class EdgeDrawerController: NSObject {
     }
 
     public func clearDragDropHighlight() {
+        removeDragReleaseMonitors()
         guard isDropTargeted else { return }
         isDropTargeted = false
         if isVisible {
             updateRootView(forcedColorScheme: resolvedColorScheme(), paddedSnapshotBackdrop: false)
+        }
+    }
+
+    private func setDropTargeted(_ targeted: Bool, refreshView: Bool = true) {
+        if targeted {
+            hoverHideTask?.cancel()
+            hoverHideTask = nil
+            installDragReleaseMonitors()
+        } else {
+            removeDragReleaseMonitors()
+        }
+        guard isDropTargeted != targeted else { return }
+        isDropTargeted = targeted
+        if refreshView, isVisible {
+            updateRootView(
+                forcedColorScheme: resolvedColorScheme(),
+                paddedSnapshotBackdrop: false
+            )
         }
     }
 
@@ -302,6 +322,7 @@ public final class EdgeDrawerController: NSObject {
         let normalizedURLs = urls.map(Self.normalizeDroppedURL)
         let normalizedStrings = strings.map(Self.normalizeDroppedString)
         let pinned = pinnedStore.pin(droppedURLs: normalizedURLs, droppedStrings: normalizedStrings, side: side)
+        removeDragReleaseMonitors()
         isDropTargeted = false
         if !pinned.isEmpty {
             lastDropNotice = pinned.count == 1
@@ -887,20 +908,7 @@ public final class EdgeDrawerController: NSObject {
             return self.resolvedRole(for: self.effectiveSide) == .workspaceDock
         }
         container.onDragHighlightChanged = { [weak self] targeted in
-            guard let self else { return }
-            if targeted {
-                self.hoverHideTask?.cancel()
-                self.hoverHideTask = nil
-            }
-            if self.isDropTargeted != targeted {
-                self.isDropTargeted = targeted
-                if self.isVisible {
-                    self.updateRootView(
-                        forcedColorScheme: self.resolvedColorScheme(),
-                        paddedSnapshotBackdrop: false
-                    )
-                }
-            }
+            self?.setDropTargeted(targeted)
         }
         container.onPerformDrop = { [weak self] urls, strings in
             self?.handleExternalDrop(urls: urls, strings: strings) ?? false
@@ -971,6 +979,8 @@ public final class EdgeDrawerController: NSObject {
                     if targeted {
                         self.hoverHideTask?.cancel()
                         self.hoverHideTask = nil
+                    } else {
+                        self.clearDragDropHighlight()
                     }
                 },
                 onOpenHub: onOpenHub,
@@ -1061,20 +1071,7 @@ public final class EdgeDrawerController: NSObject {
                 return self.resolvedRole(for: self.effectiveSide) == .workspaceDock
             }
             host.onDragHighlightChanged = { [weak self] targeted in
-                guard let self else { return }
-                if targeted {
-                    self.hoverHideTask?.cancel()
-                    self.hoverHideTask = nil
-                }
-                if self.isDropTargeted != targeted {
-                    self.isDropTargeted = targeted
-                    if self.isVisible {
-                        self.updateRootView(
-                            forcedColorScheme: self.resolvedColorScheme(),
-                            paddedSnapshotBackdrop: false
-                        )
-                    }
-                }
+                self?.setDropTargeted(targeted)
             }
             host.onPerformDrop = { [weak self] urls, strings in
                 self?.handleExternalDrop(urls: urls, strings: strings) ?? false
@@ -1108,12 +1105,18 @@ public final class EdgeDrawerController: NSObject {
     // MARK: - Hover-Exit Grace Period & Dismiss Monitors
 
     private func handleMouseEntered() {
+        if isDropTargeted && NSEvent.pressedMouseButtons == 0 {
+            clearDragDropHighlight()
+        }
         isMouseInside = true
         hoverHideTask?.cancel()
         hoverHideTask = nil
     }
 
     private func handleMouseExited() {
+        if isDropTargeted && NSEvent.pressedMouseButtons == 0 {
+            clearDragDropHighlight()
+        }
         isMouseInside = false
         guard isVisible, !isVisualCheckMode, !isDragging, !isDropTargeted else { return }
         guard !isCurrentSidePinned() else { return }
@@ -1168,7 +1171,36 @@ public final class EdgeDrawerController: NSObject {
         }
     }
 
+    private func installDragReleaseMonitors() {
+        removeDragReleaseMonitors()
+
+        dragReleaseLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
+            Task { @MainActor [weak self] in
+                self?.clearDragDropHighlight()
+            }
+            return event
+        }
+
+        dragReleaseGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.clearDragDropHighlight()
+            }
+        }
+    }
+
+    private func removeDragReleaseMonitors() {
+        if let dragReleaseLocalMonitor {
+            NSEvent.removeMonitor(dragReleaseLocalMonitor)
+            self.dragReleaseLocalMonitor = nil
+        }
+        if let dragReleaseGlobalMonitor {
+            NSEvent.removeMonitor(dragReleaseGlobalMonitor)
+            self.dragReleaseGlobalMonitor = nil
+        }
+    }
+
     private func removeDismissMonitors() {
+        removeDragReleaseMonitors()
         if let keyDownMonitor {
             NSEvent.removeMonitor(keyDownMonitor)
             self.keyDownMonitor = nil
@@ -1339,6 +1371,13 @@ private final class EdgeDropForwardingHostingView<Content: View>: NSHostingView<
         super.draggingEnded(sender)
     }
 
+    override func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
+        if acceptsDropProvider?() == true {
+            onDragHighlightChanged?(false)
+        }
+        super.concludeDragOperation(sender)
+    }
+
     override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         if acceptsDropProvider?() == true,
            EdgeAppKitDropSupport.canAccept(sender.draggingPasteboard) {
@@ -1426,6 +1465,11 @@ final class EdgeDrawerTrackingContainerView: NSView {
 
     override func draggingEnded(_ sender: any NSDraggingInfo) {
         onDragHighlightChanged?(false)
+    }
+
+    override func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
+        onDragHighlightChanged?(false)
+        super.concludeDragOperation(sender)
     }
 
     override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {

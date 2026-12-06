@@ -285,4 +285,50 @@ final class EdgeV4IntegrationTests: XCTestCase {
         let configFile = configDir.appendingPathComponent("mac-task-manager.json")
         XCTAssertFalse(FileManager.default.fileExists(atPath: configFile.path))
     }
+
+    // MARK: - 6. Drag-Drop Highlight Lifecycle Clears Cleanly
+
+    func testDrawerControllerDropHighlightLifecycle() {
+        let configDir = tempDir.appendingPathComponent("PinnedDock", isDirectory: true)
+        let pinnedStore = EdgePinnedDockStore(fileURL: configDir.appendingPathComponent("pinned.json"))
+        let screenshotStore = EdgeScreenshotShelfStore(paths: EdgeAppPaths(baseURL: tempDir, homeDirectoryURL: tempDir))
+        let controller = EdgeDrawerController(
+            side: .left,
+            pinnedStore: pinnedStore,
+            screenshotStore: screenshotStore
+        )
+        let prefs = EdgeDeckPreferences(defaults: defaults)
+        prefs.setSideEnabled(.left, enabled: true)
+        prefs.setSideRole(.left, role: .workspaceDock)
+        let extManager = EdgeExtensionManager(
+            catalog: EdgeExtensionCatalog(directoryURL: tempDir.appendingPathComponent("Extensions", isDirectory: true)),
+            trustStore: EdgeExtensionTrustStore(fileURL: tempDir.appendingPathComponent("trust.json")),
+            configStore: EdgeExtensionConfigStore(directoryURL: tempDir.appendingPathComponent("ExtensionConfigs", isDirectory: true)),
+            userDefaults: defaults
+        )
+
+        XCTAssertFalse(controller.isDropTargeted)
+        controller.showForDragDrop(
+            preferences: prefs,
+            extensionManager: extManager,
+            pinnedStore: pinnedStore,
+            onOpenSearch: {},
+            onOpenWorkbench: { _ in }
+        )
+        XCTAssertTrue(controller.isDropTargeted)
+
+        controller.clearDragDropHighlight()
+        XCTAssertFalse(controller.isDropTargeted)
+
+        controller.showForDragDrop(
+            preferences: prefs,
+            extensionManager: extManager,
+            pinnedStore: pinnedStore,
+            onOpenSearch: {},
+            onOpenWorkbench: { _ in }
+        )
+        XCTAssertTrue(controller.isDropTargeted)
+        controller.hide()
+        XCTAssertFalse(controller.isDropTargeted)
+    }
 }

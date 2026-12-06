@@ -290,7 +290,9 @@ public struct EdgeWorkspaceDockView: View {
             of: [UTType.fileURL, UTType.url, UTType.utf8PlainText, UTType.plainText],
             isTargeted: $isLocalSwiftUIDropTargeted
         ) { providers in
-            EdgePinnedDropHelper.handleDrop(providers: providers, onDropPayload: onDropPayload)
+            isLocalSwiftUIDropTargeted = false
+            onDropTargetChanged(false)
+            return EdgePinnedDropHelper.handleDrop(providers: providers, onDropPayload: onDropPayload)
         }
         .onChange(of: isLocalSwiftUIDropTargeted) { targeted in
             onDropTargetChanged(targeted)
@@ -346,7 +348,11 @@ public struct EdgeWorkspaceDockView: View {
                 if selectedTab == .screenshots {
                     EdgeScreenshotShelfView(
                         store: screenshotStore,
-                        onAuthorizedFolderChanged: onScreenshotFolderChanged
+                        onAuthorizedFolderChanged: onScreenshotFolderChanged,
+                        onDropCompleted: {
+                            isLocalSwiftUIDropTargeted = false
+                            onDropTargetChanged(false)
+                        }
                     )
                     .padding(.horizontal, 12)
                     .padding(.bottom, 8)

@@ -181,6 +181,7 @@ public struct EdgeScreenshotShelfView: View {
 
     @ObservedObject public var store: EdgeScreenshotShelfStore
     public let onAuthorizedFolderChanged: (@MainActor () -> Void)?
+    public let onDropCompleted: (@MainActor () -> Void)?
 
     @State private var selectedFilter: EdgeScreenshotFilter
     @State private var layout: EdgeScreenshotLayout
@@ -197,10 +198,12 @@ public struct EdgeScreenshotShelfView: View {
         store: EdgeScreenshotShelfStore = .shared,
         initialFilter: EdgeScreenshotFilter = .all,
         initialLayout: EdgeScreenshotLayout = .grid,
-        onAuthorizedFolderChanged: (@MainActor () -> Void)? = nil
+        onAuthorizedFolderChanged: (@MainActor () -> Void)? = nil,
+        onDropCompleted: (@MainActor () -> Void)? = nil
     ) {
         self.store = store
         self.onAuthorizedFolderChanged = onAuthorizedFolderChanged
+        self.onDropCompleted = onDropCompleted
         self._selectedFilter = State(initialValue: initialFilter)
         self._layout = State(initialValue: initialLayout)
     }
@@ -252,6 +255,11 @@ public struct EdgeScreenshotShelfView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
                 handleFileDrop(providers)
+            }
+            .onChange(of: isDropTargeted) { targeted in
+                if !targeted {
+                    onDropCompleted?()
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -788,6 +796,9 @@ public struct EdgeScreenshotShelfView: View {
         let typeID = UTType.fileURL.identifier
         let matching = providers.filter { $0.hasItemConformingToTypeIdentifier(typeID) }
         guard !matching.isEmpty else { return false }
+
+        isDropTargeted = false
+        onDropCompleted?()
 
         let collector = EdgeDroppedURLCollector(expectedCount: matching.count) { urls in
             Task { @MainActor in
