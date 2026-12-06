@@ -1,0 +1,49 @@
+{
+  "id": "taskline-bridge",
+  "name": "Taskline 任务桥",
+  "subtitle": "安全桥接 Taskline 晾衣绳任务与 Agent 注册表",
+  "version": "1.0.0",
+  "icon": "point.3.connected.trianglepath.dotted",
+  "order": 20,
+  "entry": "panel/index.html",
+  "pinTo": ["overview", "tools"],
+  "statusAction": "popover-summary",
+  "quickActionIDs": ["open-taskline"],
+  "actions": [
+    {
+      "id": "popover-summary",
+      "title": "卡片摘要",
+      "path": "actions/taskline_bridge.py",
+      "args": ["popover-summary"],
+      "readOnly": true,
+      "timeoutSeconds": 5
+    },
+    {
+      "id": "full-snapshot",
+      "title": "完整快照",
+      "path": "actions/taskline_bridge.py",
+      "args": ["full-snapshot"],
+      "readOnly": true,
+      "timeoutSeconds": 8
+    },
+    {
+      "id": "add-task",
+      "title": "安全挂入任务",
+      "icon": "plus.circle",
+      "path": "actions/taskline_bridge.py",
+      "args": ["add-task"],
+      "readOnly": false,
+      "timeoutSeconds": 8
+    },
+    {
+      "id": "open-taskline",
+      "title": "打开 Taskline",
+      "icon": "arrow.up.right.square",
+      "path": "actions/taskline_bridge.py",
+      "args": ["open-taskline"],
+      "readOnly": false,
+      "allowURLTrigger": true,
+      "timeoutSeconds": 8
+    }
+  ]
+}

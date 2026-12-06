@@ -1,0 +1,21 @@
+# Build & packaging outputs
+.build/
+.swiftpm/
+dist/
+DerivedData/
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+
+# macOS & external volume metadata
+.DS_Store
+._*
+
+# Local code signing & private runtime configs
+LocalSigning.xcconfig
+servers.json
+
+# Python bytecode caches
+__pycache__/
+*.pyc
+*.pyo

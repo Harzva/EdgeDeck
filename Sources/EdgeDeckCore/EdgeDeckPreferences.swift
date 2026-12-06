@@ -1,0 +1,976 @@
+import AppKit
+import Combine
+import Foundation
+
+/// Built-in starter widgets included with universal EdgeDeck.
+public enum EdgeStarterWidgetID: String, CaseIterable, Codable, Identifiable, Sendable {
+    case systemPulse
+    case quickCapture
+    case extensions
+    case starterGuide
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .systemPulse: return "系统状态环"
+        case .quickCapture: return "随手记与暂存"
+        case .extensions: return "扩展工作台"
+        case .starterGuide: return "扩展引导"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .systemPulse: return "gauge.with.dots.needle.67percent"
+        case .quickCapture: return "tray.and.arrow.down"
+        case .extensions: return "puzzlepiece.extension"
+        case .starterGuide: return "sparkles"
+        }
+    }
+
+    public static let defaultOrder: [EdgeStarterWidgetID] = [
+        .systemPulse,
+        .quickCapture,
+        .extensions,
+        .starterGuide,
+    ]
+}
+
+/// Safe macOS Carbon hotkey presets for Drawer and Quick Search (zero Accessibility/TCC required).
+public enum EdgeHotkeyPreset: String, CaseIterable, Codable, Identifiable, Sendable {
+    case controlOptionE
+    case controlOptionD
+    case controlOptionRightBracket
+    case controlOptionSpace
+    case optionShiftSpace
+    case controlOptionK
+    case disabled
+
+    public var id: String { rawValue }
+
+    public static let drawerPresets: [EdgeHotkeyPreset] = [
+        .controlOptionE,
+        .controlOptionD,
+        .controlOptionRightBracket,
+        .disabled,
+    ]
+
+    public static let searchPresets: [EdgeHotkeyPreset] = [
+        .controlOptionSpace,
+        .optionShiftSpace,
+        .controlOptionK,
+        .disabled,
+    ]
+
+    public var displayName: String {
+        switch self {
+        case .controlOptionE: return "⌃⌥E"
+        case .controlOptionD: return "⌃⌥D"
+        case .controlOptionRightBracket: return "⌃⌥]"
+        case .controlOptionSpace: return "⌃⌥Space"
+        case .optionShiftSpace: return "⌥⇧Space"
+        case .controlOptionK: return "⌃⌥K"
+        case .disabled: return "已关闭"
+        }
+    }
+
+    public var keyComboBadge: String {
+        switch self {
+        case .disabled: return "未启用"
+        default: return displayName
+        }
+    }
+
+    /// Carbon virtual key code (`kVK_*`).
+    public var carbonKeyCode: UInt32? {
+        switch self {
+        case .controlOptionE: return 14            // kVK_ANSI_E
+        case .controlOptionD: return 2             // kVK_ANSI_D
+        case .controlOptionRightBracket: return 30 // kVK_ANSI_RightBracket
+        case .controlOptionSpace: return 49        // kVK_Space
+        case .optionShiftSpace: return 49          // kVK_Space
+        case .controlOptionK: return 40            // kVK_ANSI_K
+        case .disabled: return nil
+        }
+    }
+
+    /// Carbon modifier bitmask (`controlKey = 4096`, `optionKey = 2048`, `shiftKey = 512`).
+    public var carbonModifiers: UInt32 {
+        let controlMask: UInt32 = 4096
+        let optionMask: UInt32 = 2048
+        let shiftMask: UInt32 = 512
+
+        switch self {
+        case .controlOptionE, .controlOptionD, .controlOptionRightBracket, .controlOptionSpace, .controlOptionK:
+            return controlMask | optionMask
+        case .optionShiftSpace:
+            return optionMask | shiftMask
+        case .disabled:
+            return 0
+        }
+    }
+}
+
+/// Preferred visual appearance / architectural skin for EdgeDeck surfaces.
+/// Defaults to `.obsidian` so the curved obsidian wing blends seamlessly with the dark screen bezel.
+public enum EdgeAppearanceMode: String, CaseIterable, Codable, Identifiable, Sendable {
+    case obsidian
+    case midnight
+    case graphite
+    case emerald
+    case amethyst
+    case porcelain
+    case system
+
+    public var id: String { rawValue }
+
+    public static let darkSkins: [EdgeAppearanceMode] = [
+        .obsidian,
+        .midnight,
+        .graphite,
+        .emerald,
+        .amethyst,
+    ]
+
+    public static let orderedForPicker: [EdgeAppearanceMode] = [
+        .obsidian,
+        .midnight,
+        .graphite,
+        .emerald,
+        .amethyst,
+        .porcelain,
+        .system,
+    ]
+
+    public var displayName: String {
+        switch self {
+        case .obsidian: return "曜石纯黑"
+        case .midnight: return "午夜深蓝"
+        case .graphite: return "钛金石墨"
+        case .emerald: return "幽谷墨绿"
+        case .amethyst: return "暮夜紫晶"
+        case .porcelain: return "素瓷浅色"
+        case .system: return "跟随系统"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .obsidian: return "零缝隙黑边融合"
+        case .midnight: return "深邃午夜铝感"
+        case .graphite: return "温润钛黑琥珀"
+        case .emerald: return "护眼松石深绿"
+        case .amethyst: return "极光暗紫质感"
+        case .porcelain: return "通透磨砂瓷白"
+        case .system: return "自动匹配外观"
+        }
+    }
+
+    public var isDarkSkin: Bool {
+        switch self {
+        case .obsidian, .midnight, .graphite, .emerald, .amethyst:
+            return true
+        case .porcelain, .system:
+            return false
+        }
+    }
+
+    public var swatchSurfaceHex: UInt32 {
+        switch self {
+        case .obsidian: return 0x06060A
+        case .midnight: return 0x081020
+        case .graphite: return 0x15171C
+        case .emerald: return 0x071512
+        case .amethyst: return 0x120B20
+        case .porcelain: return 0xF5F6FA
+        case .system: return 0x7A7A88
+        }
+    }
+
+    public var swatchAccentHex: UInt32 {
+        switch self {
+        case .obsidian: return 0x6E9BFF
+        case .midnight: return 0x5EA8FF
+        case .graphite: return 0xE5A95C
+        case .emerald: return 0x34D399
+        case .amethyst: return 0xB27CFF
+        case .porcelain: return 0x3B5BFF
+        case .system: return 0x5B8CFF
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .obsidian: return "moon.fill"
+        case .midnight: return "moon.stars.fill"
+        case .graphite: return "circle.hexagongrid.fill"
+        case .emerald: return "leaf.fill"
+        case .amethyst: return "sparkles"
+        case .porcelain: return "sun.max.fill"
+        case .system: return "circle.lefthalf.filled"
+        }
+    }
+
+    public var nsAppearanceName: NSAppearance.Name? {
+        switch self {
+        case .obsidian, .midnight, .graphite, .emerald, .amethyst:
+            return .darkAqua
+        case .porcelain:
+            return .aqua
+        case .system:
+            return nil
+        }
+    }
+}
+
+/// Persistent user preferences for EdgeDeck with injectable `UserDefaults` for deterministic testing.
+@MainActor
+public final class EdgeDeckPreferences: ObservableObject {
+    public static let shared = EdgeDeckPreferences()
+
+    nonisolated public static let dwellRange: ClosedRange<Int> = 80...800
+    nonisolated public static let tendederoBundleIdentifier = "app.tendedero.Tendedero"
+    nonisolated public static let defaultAssistantName = "EdgeDeck"
+    nonisolated public static let maxPersonaNameLength = 40
+
+    private enum Keys {
+        static let dockSide = "EdgeDeck.dockSide"
+        static let edgeTriggerEnabled = "EdgeDeck.edgeTriggerEnabled"
+        static let edgeTriggerDwellMs = "EdgeDeck.edgeTriggerDwellMs"
+        static let pinned = "EdgeDeck.pinned"
+        static let ambientEdgeIndicator = "EdgeDeck.ambientEdgeIndicator"
+        static let drawerShortcut = "EdgeDeck.drawerShortcut"
+        static let searchShortcut = "EdgeDeck.searchShortcut"
+        static let widgetOrder = "EdgeDeck.widgetOrder"
+        static let hiddenWidgetIDs = "EdgeDeck.hiddenWidgetIDs"
+        static let assistantName = "EdgeDeck.assistantName"
+        static let userNickname = "EdgeDeck.userNickname"
+        static let sideConfigs = "EdgeDeck.sideConfigs"
+        static let appearanceMode = "EdgeDeck.appearanceMode"
+        static let activeSkinID = "EdgeDeck.activeSkinID"
+        static let surfaceStyleOverride = "EdgeDeck.surfaceStyleOverride"
+        static let widgetFocusPreferences = "EdgeDeck.widgetFocusPreferences"
+        static let venomEdgeEnabled = "EdgeDeck.venomEdgeEnabled"
+        static let screenshotAuthorizedFolderPath = "EdgeDeck.screenshotAuthorizedFolderPath"
+        static let screenshotAuthorizedFolderBookmark = "EdgeDeck.screenshotAuthorizedFolderBookmark"
+        static let marketplaceFeedURLs = "EdgeDeck.marketplaceFeedURLs"
+        static let openWebInExternalBrowserByDefault = "EdgeDeck.openWebInExternalBrowserByDefault"
+        static let pinnedSortMode = "EdgeDeck.pinnedSortMode"
+        static let pinnedGroupedView = "EdgeDeck.pinnedGroupedView"
+    }
+
+    public let defaults: UserDefaults
+    private var isRestoring = false
+    private var isSyncingLegacySideProperties = false
+    private var isSyncingSkinProperties = false
+
+    @Published public var assistantName: String {
+        didSet {
+            guard !isRestoring else { return }
+            guard let sanitized = Self.sanitizeAssistantName(assistantName) else {
+                let fallback = Self.sanitizeAssistantName(oldValue) ?? Self.defaultAssistantName
+                if assistantName != fallback {
+                    assistantName = fallback
+                }
+                return
+            }
+            if sanitized != assistantName {
+                assistantName = sanitized
+                return
+            }
+            defaults.set(sanitized, forKey: Keys.assistantName)
+        }
+    }
+
+    @Published public var userNickname: String {
+        didSet {
+            guard !isRestoring else { return }
+            guard let sanitized = Self.sanitizeUserNickname(userNickname) else {
+                let fallback = Self.sanitizeUserNickname(oldValue) ?? ""
+                if userNickname != fallback {
+                    userNickname = fallback
+                }
+                return
+            }
+            if sanitized != userNickname {
+                userNickname = sanitized
+                return
+            }
+            defaults.set(sanitized, forKey: Keys.userNickname)
+        }
+    }
+
+    @Published public private(set) var sideConfigs: [EdgeDockSide: EdgeSideConfig]
+
+    @Published public var dockSide: EdgeDockSide {
+        didSet {
+            persistIfReady {
+                defaults.set(dockSide.rawValue, forKey: Keys.dockSide)
+                guard !isSyncingLegacySideProperties else { return }
+                isSyncingLegacySideProperties = true
+                var updated = sideConfigs
+                var cfg = updated[dockSide] ?? EdgeSideConfig.defaultConfig(for: dockSide)
+                cfg.enabled = true
+                cfg.pinned = pinned
+                cfg.edgeTriggerEnabled = edgeTriggerEnabled
+                updated[dockSide] = cfg.clamped(for: dockSide)
+                sideConfigs = updated
+                persistSideConfigs()
+                isSyncingLegacySideProperties = false
+            }
+        }
+    }
+
+    @Published public var edgeTriggerEnabled: Bool {
+        didSet {
+            persistIfReady {
+                defaults.set(edgeTriggerEnabled, forKey: Keys.edgeTriggerEnabled)
+                guard !isSyncingLegacySideProperties else { return }
+                isSyncingLegacySideProperties = true
+                var updated = sideConfigs
+                var cfg = updated[dockSide] ?? EdgeSideConfig.defaultConfig(for: dockSide)
+                cfg.edgeTriggerEnabled = edgeTriggerEnabled
+                updated[dockSide] = cfg.clamped(for: dockSide)
+                sideConfigs = updated
+                persistSideConfigs()
+                isSyncingLegacySideProperties = false
+            }
+        }
+    }
+
+    @Published public var edgeTriggerDwellMs: Int {
+        didSet {
+            let clamped = Self.clampDwell(edgeTriggerDwellMs)
+            if clamped != edgeTriggerDwellMs {
+                edgeTriggerDwellMs = clamped
+                return
+            }
+            persistIfReady { defaults.set(clamped, forKey: Keys.edgeTriggerDwellMs) }
+        }
+    }
+
+    @Published public var pinned: Bool {
+        didSet {
+            persistIfReady {
+                defaults.set(pinned, forKey: Keys.pinned)
+                guard !isSyncingLegacySideProperties else { return }
+                isSyncingLegacySideProperties = true
+                var updated = sideConfigs
+                var cfg = updated[dockSide] ?? EdgeSideConfig.defaultConfig(for: dockSide)
+                cfg.pinned = pinned
+                updated[dockSide] = cfg.clamped(for: dockSide)
+                sideConfigs = updated
+                persistSideConfigs()
+                isSyncingLegacySideProperties = false
+            }
+        }
+    }
+
+    @Published public var appearanceMode: EdgeAppearanceMode {
+        didSet {
+            persistIfReady {
+                defaults.set(appearanceMode.rawValue, forKey: Keys.appearanceMode)
+                guard !isSyncingSkinProperties else { return }
+                isSyncingSkinProperties = true
+                if appearanceMode != .system {
+                    let mappedID = EdgeSkinPresets.preset(forLegacyAppearance: appearanceMode).id
+                    if activeSkinID != mappedID {
+                        activeSkinID = mappedID
+                    }
+                    defaults.set(mappedID, forKey: Keys.activeSkinID)
+                }
+                isSyncingSkinProperties = false
+            }
+        }
+    }
+
+    @Published public var activeSkinID: String {
+        didSet {
+            let trimmed = activeSkinID.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolved = EdgeExtensionManifest.isSafeIdentifier(trimmed)
+                ? trimmed
+                : EdgeSkinPresets.obsidian.id
+            if resolved != activeSkinID {
+                activeSkinID = resolved
+                return
+            }
+            persistIfReady {
+                defaults.set(resolved, forKey: Keys.activeSkinID)
+                guard !isSyncingSkinProperties else { return }
+                isSyncingSkinProperties = true
+                if let legacy = EdgeSkinPresets.legacyAppearance(forSkinID: resolved) {
+                    if appearanceMode != legacy {
+                        appearanceMode = legacy
+                    }
+                    defaults.set(legacy.rawValue, forKey: Keys.appearanceMode)
+                } else if let preset = EdgeSkinPresets.preset(id: resolved) {
+                    let fallbackMode: EdgeAppearanceMode = preset.isDark ? .obsidian : .porcelain
+                    if appearanceMode != fallbackMode {
+                        appearanceMode = fallbackMode
+                    }
+                    defaults.set(fallbackMode.rawValue, forKey: Keys.appearanceMode)
+                }
+                isSyncingSkinProperties = false
+            }
+        }
+    }
+
+    @Published public var surfaceStyleOverride: EdgeSurfaceStyleOverride {
+        didSet {
+            persistIfReady {
+                defaults.set(surfaceStyleOverride.rawValue, forKey: Keys.surfaceStyleOverride)
+            }
+        }
+    }
+
+    @Published public var widgetFocusPreferences: [String: EdgeWidgetFocusItemPreference] {
+        didSet {
+            persistIfReady {
+                persistWidgetFocusPreferences()
+            }
+        }
+    }
+
+    @Published public var venomEdgeEnabled: Bool {
+        didSet { persistIfReady { defaults.set(venomEdgeEnabled, forKey: Keys.venomEdgeEnabled) } }
+    }
+
+    @Published public var screenshotAuthorizedFolderPath: String? {
+        didSet {
+            persistIfReady {
+                if let path = screenshotAuthorizedFolderPath, !path.isEmpty {
+                    defaults.set(path, forKey: Keys.screenshotAuthorizedFolderPath)
+                } else {
+                    defaults.removeObject(forKey: Keys.screenshotAuthorizedFolderPath)
+                }
+            }
+        }
+    }
+
+    @Published public var screenshotAuthorizedFolderBookmark: Data? {
+        didSet {
+            persistIfReady {
+                if let bookmark = screenshotAuthorizedFolderBookmark, !bookmark.isEmpty {
+                    defaults.set(bookmark, forKey: Keys.screenshotAuthorizedFolderBookmark)
+                } else {
+                    defaults.removeObject(forKey: Keys.screenshotAuthorizedFolderBookmark)
+                }
+            }
+        }
+    }
+
+    @Published public var marketplaceFeedURLs: [String] {
+        didSet {
+            let normalized = Self.normalizeMarketplaceFeedURLs(marketplaceFeedURLs)
+            if normalized != marketplaceFeedURLs {
+                marketplaceFeedURLs = normalized
+                return
+            }
+            persistIfReady {
+                defaults.set(normalized, forKey: Keys.marketplaceFeedURLs)
+            }
+        }
+    }
+
+    @Published public var openWebInExternalBrowserByDefault: Bool {
+        didSet {
+            persistIfReady {
+                defaults.set(openWebInExternalBrowserByDefault, forKey: Keys.openWebInExternalBrowserByDefault)
+            }
+        }
+    }
+
+    @Published public var pinnedSortMode: EdgePinnedSortMode {
+        didSet {
+            persistIfReady {
+                defaults.set(pinnedSortMode.rawValue, forKey: Keys.pinnedSortMode)
+            }
+        }
+    }
+
+    @Published public var pinnedGroupedView: Bool {
+        didSet {
+            persistIfReady {
+                defaults.set(pinnedGroupedView, forKey: Keys.pinnedGroupedView)
+            }
+        }
+    }
+
+    @Published public var ambientEdgeIndicator: Bool {
+        didSet { persistIfReady { defaults.set(ambientEdgeIndicator, forKey: Keys.ambientEdgeIndicator) } }
+    }
+
+    @Published public var drawerShortcut: EdgeHotkeyPreset {
+        didSet { persistIfReady { defaults.set(drawerShortcut.rawValue, forKey: Keys.drawerShortcut) } }
+    }
+
+    @Published public var searchShortcut: EdgeHotkeyPreset {
+        didSet { persistIfReady { defaults.set(searchShortcut.rawValue, forKey: Keys.searchShortcut) } }
+    }
+
+    @Published public var widgetOrder: [EdgeStarterWidgetID] {
+        didSet {
+            let normalized = Self.normalizeOrder(widgetOrder)
+            if normalized != widgetOrder {
+                widgetOrder = normalized
+                return
+            }
+            persistIfReady {
+                defaults.set(normalized.map(\.rawValue), forKey: Keys.widgetOrder)
+            }
+        }
+    }
+
+    @Published public var hiddenWidgetIDs: Set<EdgeStarterWidgetID> {
+        didSet {
+            persistIfReady {
+                defaults.set(hiddenWidgetIDs.map(\.rawValue).sorted(), forKey: Keys.hiddenWidgetIDs)
+            }
+        }
+    }
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.isRestoring = true
+
+        let storedSideRaw = defaults.string(forKey: Keys.dockSide)
+        let storedSide = storedSideRaw.flatMap(EdgeDockSide.init(rawValue:)) ?? .right
+        let storedTriggerObj = defaults.object(forKey: Keys.edgeTriggerEnabled) as? Bool
+        let storedDwell = defaults.object(forKey: Keys.edgeTriggerDwellMs) as? Int ?? 180
+        let storedPinnedObj = defaults.object(forKey: Keys.pinned) as? Bool
+        let storedAmbient = defaults.object(forKey: Keys.ambientEdgeIndicator) as? Bool ?? true
+        let storedDrawerKey = defaults.string(forKey: Keys.drawerShortcut)
+            .flatMap(EdgeHotkeyPreset.init(rawValue:)) ?? .controlOptionE
+        let storedSearchKey = defaults.string(forKey: Keys.searchShortcut)
+            .flatMap(EdgeHotkeyPreset.init(rawValue:)) ?? .controlOptionSpace
+        let rawOrder = (defaults.stringArray(forKey: Keys.widgetOrder) ?? [])
+            .compactMap(EdgeStarterWidgetID.init(rawValue:))
+        let rawHidden = (defaults.stringArray(forKey: Keys.hiddenWidgetIDs) ?? [])
+            .compactMap(EdgeStarterWidgetID.init(rawValue:))
+        let storedAssistantName = defaults.string(forKey: Keys.assistantName)
+            .flatMap(Self.sanitizeAssistantName) ?? Self.defaultAssistantName
+        let storedUserNickname = defaults.string(forKey: Keys.userNickname)
+            .flatMap(Self.sanitizeUserNickname) ?? ""
+        let storedAppearanceMode = defaults.string(forKey: Keys.appearanceMode)
+            .flatMap(EdgeAppearanceMode.init(rawValue:)) ?? .obsidian
+        let storedActiveSkinID: String = {
+            if let raw = defaults.string(forKey: Keys.activeSkinID)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               EdgeExtensionManifest.isSafeIdentifier(raw) {
+                return raw
+            }
+            return EdgeSkinPresets.preset(forLegacyAppearance: storedAppearanceMode).id
+        }()
+        let storedSurfaceStyleOverride = defaults.string(forKey: Keys.surfaceStyleOverride)
+            .flatMap(EdgeSurfaceStyleOverride.init(rawValue:)) ?? .followSkin
+        let storedWidgetFocusPreferences: [String: EdgeWidgetFocusItemPreference] = {
+            if let data = defaults.data(forKey: Keys.widgetFocusPreferences),
+               let decoded = try? JSONDecoder().decode([String: EdgeWidgetFocusItemPreference].self, from: data) {
+                return decoded
+            }
+            return Self.defaultWidgetFocusPreferences()
+        }()
+        let storedVenomEdgeEnabled = defaults.object(forKey: Keys.venomEdgeEnabled) as? Bool ?? true
+        let storedScreenshotFolderPath = defaults.string(forKey: Keys.screenshotAuthorizedFolderPath)
+        let storedScreenshotFolderBookmark = defaults.data(forKey: Keys.screenshotAuthorizedFolderBookmark)
+        let storedFeedURLs = Self.normalizeMarketplaceFeedURLs(
+            defaults.stringArray(forKey: Keys.marketplaceFeedURLs) ?? []
+        )
+        let storedOpenWebExternal = defaults.object(forKey: Keys.openWebInExternalBrowserByDefault) as? Bool ?? true
+        let storedPinnedSortMode = defaults.string(forKey: Keys.pinnedSortMode)
+            .flatMap(EdgePinnedSortMode.init(rawValue:)) ?? .frequency
+        let storedPinnedGroupedView = defaults.object(forKey: Keys.pinnedGroupedView) as? Bool ?? true
+
+        var resolvedConfigs = Self.defaultSideConfigs()
+        if let data = defaults.data(forKey: Keys.sideConfigs),
+           let decoded = try? JSONDecoder().decode([String: EdgeSideConfig].self, from: data) {
+            for (rawKey, cfg) in decoded {
+                if let side = EdgeDockSide(rawValue: rawKey) {
+                    resolvedConfigs[side] = cfg.clamped(for: side)
+                }
+            }
+        } else if storedSideRaw != nil || storedPinnedObj != nil || storedTriggerObj != nil {
+            var legacySideCfg = resolvedConfigs[storedSide] ?? EdgeSideConfig.defaultConfig(for: storedSide)
+            if storedSideRaw != nil {
+                legacySideCfg.enabled = true
+            }
+            if let storedPinnedObj {
+                legacySideCfg.pinned = storedPinnedObj
+            }
+            if let storedTriggerObj {
+                legacySideCfg.edgeTriggerEnabled = storedTriggerObj
+            }
+            resolvedConfigs[storedSide] = legacySideCfg.clamped(for: storedSide)
+        }
+
+        let primarySideCfg = resolvedConfigs[storedSide] ?? EdgeSideConfig.defaultConfig(for: storedSide)
+
+        self.assistantName = storedAssistantName
+        self.userNickname = storedUserNickname
+        self.sideConfigs = resolvedConfigs
+        self.dockSide = storedSide
+        self.edgeTriggerEnabled = primarySideCfg.edgeTriggerEnabled
+        self.edgeTriggerDwellMs = Self.clampDwell(storedDwell)
+        self.pinned = primarySideCfg.pinned
+        self.appearanceMode = storedAppearanceMode
+        self.activeSkinID = storedActiveSkinID
+        self.surfaceStyleOverride = storedSurfaceStyleOverride
+        self.widgetFocusPreferences = storedWidgetFocusPreferences
+        self.venomEdgeEnabled = storedVenomEdgeEnabled
+        self.screenshotAuthorizedFolderPath = storedScreenshotFolderPath
+        self.screenshotAuthorizedFolderBookmark = storedScreenshotFolderBookmark
+        self.marketplaceFeedURLs = storedFeedURLs
+        self.openWebInExternalBrowserByDefault = storedOpenWebExternal
+        self.pinnedSortMode = storedPinnedSortMode
+        self.pinnedGroupedView = storedPinnedGroupedView
+        self.ambientEdgeIndicator = storedAmbient
+        self.drawerShortcut = storedDrawerKey
+        self.searchShortcut = storedSearchKey
+        self.widgetOrder = Self.normalizeOrder(rawOrder)
+        self.hiddenWidgetIDs = Set(rawHidden)
+
+        self.isRestoring = false
+    }
+
+    // MARK: - Bidirectional Persona Naming
+
+    @discardableResult
+    public func setAssistantName(_ raw: String) -> Bool {
+        guard let sanitized = Self.sanitizeAssistantName(raw) else {
+            return false
+        }
+        assistantName = sanitized
+        return true
+    }
+
+    @discardableResult
+    public func setUserNickname(_ raw: String) -> Bool {
+        guard let sanitized = Self.sanitizeUserNickname(raw) else {
+            return false
+        }
+        userNickname = sanitized
+        return true
+    }
+
+    public func resetPersonaNames() {
+        assistantName = Self.defaultAssistantName
+        userNickname = ""
+    }
+
+    public func greetingText(for date: Date = Date(), calendar: Calendar = .current) -> String? {
+        guard !userNickname.isEmpty else { return nil }
+        let hour = calendar.component(.hour, from: date)
+        let prefix: String
+        switch hour {
+        case 5..<11:
+            prefix = "早上好"
+        case 11..<14:
+            prefix = "中午好"
+        case 14..<18:
+            prefix = "下午好"
+        case 18..<23:
+            prefix = "晚上好"
+        default:
+            prefix = "夜深了"
+        }
+        return "\(prefix)，\(userNickname)"
+    }
+
+    // MARK: - Independent Multi-Side Configuration
+
+    public var enabledSides: [EdgeDockSide] {
+        EdgeDockSide.allCases.filter { config(for: $0).enabled }
+    }
+
+    public func config(for side: EdgeDockSide) -> EdgeSideConfig {
+        (sideConfigs[side] ?? EdgeSideConfig.defaultConfig(for: side)).clamped(for: side)
+    }
+
+    public func updateSideConfig(_ side: EdgeDockSide, _ mutate: (inout EdgeSideConfig) -> Void) {
+        var updated = sideConfigs
+        var cfg = (updated[side] ?? EdgeSideConfig.defaultConfig(for: side)).clamped(for: side)
+        mutate(&cfg)
+        let clamped = cfg.clamped(for: side)
+        updated[side] = clamped
+        sideConfigs = updated
+        persistIfReady {
+            persistSideConfigs()
+            if side == dockSide && !isSyncingLegacySideProperties {
+                isSyncingLegacySideProperties = true
+                if pinned != clamped.pinned {
+                    pinned = clamped.pinned
+                    defaults.set(clamped.pinned, forKey: Keys.pinned)
+                }
+                if edgeTriggerEnabled != clamped.edgeTriggerEnabled {
+                    edgeTriggerEnabled = clamped.edgeTriggerEnabled
+                    defaults.set(clamped.edgeTriggerEnabled, forKey: Keys.edgeTriggerEnabled)
+                }
+                isSyncingLegacySideProperties = false
+            }
+        }
+    }
+
+    public func setSideEnabled(_ side: EdgeDockSide, enabled: Bool) {
+        updateSideConfig(side) { $0.enabled = enabled }
+    }
+
+    public func setSidePinned(_ side: EdgeDockSide, pinned: Bool) {
+        updateSideConfig(side) { $0.pinned = pinned }
+    }
+
+    public func setSideExpandedWidth(_ side: EdgeDockSide, width: CGFloat) {
+        updateSideConfig(side) { $0.expandedWidth = width }
+    }
+
+    public func setSideRailWidth(_ side: EdgeDockSide, width: CGFloat) {
+        updateSideConfig(side) { $0.railWidth = width }
+    }
+
+    public func setSideEdgeTriggerEnabled(_ side: EdgeDockSide, enabled: Bool) {
+        updateSideConfig(side) { $0.edgeTriggerEnabled = enabled }
+    }
+
+    public func setSideRole(_ side: EdgeDockSide, role: EdgeSideRole) {
+        updateSideConfig(side) { $0.role = role }
+    }
+
+    public var visibleWidgetOrder: [EdgeStarterWidgetID] {
+        widgetOrder.filter { !hiddenWidgetIDs.contains($0) }
+    }
+
+    public func isWidgetVisible(_ id: EdgeStarterWidgetID) -> Bool {
+        !hiddenWidgetIDs.contains(id)
+    }
+
+    public func setWidgetVisible(_ id: EdgeStarterWidgetID, visible: Bool) {
+        if visible {
+            hiddenWidgetIDs.remove(id)
+        } else {
+            hiddenWidgetIDs.insert(id)
+        }
+    }
+
+    public func canMoveWidget(_ id: EdgeStarterWidgetID, direction: Int) -> Bool {
+        guard direction != 0, let index = widgetOrder.firstIndex(of: id) else { return false }
+        let target = index + (direction < 0 ? -1 : 1)
+        return widgetOrder.indices.contains(target)
+    }
+
+    public func moveWidget(_ id: EdgeStarterWidgetID, direction: Int) {
+        guard direction != 0, let index = widgetOrder.firstIndex(of: id) else { return }
+        let target = index + (direction < 0 ? -1 : 1)
+        guard widgetOrder.indices.contains(target) else { return }
+        var updated = widgetOrder
+        updated.swapAt(index, target)
+        widgetOrder = updated
+    }
+
+    public func setAuthorizedScreenshotFolder(url: URL, bookmark: Data? = nil) {
+        screenshotAuthorizedFolderPath = url.standardizedFileURL.path
+        screenshotAuthorizedFolderBookmark = bookmark
+    }
+
+    public func clearAuthorizedScreenshotFolder() {
+        screenshotAuthorizedFolderPath = nil
+        screenshotAuthorizedFolderBookmark = nil
+    }
+
+    public func resetWidgets() {
+        widgetOrder = EdgeStarterWidgetID.defaultOrder
+        hiddenWidgetIDs = []
+        widgetFocusPreferences = Self.defaultWidgetFocusPreferences()
+    }
+
+    // MARK: - Focus-Mode Widget Preferences
+
+    public func widgetFocusPreference(for id: String) -> EdgeWidgetFocusItemPreference {
+        if let stored = widgetFocusPreferences[id] {
+            return stored
+        }
+        if let starterDefault = Self.defaultWidgetFocusPreferences()[id] {
+            return starterDefault
+        }
+        let nextOrder = widgetFocusPreferences.values
+            .filter { !$0.isPinned }
+            .map(\.sortOrder)
+            .max()
+            .map { $0 + 1 } ?? 0
+        return EdgeWidgetFocusItemPreference(
+            id: id,
+            isPinned: false,
+            expandPolicy: .hover,
+            sortOrder: nextOrder
+        )
+    }
+
+    public func setWidgetPinned(_ id: String, isPinned: Bool, allIDs: [String] = []) {
+        let scope = allIDs.isEmpty
+            ? Array(Set(widgetFocusPreferences.keys).union([id])).sorted()
+            : allIDs
+        widgetFocusPreferences = EdgeWidgetOrdering.setPinned(
+            id: id,
+            isPinned: isPinned,
+            allIDs: scope,
+            preferences: widgetFocusPreferences,
+            defaultOrder: scope
+        )
+    }
+
+    public func setWidgetExpandPolicy(_ id: String, policy: EdgeWidgetExpandPolicy) {
+        widgetFocusPreferences = EdgeWidgetOrdering.setExpandPolicy(
+            id: id,
+            policy: policy,
+            preferences: widgetFocusPreferences
+        )
+    }
+
+    public func moveWidget(_ id: String, delta: Int, allIDs: [String]) {
+        widgetFocusPreferences = EdgeWidgetOrdering.move(
+            id: id,
+            direction: delta,
+            allIDs: allIDs,
+            preferences: widgetFocusPreferences,
+            defaultOrder: allIDs
+        )
+    }
+
+    public func canMoveWidget(_ id: String, delta: Int, allIDs: [String]) -> Bool {
+        EdgeWidgetOrdering.canMove(
+            id: id,
+            direction: delta,
+            allIDs: allIDs,
+            preferences: widgetFocusPreferences,
+            defaultOrder: allIDs
+        )
+    }
+
+    public func orderedWidgetIDs(from allIDs: [String], defaultOrder: [String] = []) -> [String] {
+        EdgeWidgetOrdering.orderedIDs(
+            allIDs: allIDs,
+            preferences: widgetFocusPreferences,
+            defaultOrder: defaultOrder.isEmpty ? allIDs : defaultOrder
+        )
+    }
+
+    /// Detects whether Tendedero is currently running so top-edge docking can surface a polite coexistence notice.
+    public static func detectTendederoRunning() -> Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: tendederoBundleIdentifier).isEmpty
+    }
+
+    public func detectTendederoRunning() -> Bool {
+        Self.detectTendederoRunning()
+    }
+
+    private func persistIfReady(_ block: () -> Void) {
+        guard !isRestoring else { return }
+        block()
+    }
+
+    private func persistSideConfigs() {
+        var encodedMap: [String: EdgeSideConfig] = [:]
+        for side in EdgeDockSide.allCases {
+            encodedMap[side.rawValue] = config(for: side)
+        }
+        if let data = try? JSONEncoder().encode(encodedMap) {
+            defaults.set(data, forKey: Keys.sideConfigs)
+        }
+    }
+
+    private func persistWidgetFocusPreferences() {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        if let data = try? encoder.encode(widgetFocusPreferences) {
+            defaults.set(data, forKey: Keys.widgetFocusPreferences)
+        }
+    }
+
+    nonisolated public static func defaultWidgetFocusPreferences() -> [String: EdgeWidgetFocusItemPreference] {
+        [
+            EdgeStarterWidgetID.systemPulse.rawValue: EdgeWidgetFocusItemPreference(
+                id: EdgeStarterWidgetID.systemPulse.rawValue,
+                isPinned: true,
+                expandPolicy: .pinnedOpen,
+                sortOrder: 0
+            ),
+            EdgeStarterWidgetID.quickCapture.rawValue: EdgeWidgetFocusItemPreference(
+                id: EdgeStarterWidgetID.quickCapture.rawValue,
+                isPinned: false,
+                expandPolicy: .hover,
+                sortOrder: 0
+            ),
+            EdgeStarterWidgetID.extensions.rawValue: EdgeWidgetFocusItemPreference(
+                id: EdgeStarterWidgetID.extensions.rawValue,
+                isPinned: false,
+                expandPolicy: .hover,
+                sortOrder: 1
+            ),
+            EdgeStarterWidgetID.starterGuide.rawValue: EdgeWidgetFocusItemPreference(
+                id: EdgeStarterWidgetID.starterGuide.rawValue,
+                isPinned: false,
+                expandPolicy: .hover,
+                sortOrder: 2
+            ),
+        ]
+    }
+
+    nonisolated public static func defaultSideConfigs() -> [EdgeDockSide: EdgeSideConfig] {
+        var map: [EdgeDockSide: EdgeSideConfig] = [:]
+        for side in EdgeDockSide.allCases {
+            map[side] = EdgeSideConfig.defaultConfig(for: side)
+        }
+        return map
+    }
+
+    nonisolated public static func sanitizeAssistantName(_ raw: String) -> String? {
+        guard !raw.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            return nil
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        return String(trimmed.prefix(maxPersonaNameLength))
+    }
+
+    nonisolated public static func sanitizeUserNickname(_ raw: String) -> String? {
+        guard !raw.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            return nil
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        return String(trimmed.prefix(maxPersonaNameLength))
+    }
+
+    private static func clampDwell(_ value: Int) -> Int {
+        min(max(value, dwellRange.lowerBound), dwellRange.upperBound)
+    }
+
+    private static func normalizeOrder(_ input: [EdgeStarterWidgetID]) -> [EdgeStarterWidgetID] {
+        var seen: Set<EdgeStarterWidgetID> = []
+        var result: [EdgeStarterWidgetID] = []
+        for item in input where seen.insert(item).inserted {
+            result.append(item)
+        }
+        for item in EdgeStarterWidgetID.defaultOrder where seen.insert(item).inserted {
+            result.append(item)
+        }
+        return result
+    }
+
+    nonisolated public static func normalizeMarketplaceFeedURLs(_ input: [String]) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for raw in input {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  let url = URL(string: trimmed),
+                  url.scheme?.lowercased() == "https",
+                  let host = url.host,
+                  !host.isEmpty else {
+                continue
+            }
+            if seen.insert(trimmed).inserted {
+                result.append(trimmed)
+            }
+        }
+        return result
+    }
+}

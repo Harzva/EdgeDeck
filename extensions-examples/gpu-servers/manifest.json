@@ -1,0 +1,51 @@
+{
+  "id": "gpu-servers",
+  "name": "GPU 与算力服务器",
+  "subtitle": "并行 SSH 探测 GPU 显存 / 温度 / 负载与一键终端",
+  "version": "1.0.0",
+  "icon": "server.rack",
+  "order": 18,
+  "entry": "panel/index.html",
+  "pinTo": ["overview", "tools"],
+  "statusAction": "popover-summary",
+  "quickActionIDs": ["refresh-all"],
+  "hasWorkbench": true,
+  "actions": [
+    {
+      "id": "popover-summary",
+      "title": "卡片摘要",
+      "path": "actions/gpu_servers.py",
+      "args": ["popover-summary"],
+      "readOnly": true,
+      "timeoutSeconds": 10
+    },
+    {
+      "id": "full-snapshot",
+      "title": "读取服务器快照",
+      "path": "actions/gpu_servers.py",
+      "args": ["full-snapshot"],
+      "readOnly": true,
+      "timeoutSeconds": 15
+    },
+    {
+      "id": "refresh-all",
+      "title": "并行刷新全部",
+      "icon": "arrow.clockwise",
+      "path": "actions/gpu_servers.py",
+      "args": ["refresh-all"],
+      "readOnly": false,
+      "allowURLTrigger": true,
+      "timeoutSeconds": 20
+    },
+    {
+      "id": "open-ssh",
+      "title": "打开 SSH 终端",
+      "icon": "terminal",
+      "path": "actions/gpu_servers.py",
+      "args": ["open-ssh"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 10
+    }
+  ]
+}

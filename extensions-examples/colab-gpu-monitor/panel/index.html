@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Colab GPU 监控 · EdgeDeck</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="page-header">
+      <div class="title-block">
+        <div class="title-row">
+          <h1>Colab GPU 监控</h1>
+          <span id="status-badge" class="badge" data-tone="muted">读取中</span>
+        </div>
+        <p class="subtitle">
+          <span id="meta-line">正在读取 ~/.config/colab-cli/sessions.json</span>
+        </p>
+      </div>
+      <div class="header-actions">
+        <button id="btn-terminate" class="btn-danger" type="button" hidden>停止全部会话</button>
+        <button id="btn-refresh" class="btn-primary" type="button">刷新云端状态</button>
+      </div>
+    </header>
+
+    <section id="confirm-bar" class="confirm-bar" role="region" aria-label="停机确认" hidden>
+      <p id="confirm-text" class="confirm-text">确认立即停止全部活跃 Colab 会话并释放算力？</p>
+      <div class="confirm-actions">
+        <button id="btn-confirm-cancel" class="btn-text" type="button">取消</button>
+        <button id="btn-confirm-go" class="btn-danger-solid" type="button">确认停机</button>
+      </div>
+    </section>
+
+    <p id="warning-line" class="notice" data-tone="warn" role="alert" hidden></p>
+    <p id="feedback-line" class="notice" data-tone="muted" role="status" aria-live="polite" hidden></p>
+
+    <section class="kpi-strip" aria-label="算力概览">
+      <article class="kpi-card">
+        <span class="kpi-label">活跃会话</span>
+        <strong class="kpi-value" id="kpi-active">—</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">残留守护</span>
+        <strong class="kpi-value" id="kpi-residue">—</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">计算单元余额</span>
+        <strong class="kpi-value" id="kpi-balance">—</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">当前消耗速率</span>
+        <strong class="kpi-value" id="kpi-rate">—</strong>
+      </article>
+    </section>
+
+    <section class="section" aria-labelledby="heading-sessions">
+      <div class="section-head">
+        <h2 id="heading-sessions">活跃算力会话</h2>
+        <span id="sessions-meta" class="section-meta">仅按需核验，绝不自动启动新 VM</span>
+      </div>
+      <div id="sessions-list" class="session-list"></div>
+    </section>
+  </main>
+</body>
+</html>

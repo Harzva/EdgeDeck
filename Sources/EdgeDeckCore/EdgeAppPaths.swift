@@ -1,0 +1,155 @@
+import Foundation
+
+/// Canonical directory layout rooted at `~/Library/Application Support/EdgeDeck/`.
+/// Supports injectable `baseURL` and `homeDirectoryURL` for deterministic, isolated tests.
+public struct EdgeAppPaths: Equatable, Sendable {
+    public static let shared = EdgeAppPaths()
+
+    public let baseURL: URL
+    public let homeDirectoryURL: URL
+
+    public init(
+        baseURL: URL? = nil,
+        homeDirectoryURL: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) {
+        let normalizedHome = homeDirectoryURL.standardizedFileURL
+        self.homeDirectoryURL = normalizedHome
+        if let baseURL {
+            self.baseURL = baseURL.standardizedFileURL
+        } else {
+            let appSupport = FileManager.default.urls(
+                for: .applicationSupportDirectory,
+                in: .userDomainMask
+            ).first ?? normalizedHome.appendingPathComponent("Library/Application Support", isDirectory: true)
+            self.baseURL = appSupport
+                .appendingPathComponent("EdgeDeck", isDirectory: true)
+                .standardizedFileURL
+        }
+    }
+
+    public var extensionsDirectory: URL {
+        baseURL.appendingPathComponent("Extensions", isDirectory: true)
+    }
+
+    public var extensionConfigsDirectory: URL {
+        baseURL.appendingPathComponent("ExtensionConfigs", isDirectory: true)
+    }
+
+    public var extensionTrustFileURL: URL {
+        baseURL.appendingPathComponent("extensions-trust.json", isDirectory: false)
+    }
+
+    public var skinsDirectory: URL {
+        baseURL.appendingPathComponent("Skins", isDirectory: true)
+    }
+
+    public var screenshotsDirectory: URL {
+        baseURL.appendingPathComponent("Screenshots", isDirectory: true)
+    }
+
+    public var screenshotsStagingDirectory: URL {
+        screenshotsDirectory.appendingPathComponent("Staging", isDirectory: true)
+    }
+
+    public var screenshotsPinnedDirectory: URL {
+        screenshotsDirectory.appendingPathComponent("Pinned", isDirectory: true)
+    }
+
+    public var schemasDirectory: URL {
+        baseURL.appendingPathComponent("Schemas", isDirectory: true)
+    }
+
+    public var tendederoScreenshotsDirectory: URL {
+        homeDirectoryURL
+            .appendingPathComponent("Library/Application Support/Tendedero/Screenshots", isDirectory: true)
+            .standardizedFileURL
+    }
+
+    public func extensionDirectory(for extensionID: String) -> URL {
+        extensionsDirectory.appendingPathComponent(extensionID, isDirectory: true)
+    }
+
+    public func extensionConfigFileURL(for extensionID: String) -> URL {
+        extensionConfigsDirectory.appendingPathComponent("\(extensionID).json", isDirectory: false)
+    }
+
+    public func skinDirectory(for skinID: String) -> URL {
+        skinsDirectory.appendingPathComponent(skinID, isDirectory: true)
+    }
+
+    public func skinFileURL(for skinID: String) -> URL {
+        skinDirectory(for: skinID).appendingPathComponent("skin.json", isDirectory: false)
+    }
+
+    /// Creates the canonical EdgeDeck directory tree if missing. Never touches TCC-protected folders.
+    public func ensureCoreDirectories(fileManager: FileManager = .default) throws {
+        let directories = [
+            baseURL,
+            extensionsDirectory,
+            extensionConfigsDirectory,
+            skinsDirectory,
+            screenshotsStagingDirectory,
+            screenshotsPinnedDirectory,
+            schemasDirectory,
+        ]
+        for directory in directories {
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+    }
+
+    /// Reads the configured macOS screencapture location without accessing the folder itself.
+    /// Defaults to `~/Desktop` when unset, matching macOS behavior.
+    public func systemScreencaptureLocation(
+        defaults: UserDefaults? = UserDefaults(suiteName: "com.apple.screencapture")
+    ) -> URL {
+        if let raw = defaults?.string(forKey: "location")?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty {
+            let expanded = (raw as NSString).expandingTildeInPath
+            return URL(fileURLWithPath: expanded, isDirectory: true).standardizedFileURL
+        }
+        return homeDirectoryURL.appendingPathComponent("Desktop", isDirectory: true).standardizedFileURL
+    }
+
+    /// Returns true if `url` is `~/Desktop`, `~/Documents`, `~/Downloads`, or any descendant thereof.
+    /// Cold-start code MUST check this predicate before scanning any directory so zero TCC prompts occur.
+    public func isTCCProtectedDirectory(_ url: URL) -> Bool {
+        Self.isTCCProtectedDirectory(url, homeDirectoryURL: homeDirectoryURL)
+    }
+
+    public static func isTCCProtectedDirectory(
+        _ url: URL,
+        homeDirectoryURL: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> Bool {
+        guard url.isFileURL else { return false }
+        let protectedNames = ["Desktop", "Documents", "Downloads"]
+
+        let candidatePaths = [
+            normalizePath(url.standardizedFileURL.path),
+            normalizePath(url.standardizedFileURL.resolvingSymlinksInPath().path),
+        ]
+        let homeRoots = Set([
+            normalizePath(homeDirectoryURL.standardizedFileURL.path),
+            normalizePath(homeDirectoryURL.standardizedFileURL.resolvingSymlinksInPath().path),
+        ])
+
+        for homeRoot in homeRoots {
+            for name in protectedNames {
+                let protectedRoot = normalizePath((homeRoot as NSString).appendingPathComponent(name))
+                for candidate in candidatePaths {
+                    if candidate == protectedRoot || candidate.hasPrefix(protectedRoot + "/") {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    private static func normalizePath(_ raw: String) -> String {
+        var path = (raw as NSString).standardizingPath
+        while path.count > 1 && path.hasSuffix("/") {
+            path.removeLast()
+        }
+        return path.lowercased()
+    }
+}

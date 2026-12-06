@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+BIN=""
+
+for candidate in \
+  "${EDGEDECK_BIN:-}" \
+  "$SCRIPT_DIR/../dist/EdgeDeck.app/Contents/MacOS/EdgeDeck" \
+  "$SCRIPT_DIR/../.build/release/EdgeDeck" \
+  "/Applications/EdgeDeck.app/Contents/MacOS/EdgeDeck" \
+  "$HOME/Applications/EdgeDeck.app/Contents/MacOS/EdgeDeck"
+do
+  if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+    BIN="$candidate"
+    break
+  fi
+done
+
+if [ -z "$BIN" ]; then
+  printf 'edgedeck-kit: EdgeDeck binary not found (set EDGEDECK_BIN or build dist/EdgeDeck.app).\n' >&2
+  exit 127
+fi
+
+exec "$BIN" --cli "$@"

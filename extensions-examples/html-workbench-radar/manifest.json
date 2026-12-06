@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 2,
+  "id": "html-workbench-radar",
+  "name": "HTML 工作台雷达",
+  "subtitle": "按自定义关键字扫描 index.html / main.html 与本地工作台，一键打开或钉入左侧",
+  "version": "1.0.0",
+  "icon": "doc.text.magnifyingglass",
+  "order": 18,
+  "entry": "workbench/index.html",
+  "pinTo": ["drawer"],
+  "statusAction": "status",
+  "hasWorkbench": true,
+  "quickActionIDs": ["status"],
+  "configSchema": [
+    {
+      "key": "scanDirectories",
+      "type": "string",
+      "title": "扫描目录（逗号或换行分隔）",
+      "description": "留空默认仅扫描安全非受保护开发目录，绝不静默扫描桌面/文稿",
+      "defaultValue": "~/Projects,~/Developer",
+      "maxLength": 512
+    },
+    {
+      "key": "filenameKeywords",
+      "type": "string",
+      "title": "文件名关键字（逗号分隔）",
+      "description": "命中文件名即视为工作台入口",
+      "defaultValue": "index.html,main.html,workbench.html,dashboard.html,工作台,素材",
+      "maxLength": 256
+    },
+    {
+      "key": "titleKeywords",
+      "type": "string",
+      "title": "页面标题关键字（逗号分隔）",
+      "description": "扫描 HTML <title> 命中即收录",
+      "defaultValue": "工作台,workbench,dashboard,console,studio,portal,素材",
+      "maxLength": 256
+    },
+    {
+      "key": "maxDepth",
+      "type": "number",
+      "title": "最大目录深度",
+      "description": "从每个扫描根目录向下遍历的最大层级（1–7）",
+      "defaultValue": 4,
+      "min": 1,
+      "max": 7,
+      "step": 1
+    },
+    {
+      "key": "maxResults",
+      "type": "number",
+      "title": "最多收录数量",
+      "description": "单次扫描最多收录的工作台条目上限",
+      "defaultValue": 30,
+      "min": 5,
+      "max": 80,
+      "step": 5
+    },
+    {
+      "key": "includeIndexHTML",
+      "type": "boolean",
+      "title": "自动收录 index.html / main.html",
+      "description": "自动识别常见入口文件名，即使未在关键字中重复填写",
+      "defaultValue": true
+    }
+  ],
+  "actions": [
+    {
+      "id": "status",
+      "title": "扫描本地 HTML 工作台",
+      "icon": "arrow.clockwise",
+      "path": "radar.py",
+      "args": ["status"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 8
+    },
+    {
+      "id": "open-external",
+      "title": "外部浏览器打开",
+      "icon": "safari",
+      "path": "radar.py",
+      "args": ["open-external"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5
+    },
+    {
+      "id": "pin-to-edgedeck",
+      "title": "钉入 EdgeDeck 左侧",
+      "icon": "pin",
+      "path": "radar.py",
+      "args": ["pin-to-edgedeck"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5
+    }
+  ]
+}

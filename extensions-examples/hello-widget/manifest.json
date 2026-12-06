@@ -1,0 +1,31 @@
+{
+  "id": "hello-widget",
+  "name": "Hello Widget",
+  "subtitle": "40 行免编译 EdgeDeck 扩展起点",
+  "version": "1.0.0",
+  "icon": "sparkles",
+  "order": 10,
+  "entry": "panel/index.html",
+  "pinTo": ["overview", "tools"],
+  "statusAction": "popover-summary",
+  "quickActionIDs": ["ping"],
+  "actions": [
+    {
+      "id": "popover-summary",
+      "title": "卡片摘要",
+      "path": "actions/hello.py",
+      "args": ["popover-summary"],
+      "readOnly": true,
+      "timeoutSeconds": 5
+    },
+    {
+      "id": "ping",
+      "title": "打个招呼",
+      "icon": "hand.wave",
+      "path": "actions/hello.py",
+      "args": ["ping"],
+      "allowURLTrigger": true,
+      "timeoutSeconds": 5
+    }
+  ]
+}

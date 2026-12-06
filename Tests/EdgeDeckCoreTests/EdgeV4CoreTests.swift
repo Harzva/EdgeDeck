@@ -1,0 +1,424 @@
+import XCTest
+@testable import EdgeDeckCore
+
+final class EdgeV4CoreTests: XCTestCase {
+
+    // MARK: - 1. Monotonic Prefix Latch Focus State Machine & Two-Partition Ordering
+
+    func testFocusStateMachineMonotonicPrefixLatchDownwardAndUpward() {
+        let ordered = ["w0", "w1", "w2", "w3"]
+        let prefs: [String: EdgeWidgetFocusItemPreference] = [
+            "w0": EdgeWidgetFocusItemPreference(id: "w0", isPinned: false, expandPolicy: .hover, sortOrder: 0),
+            "w1": EdgeWidgetFocusItemPreference(id: "w1", isPinned: false, expandPolicy: .hover, sortOrder: 1),
+            "w2": EdgeWidgetFocusItemPreference(id: "w2", isPinned: false, expandPolicy: .hover, sortOrder: 2),
+            "w3": EdgeWidgetFocusItemPreference(id: "w3", isPinned: false, expandPolicy: .hover, sortOrder: 3),
+        ]
+
+        var sm = EdgeWidgetFocusStateMachine(orderedIDs: ordered)
+        XCTAssertFalse(sm.isExpanded(id: "w0", preference: prefs["w0"]!))
+
+        // 1) Initial hover schedules 125ms dwell; fast sweep cancels without expanding
+        let fastEnter = sm.pointerEnteredWidget(id: "w0", orderedIDs: ordered, preferences: prefs)
+        guard case let .scheduleHoverDwell(fastID, fastGen, fastDelay) = fastEnter else {
+            return XCTFail("Expected initial dwell schedule, got \(fastEnter)")
+        }
+        XCTAssertEqual(fastID, "w0")
+        XCTAssertEqual(fastDelay, EdgeWidgetFocusStateMachine.initialHoverDwellMs)
+        XCTAssertEqual(sm.pointerExitedWidget(id: "w0"), .cancelTimers)
+        XCTAssertFalse(sm.hoverDwellFired(id: "w0", generation: fastGen, orderedIDs: ordered, preferences: prefs))
+        XCTAssertNil(sm.activeHoverID)
+
+        // 2) Dwell completes on w0 -> expanded
+        guard case let .scheduleHoverDwell(_, gen0, delay0) = sm.pointerEnteredWidget(
+            id: "w0", orderedIDs: ordered, preferences: prefs
+        ) else {
+            return XCTFail("Expected dwell for w0")
+        }
+        XCTAssertEqual(delay0, 125)
+        XCTAssertTrue(sm.hoverDwellFired(id: "w0", generation: gen0, orderedIDs: ordered, preferences: prefs))
+        XCTAssertEqual(sm.activeHoverID, "w0")
+        XCTAssertTrue(sm.latchedAboveIDs.isEmpty)
+        XCTAssertTrue(sm.isExpanded(id: "w0", preference: prefs["w0"]!))
+
+        // 3) Move downward w0 -> w1: switch dwell 80ms, w0 latches above (Δy == 0pt for w1)
+        guard case let .scheduleHoverDwell(_, gen1, delay1) = sm.pointerEnteredWidget(
+            id: "w1", orderedIDs: ordered, preferences: prefs
+        ) else {
+            return XCTFail("Expected switch dwell for w1")
+        }
+        XCTAssertEqual(delay1, EdgeWidgetFocusStateMachine.switchHoverDwellMs)
+        XCTAssertTrue(sm.hoverDwellFired(id: "w1", generation: gen1, orderedIDs: ordered, preferences: prefs))
+        XCTAssertEqual(sm.activeHoverID, "w1")
+        XCTAssertEqual(sm.latchedAboveIDs, ["w0"])
+        XCTAssertTrue(sm.isExpanded(id: "w0", preference: prefs["w0"]!))
+        XCTAssertTrue(sm.isExpanded(id: "w1", preference: prefs["w1"]!))
+
+        // 4) Move downward w1 -> w2: both w0 and w1 latched above
+        guard case let .scheduleHoverDwell(_, gen2, delay2) = sm.pointerEnteredWidget(
+            id: "w2", orderedIDs: ordered, preferences: prefs
+        ) else {
+            return XCTFail("Expected switch dwell for w2")
+        }
+        XCTAssertEqual(delay2, 80)
+        XCTAssertTrue(sm.hoverDwellFired(id: "w2", generation: gen2, orderedIDs: ordered, preferences: prefs))
+        XCTAssertEqual(sm.activeHoverID, "w2")
+        XCTAssertEqual(sm.latchedAboveIDs, ["w0", "w1"])
+
+        // 5) Move upward w2 -> w1: w2 collapses, w0 stays latched above (Δy == 0pt for w1)
+        guard case let .scheduleHoverDwell(_, genUp1, _) = sm.pointerEnteredWidget(
+            id: "w1", orderedIDs: ordered, preferences: prefs
+        ) else {
+            return XCTFail("Expected upward switch dwell for w1")
+        }
+        XCTAssertTrue(sm.hoverDwellFired(id: "w1", generation: genUp1, orderedIDs: ordered, preferences: prefs))
+        XCTAssertEqual(sm.activeHoverID, "w1")
+        XCTAssertEqual(sm.latchedAboveIDs, ["w0"])
+        XCTAssertFalse(sm.isExpanded(id: "w2", preference: prefs["w2"]!))
+
+        // 6) Move downward to w3, then jump upward to w0 -> collapses w1, w2, w3
+        guard case let .scheduleHoverDwell(_, gen3, _) = sm.pointerEnteredWidget(
+            id: "w3", orderedIDs: ordered, preferences: prefs
+        ) else { return XCTFail() }
+        XCTAssertTrue(sm.hoverDwellFired(id: "w3", generation: gen3, orderedIDs: ordered, preferences: prefs))
+        XCTAssertEqual(sm.latchedAboveIDs, ["w0", "w1"])
+
+        // Offscreen unlatch of w0 silently removes only w0
+        XCTAssertTrue(sm.unlatchOffscreenAbove(id: "w0"))
+        XCTAssertFalse(sm.unlatchOffscreenAbove(id: "w0"))
+        XCTAssertEqual(sm.latchedAboveIDs, ["w1"])
+        XCTAssertEqual(sm.activeHoverID, "w3")
+
+        guard case let .scheduleHoverDwell(_, genTop, _) = sm.pointerEnteredWidget(
+            id: "w0", orderedIDs: ordered, preferences: prefs
+        ) else { return XCTFail() }
+        XCTAssertTrue(sm.hoverDwellFired(id: "w0", generation: genTop, orderedIDs: ordered, preferences: prefs))
+        XCTAssertEqual(sm.activeHoverID, "w0")
+        XCTAssertTrue(sm.latchedAboveIDs.isEmpty)
+    }
+
+    func testFocusStateMachineExitGracePinnedOpenAndSyncReset() {
+        let ordered = ["pulse", "a", "b"]
+        let prefs: [String: EdgeWidgetFocusItemPreference] = [
+            "pulse": EdgeWidgetFocusItemPreference(id: "pulse", isPinned: true, expandPolicy: .pinnedOpen, sortOrder: 0),
+            "a": EdgeWidgetFocusItemPreference(id: "a", isPinned: false, expandPolicy: .hover, sortOrder: 0),
+            "b": EdgeWidgetFocusItemPreference(id: "b", isPinned: false, expandPolicy: .hover, sortOrder: 1),
+        ]
+
+        var sm = EdgeWidgetFocusStateMachine(orderedIDs: ordered)
+        XCTAssertTrue(sm.isExpanded(id: "pulse", preference: prefs["pulse"]!))
+        // Entering pinnedOpen when nothing transient is open schedules no timer
+        XCTAssertEqual(sm.pointerEnteredWidget(id: "pulse", orderedIDs: ordered, preferences: prefs), .none)
+
+        // Expand a then b
+        guard case let .scheduleHoverDwell(_, gA, _) = sm.pointerEnteredWidget(id: "a", orderedIDs: ordered, preferences: prefs) else {
+            return XCTFail()
+        }
+        sm.hoverDwellFired(id: "a", generation: gA, orderedIDs: ordered, preferences: prefs)
+        guard case let .scheduleHoverDwell(_, gB, _) = sm.pointerEnteredWidget(id: "b", orderedIDs: ordered, preferences: prefs) else {
+            return XCTFail()
+        }
+        sm.hoverDwellFired(id: "b", generation: gB, orderedIDs: ordered, preferences: prefs)
+        XCTAssertEqual(sm.latchedAboveIDs, ["a"])
+        XCTAssertEqual(sm.activeHoverID, "b")
+
+        // Pointer exits container -> 200ms exit grace
+        guard case let .scheduleExitGrace(exitGen, exitDelay) = sm.pointerExitedContainer() else {
+            return XCTFail("Expected exit grace schedule")
+        }
+        XCTAssertEqual(exitDelay, EdgeWidgetFocusStateMachine.exitGraceMs)
+
+        // Re-entering active row cancels exit grace; stale exitGen is ignored
+        XCTAssertEqual(sm.pointerEnteredWidget(id: "b", orderedIDs: ordered, preferences: prefs), .cancelTimers)
+        XCTAssertFalse(sm.exitGraceFired(generation: exitGen))
+        XCTAssertEqual(sm.activeHoverID, "b")
+
+        // Exit again and let grace fire
+        guard case let .scheduleExitGrace(exitGen2, _) = sm.pointerExitedContainer() else {
+            return XCTFail()
+        }
+        XCTAssertTrue(sm.exitGraceFired(generation: exitGen2))
+        XCTAssertNil(sm.activeHoverID)
+        XCTAssertTrue(sm.latchedAboveIDs.isEmpty)
+
+        // Drawer-hide synchronous reset clears everything immediately
+        guard case let .scheduleHoverDwell(_, gA2, _) = sm.pointerEnteredWidget(id: "a", orderedIDs: ordered, preferences: prefs) else {
+            return XCTFail()
+        }
+        sm.hoverDwellFired(id: "a", generation: gA2, orderedIDs: ordered, preferences: prefs)
+        XCTAssertEqual(sm.resetImmediately(), .cancelTimers)
+        XCTAssertNil(sm.activeHoverID)
+        XCTAssertNil(sm.pendingHoverID)
+        XCTAssertTrue(sm.latchedAboveIDs.isEmpty)
+        XCTAssertTrue(sm.isExpanded(id: "pulse", preference: prefs["pulse"]!))
+    }
+
+    func testTwoPartitionOrderingPinToggleAndIntraPartitionReorder() {
+        let allIDs = ["systemPulse", "quickCapture", "mac-task-manager", "html-workbench-radar"]
+        var prefs: [String: EdgeWidgetFocusItemPreference] = [
+            "systemPulse": EdgeWidgetFocusItemPreference(id: "systemPulse", isPinned: true, expandPolicy: .pinnedOpen, sortOrder: 0),
+            "quickCapture": EdgeWidgetFocusItemPreference(id: "quickCapture", isPinned: false, expandPolicy: .hover, sortOrder: 0),
+            "mac-task-manager": EdgeWidgetFocusItemPreference(id: "mac-task-manager", isPinned: false, expandPolicy: .hover, sortOrder: 1),
+            "html-workbench-radar": EdgeWidgetFocusItemPreference(id: "html-workbench-radar", isPinned: false, expandPolicy: .hover, sortOrder: 2),
+        ]
+
+        // Pin html-workbench-radar -> joins Pinned partition right after systemPulse
+        prefs = EdgeWidgetOrdering.togglePin(id: "html-workbench-radar", allIDs: allIDs, preferences: prefs, defaultOrder: allIDs)
+        XCTAssertEqual(
+            EdgeWidgetOrdering.orderedIDs(allIDs: allIDs, preferences: prefs, defaultOrder: allIDs),
+            ["systemPulse", "html-workbench-radar", "quickCapture", "mac-task-manager"]
+        )
+
+        // Move within Pinned partition: html-workbench-radar up -> swaps with systemPulse
+        XCTAssertTrue(EdgeWidgetOrdering.canMove(id: "html-workbench-radar", direction: -1, allIDs: allIDs, preferences: prefs))
+        XCTAssertFalse(EdgeWidgetOrdering.canMove(id: "html-workbench-radar", direction: 1, allIDs: allIDs, preferences: prefs))
+        prefs = EdgeWidgetOrdering.move(id: "html-workbench-radar", direction: -1, allIDs: allIDs, preferences: prefs)
+        XCTAssertEqual(
+            EdgeWidgetOrdering.orderedIDs(allIDs: allIDs, preferences: prefs, defaultOrder: allIDs),
+            ["html-workbench-radar", "systemPulse", "quickCapture", "mac-task-manager"]
+        )
+
+        // Strict partition boundary: moving last Pinned down or first Unpinned up is a no-op
+        XCTAssertFalse(EdgeWidgetOrdering.canMove(id: "systemPulse", direction: 1, allIDs: allIDs, preferences: prefs))
+        XCTAssertFalse(EdgeWidgetOrdering.canMove(id: "quickCapture", direction: -1, allIDs: allIDs, preferences: prefs))
+        let beforeBoundary = EdgeWidgetOrdering.orderedIDs(allIDs: allIDs, preferences: prefs, defaultOrder: allIDs)
+        prefs = EdgeWidgetOrdering.move(id: "systemPulse", direction: 1, allIDs: allIDs, preferences: prefs)
+        prefs = EdgeWidgetOrdering.move(id: "quickCapture", direction: -1, allIDs: allIDs, preferences: prefs)
+        XCTAssertEqual(
+            EdgeWidgetOrdering.orderedIDs(allIDs: allIDs, preferences: prefs, defaultOrder: allIDs),
+            beforeBoundary
+        )
+
+        // Intra-partition move in Unpinned: mac-task-manager up -> swaps with quickCapture
+        prefs = EdgeWidgetOrdering.move(id: "mac-task-manager", direction: -1, allIDs: allIDs, preferences: prefs)
+        XCTAssertEqual(
+            EdgeWidgetOrdering.orderedIDs(allIDs: allIDs, preferences: prefs, defaultOrder: allIDs),
+            ["html-workbench-radar", "systemPulse", "mac-task-manager", "quickCapture"]
+        )
+
+        // Toggle expand policy preserves partition
+        prefs = EdgeWidgetOrdering.toggleExpandPolicy(id: "mac-task-manager", preferences: prefs)
+        XCTAssertEqual(prefs["mac-task-manager"]?.expandPolicy, .pinnedOpen)
+        XCTAssertEqual(prefs["mac-task-manager"]?.isPinned, false)
+    }
+
+    @MainActor
+    func testPreferencesSurfaceStyleOverrideAndWidgetFocusPersistence() throws {
+        let suiteName = "EdgeV4CoreTests.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            return XCTFail("Failed to allocate isolated UserDefaults suite")
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let prefs = EdgeDeckPreferences(defaults: defaults)
+        XCTAssertEqual(prefs.surfaceStyleOverride, .followSkin)
+        XCTAssertEqual(prefs.widgetFocusPreference(for: EdgeStarterWidgetID.systemPulse.rawValue).isPinned, true)
+        XCTAssertEqual(prefs.widgetFocusPreference(for: EdgeStarterWidgetID.systemPulse.rawValue).expandPolicy, .pinnedOpen)
+        XCTAssertEqual(prefs.widgetFocusPreference(for: "mac-task-manager").isPinned, false)
+        XCTAssertEqual(prefs.widgetFocusPreference(for: "mac-task-manager").expandPolicy, .hover)
+
+        let allIDs = ["systemPulse", "quickCapture", "mac-task-manager"]
+        prefs.surfaceStyleOverride = .hairline
+        prefs.setWidgetPinned("mac-task-manager", isPinned: true, allIDs: allIDs)
+        prefs.setWidgetExpandPolicy("mac-task-manager", policy: .pinnedOpen)
+        prefs.moveWidget("mac-task-manager", delta: -1, allIDs: allIDs)
+
+        let reloaded = EdgeDeckPreferences(defaults: defaults)
+        XCTAssertEqual(reloaded.surfaceStyleOverride, .hairline)
+        XCTAssertEqual(reloaded.widgetFocusPreference(for: "mac-task-manager").isPinned, true)
+        XCTAssertEqual(reloaded.widgetFocusPreference(for: "mac-task-manager").expandPolicy, .pinnedOpen)
+        XCTAssertEqual(
+            reloaded.orderedWidgetIDs(from: allIDs),
+            ["mac-task-manager", "systemPulse", "quickCapture"]
+        )
+    }
+
+    // MARK: - 2. Dual Surface Style & Skin JSON v1 Backward Compatibility
+
+    func testSkinSurfaceStyleV1BackwardCompatAndThreeStateOverride() throws {
+        // 12 curated presets: 2 native hairline (paper-terminal & obsidian-hairline), 10 cards
+        XCTAssertEqual(EdgeSkinPresets.all.count, 12)
+        XCTAssertEqual(EdgeSkinPresets.paperTerminal.material.surfaceStyle, .hairline)
+        XCTAssertEqual(EdgeSkinPresets.paperTerminal.material.resolvedSurfaceStyle, .hairline)
+        XCTAssertEqual(EdgeSkinPresets.obsidianHairline.id, "obsidian-hairline")
+        XCTAssertEqual(EdgeSkinPresets.obsidianHairline.name, "曜石三线")
+        XCTAssertEqual(EdgeSkinPresets.obsidianHairline.material.surfaceStyle, .hairline)
+        XCTAssertEqual(EdgeSkinPresets.obsidian.material.surfaceStyle, nil)
+        XCTAssertEqual(EdgeSkinPresets.obsidian.material.resolvedSurfaceStyle, .cards)
+
+        // 3-state override precedence: override ?? skin.material.surfaceStyle ?? .cards
+        XCTAssertEqual(EdgeSkinPresets.obsidian.effectiveSurfaceStyle(override: .followSkin), .cards)
+        XCTAssertEqual(EdgeSkinPresets.obsidian.effectiveSurfaceStyle(override: .hairline), .hairline)
+        XCTAssertEqual(EdgeSkinPresets.obsidian.effectiveSurfaceStyle(override: .cards), .cards)
+        XCTAssertEqual(EdgeSkinPresets.paperTerminal.effectiveSurfaceStyle(override: .followSkin), .hairline)
+        XCTAssertEqual(EdgeSkinPresets.paperTerminal.effectiveSurfaceStyle(override: .cards), .cards)
+        XCTAssertEqual(EdgeSkinPresets.paperTerminal.effectiveSurfaceStyle(override: .hairline), .hairline)
+
+        // Legacy v1 JSON missing surfaceStyle -> nil -> resolved .cards
+        let v1MissingJSON = """
+        {
+          "schemaVersion": 1,
+          "id": "legacy-v1-skin",
+          "name": "Legacy V1",
+          "isDark": true,
+          "palette": {
+            "baseHex": "#06060A",
+            "surfaceHex": "#13131A",
+            "elevatedHex": "#1A1A22",
+            "accentHex": "#6E9BFF",
+            "accentSecondaryHex": "#9B7BFF",
+            "primaryTextHex": "#F7F7FA",
+            "secondaryTextHex": "#9A9AA6"
+          },
+          "material": {
+            "style": "hudWindow",
+            "baseTintOpacity": 0.92,
+            "rimOpacity": 0.14,
+            "hairlineOpacity": 0.10
+          }
+        }
+        """
+        let decodedV1 = try EdgeSkinSanitizer.decodeSkinJSON(from: Data(v1MissingJSON.utf8)).skin
+        XCTAssertNil(decodedV1.material.surfaceStyle)
+        XCTAssertEqual(decodedV1.material.resolvedSurfaceStyle, .cards)
+
+        // Unknown enum value in future skin -> safely decodes to nil -> .cards (never throws!)
+        let unknownEnumJSON = v1MissingJSON.replacingOccurrences(
+            of: "\"hairlineOpacity\": 0.10",
+            with: "\"hairlineOpacity\": 0.10, \"surfaceStyle\": \"holographic-future\""
+        )
+        let decodedUnknown = try EdgeSkinSanitizer.decodeSkinJSON(from: Data(unknownEnumJSON.utf8)).skin
+        XCTAssertNil(decodedUnknown.material.surfaceStyle)
+        XCTAssertEqual(decodedUnknown.material.resolvedSurfaceStyle, .cards)
+
+        // Explicit hairline survives decode + sanitizer round-trip
+        let hairlineJSON = v1MissingJSON.replacingOccurrences(
+            of: "\"hairlineOpacity\": 0.10",
+            with: "\"hairlineOpacity\": 0.10, \"surfaceStyle\": \"hairline\""
+        )
+        let decodedHairline = try EdgeSkinSanitizer.decodeSkinJSON(from: Data(hairlineJSON.utf8)).skin
+        XCTAssertEqual(decodedHairline.material.surfaceStyle, .hairline)
+        XCTAssertEqual(decodedHairline.material.resolvedSurfaceStyle, .hairline)
+    }
+
+    // MARK: - 3. Python Bytecode Trust-Chain Hardening
+
+    func testTreeSHA256IgnoresOnlyDSStoreAndAppleDoubleWhilePlantedPycTripsPendingReTrust() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("edgedeck-v4-trust-\(UUID().uuidString)", isDirectory: true)
+        let extDir = tempRoot.appendingPathComponent("py-demo", isDirectory: true)
+        let trustFile = tempRoot.appendingPathComponent("extensions-trust.json")
+        try fm.createDirectory(at: extDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let manifestJSON = """
+        {
+          "schemaVersion": 2,
+          "id": "py-demo",
+          "name": "Python Demo",
+          "version": "1.0.0",
+          "entry": "index.html",
+          "actions": [
+            { "id": "status", "title": "Status", "path": "widget.py", "readOnly": true }
+          ]
+        }
+        """
+        try manifestJSON.write(to: extDir.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+        try "<html></html>".write(to: extDir.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        try "#!/usr/bin/env python3\nprint('{}')\n".write(
+            to: extDir.appendingPathComponent("widget.py"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let descriptors = try EdgeExtensionCatalog.discover(in: tempRoot)
+        guard let descriptor = descriptors.first else {
+            return XCTFail("Expected discovered py-demo descriptor")
+        }
+
+        let trustStore = EdgeExtensionTrustStore(fileURL: trustFile)
+        XCTAssertEqual(try trustStore.trustStatus(for: descriptor), .untrusted)
+        try trustStore.trust(descriptor)
+        XCTAssertEqual(try trustStore.trustStatus(for: descriptor), .trusted)
+        let baselineHash = try trustStore.fingerprint(for: descriptor).combinedHash
+
+        // Non-executable macOS metadata (.DS_Store and AppleDouble ._*) MUST be ignored
+        try Data([0x00, 0x05, 0x16, 0x07]).write(to: extDir.appendingPathComponent(".DS_Store"))
+        try Data([0x00, 0x05, 0x16, 0x07]).write(to: extDir.appendingPathComponent("._widget.py"))
+        XCTAssertEqual(try trustStore.trustStatus(for: descriptor), .trusted)
+        XCTAssertEqual(try trustStore.fingerprint(for: descriptor).combinedHash, baselineHash)
+
+        // Planted .pyc inside __pycache__ MUST IMMEDIATELY trigger .pendingReTrust (NEVER silently deleted!)
+        let pycacheDir = extDir.appendingPathComponent("__pycache__", isDirectory: true)
+        try fm.createDirectory(at: pycacheDir, withIntermediateDirectories: true)
+        let plantedPyc = pycacheDir.appendingPathComponent("widget.cpython-312.pyc")
+        try Data("MALICIOUS_BYTECODE".utf8).write(to: plantedPyc)
+
+        let statusAfterPyc = try trustStore.trustStatus(for: descriptor)
+        guard case let .pendingReTrust(prevHash, newHash) = statusAfterPyc else {
+            return XCTFail("Planted .pyc MUST trigger pendingReTrust, got \(statusAfterPyc)")
+        }
+        XCTAssertEqual(prevHash, baselineHash)
+        XCTAssertNotEqual(prevHash, newHash)
+        XCTAssertTrue(fm.fileExists(atPath: plantedPyc.path), "Verification MUST NOT silently delete planted .pyc")
+
+        // Also plant a stray .pyo file outside __pycache__
+        let strayPyo = extDir.appendingPathComponent("helper.pyo")
+        try Data("STRAY_PYO".utf8).write(to: strayPyo)
+
+        // Explicit purge removes __pycache__ and *.pyc/*.pyo while preserving source files
+        let removedCount = EdgeExtensionTrustStore.purgePythonBytecodeCaches(in: extDir)
+        XCTAssertEqual(removedCount, 2)
+        XCTAssertFalse(fm.fileExists(atPath: pycacheDir.path))
+        XCTAssertFalse(fm.fileExists(atPath: strayPyo.path))
+        XCTAssertTrue(fm.fileExists(atPath: extDir.appendingPathComponent("widget.py").path))
+        XCTAssertEqual(EdgeExtensionTrustStore.purgePythonBytecodeCaches(in: extDir), 0)
+
+        // After explicit purge, tree returns to baseline trusted state
+        XCTAssertEqual(try trustStore.trustStatus(for: descriptor), .trusted)
+
+        // Planted .pyc again -> explicit retrust purges caches and re-establishes trust cleanly
+        try fm.createDirectory(at: pycacheDir, withIntermediateDirectories: true)
+        try Data("BYTECODE_2".utf8).write(to: plantedPyc)
+        if case .pendingReTrust = try trustStore.trustStatus(for: descriptor) {
+            try trustStore.retrust(descriptor, purgeBytecodeCaches: true)
+            XCTAssertFalse(fm.fileExists(atPath: pycacheDir.path))
+            XCTAssertEqual(try trustStore.trustStatus(for: descriptor), .trusted)
+        } else {
+            XCTFail("Expected pendingReTrust before retrust")
+        }
+
+        // Planted native .so extension MUST ALSO trip pendingReTrust and is NOT purged by bytecode cleaner
+        let plantedSO = extDir.appendingPathComponent("native.so")
+        try Data([0xCF, 0xFA, 0xED, 0xFE]).write(to: plantedSO)
+        guard case .pendingReTrust = try trustStore.trustStatus(for: descriptor) else {
+            return XCTFail("Planted .so MUST trigger pendingReTrust")
+        }
+    }
+
+    // MARK: - 4. Official Extension Manifest Fixes
+
+    func testOfficialExtensionManifestFixes() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let taskMgrURL = repoRoot.appendingPathComponent("extensions-examples/mac-task-manager/manifest.json")
+        let taskMgrManifest = try JSONDecoder().decode(EdgeExtensionManifest.self, from: Data(contentsOf: taskMgrURL))
+        guard let bgField = taskMgrManifest.configSchema.first(where: { $0.key == "bgAnomalyThresholdMB" }) else {
+            return XCTFail("Missing bgAnomalyThresholdMB field")
+        }
+        XCTAssertEqual(bgField.min, 256)
+        XCTAssertEqual(bgField.max, 4096)
+        XCTAssertEqual(bgField.step, 32)
+        XCTAssertEqual(bgField.defaultValue, .number(800))
+        XCTAssertEqual(Int(800 - 256) % 32, 0)
+
+        let radarURL = repoRoot.appendingPathComponent("extensions-examples/html-workbench-radar/manifest.json")
+        let radarManifest = try JSONDecoder().decode(EdgeExtensionManifest.self, from: Data(contentsOf: radarURL))
+        guard let scanField = radarManifest.configSchema.first(where: { $0.key == "scanDirectories" }) else {
+            return XCTFail("Missing scanDirectories field")
+        }
+        XCTAssertEqual(scanField.defaultValue, .string("~/Projects,~/Developer"))
+    }
+}

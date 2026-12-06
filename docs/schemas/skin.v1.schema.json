@@ -1,0 +1,180 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://edgedeck.io/schemas/skin.v1.schema.json",
+  "title": "EdgeDeck Declarative Skin Protocol v1",
+  "description": "Pure-data declarative skin specification for EdgeDeck (~/Library/Application Support/EdgeDeck/Skins/<skin-id>/skin.json). Strictly forbids images, custom fonts, URLs, or executable code; UTF-8 JSON must be <= 64 KB (65536 bytes). Enforced at runtime by EdgeSkinSanitizer.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "name",
+    "isDark",
+    "palette"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1,
+      "description": "Declarative skin protocol version (must be 1)."
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$",
+      "description": "Unique ASCII skin identifier matching its directory name under Skins/<skin-id>/."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 48,
+      "description": "Human-readable display name shown in the skin picker."
+    },
+    "subtitle": {
+      "type": "string",
+      "maxLength": 120,
+      "default": "",
+      "description": "Short tagline describing the visual mood or palette."
+    },
+    "author": {
+      "type": "string",
+      "maxLength": 48,
+      "default": "Custom",
+      "description": "Creator attribution label."
+    },
+    "isDark": {
+      "type": "boolean",
+      "default": true,
+      "description": "Controls NSAppearance (.darkAqua when true, .aqua when false) and sanitizer fallback palette."
+    },
+    "palette": {
+      "type": "object",
+      "description": "Hex color tokens. EdgeSkinSanitizer enforces WCAG relative luminance contrast >= 3.0:1 for primaryTextHex and secondaryTextHex against baseHex, repairing insufficient contrast automatically.",
+      "additionalProperties": false,
+      "required": [
+        "baseHex",
+        "surfaceHex",
+        "elevatedHex",
+        "accentHex",
+        "accentSecondaryHex",
+        "primaryTextHex",
+        "secondaryTextHex"
+      ],
+      "properties": {
+        "baseHex": {
+          "$ref": "#/$defs/hexColor",
+          "description": "Primary deck backdrop tint color."
+        },
+        "surfaceHex": {
+          "$ref": "#/$defs/hexColor",
+          "description": "Card and section surface fill color."
+        },
+        "elevatedHex": {
+          "$ref": "#/$defs/hexColor",
+          "description": "Elevated control, hover, or popover surface fill color."
+        },
+        "accentHex": {
+          "$ref": "#/$defs/hexColor",
+          "description": "Primary brand and interactive highlight color."
+        },
+        "accentSecondaryHex": {
+          "$ref": "#/$defs/hexColor",
+          "description": "Secondary accent color for subtle gradients, badges, and edge highlights."
+        },
+        "primaryTextHex": {
+          "$ref": "#/$defs/hexColor",
+          "description": "Primary text color (auto-repaired if contrast against baseHex < 3.0:1)."
+        },
+        "secondaryTextHex": {
+          "$ref": "#/$defs/hexColor",
+          "description": "Muted/secondary text color (auto-repaired if contrast against baseHex < 3.0:1)."
+        }
+      }
+    },
+    "material": {
+      "type": "object",
+      "description": "macOS NSVisualEffectView material and border/tint bounds clamped by EdgeSkinSanitizer.",
+      "additionalProperties": false,
+      "properties": {
+        "style": {
+          "type": "string",
+          "enum": [
+            "hudWindow",
+            "sidebar",
+            "popover",
+            "underWindowBackground",
+            "headerView"
+          ],
+          "default": "hudWindow",
+          "description": "Maps 1:1 to NSVisualEffectView.Material."
+        },
+        "baseTintOpacity": {
+          "type": "number",
+          "minimum": 0.35,
+          "maximum": 0.98,
+          "default": 0.9,
+          "description": "Backdrop tint opacity clamped to [0.35, 0.98] to prevent invisible/blinding decks."
+        },
+        "rimOpacity": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.14,
+          "description": "Directional inner edge specular rim opacity clamped to [0.0, 1.0]."
+        },
+        "hairlineOpacity": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 0.8,
+          "default": 0.1,
+          "description": "Outer 0.5pt adaptive hairline border opacity clamped to [0.0, 0.8]."
+        },
+        "surfaceStyle": {
+          "type": "string",
+          "enum": [
+            "cards",
+            "hairline"
+          ],
+          "default": "cards",
+          "description": "Optional inner container surface style ('cards' for grouped glass cards, 'hairline' for borderless 1px horizontal rules). Backward-compatible in v1; missing or unknown values fall back to 'cards'."
+        }
+      }
+    },
+    "liquid": {
+      "type": "object",
+      "description": "Venom liquid edge-bulge visual tuning parameters clamped by EdgeSkinSanitizer.",
+      "additionalProperties": false,
+      "properties": {
+        "bulgeIntensity": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.5,
+          "default": 1.0,
+          "description": "Scale factor for the C2 quintic edge bulge amplitude, clamped to [0.0, 1.5]."
+        },
+        "bulgeSpread": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 1.5,
+          "default": 1.0,
+          "description": "Spatial spread multiplier along the edge aperture, clamped to [0.5, 1.5]."
+        },
+        "glowOpacity": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.35,
+          "description": "Edge micro-glow opacity around the liquid bulge, clamped to [0.0, 1.0]."
+        }
+      }
+    }
+  },
+  "$defs": {
+    "hexColor": {
+      "type": "string",
+      "pattern": "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3})$",
+      "description": "sRGB hex color string in #RRGGBB (preferred) or #RGB format."
+    }
+  }
+}

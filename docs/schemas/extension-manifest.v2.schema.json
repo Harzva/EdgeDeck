@@ -1,0 +1,296 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://edgedeck.io/schemas/extension-manifest.v2.schema.json",
+  "title": "EdgeDeck Extension Manifest v2",
+  "description": "Declarative manifest schema for zero-compile EdgeDeck extensions installed under ~/Library/Application Support/EdgeDeck/Extensions/<id>/manifest.json. Backward-compatible with v1 manifests; v2 adds the closed 5-primitive configSchema stored separately in ExtensionConfigs/<id>.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "actions"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "enum": [1, 2],
+      "default": 1,
+      "description": "Manifest protocol version. Use 2 for v0.3.0+ extensions using configSchema."
+    },
+    "id": {
+      "$ref": "#/$defs/safeIdentifier",
+      "description": "Unique ASCII extension identifier. MUST match its parent directory name under Extensions/<id>/."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "description": "Display name shown in the drawer card, marketplace, and workbench."
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32,
+      "default": "1.0.0",
+      "description": "Semantic version string (e.g. 1.0.0)."
+    },
+    "subtitle": {
+      "type": "string",
+      "maxLength": 160,
+      "description": "Concise one-line description shown beneath the extension name."
+    },
+    "icon": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "default": "puzzlepiece.extension",
+      "description": "macOS SF Symbol name rendered on cards and quick search results."
+    },
+    "order": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9999,
+      "default": 100,
+      "description": "Ascending display sort order inside the EdgeDeck drawer."
+    },
+    "entry": {
+      "$ref": "#/$defs/relativePath",
+      "default": "index.html",
+      "description": "Relative path inside the extension directory to the strict-CSP HTML workbench (e.g. workbench/index.html or panel/index.html)."
+    },
+    "pinTo": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": ["drawer", "overview", "tools", "quickSearch"]
+      },
+      "default": [],
+      "description": "Host surfaces where this extension card is pinned (e.g. [\"drawer\"])."
+    },
+    "statusAction": {
+      "$ref": "#/$defs/safeIdentifier",
+      "description": "Action id invoked to fetch card snapshot JSON ({badge, tone, summary, metrics, items, updatedAt})."
+    },
+    "quickActionIDs": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/safeIdentifier"
+      },
+      "default": [],
+      "description": "Subset of action ids exposed as one-click buttons on the drawer card."
+    },
+    "hasWorkbench": {
+      "type": "boolean",
+      "default": true,
+      "description": "Whether the extension provides an interactive strict-CSP HTML workbench at `entry`."
+    },
+    "configSchema": {
+      "type": "array",
+      "default": [],
+      "description": "Declarative user-tweakable parameters rendered natively by EdgeDeck and persisted ONLY to ExtensionConfigs/<id>.json (physically separate from Extensions/<id>/ so SHA-256 trust never breaks on config edits). Closed to 5 pure-data primitives: boolean, number, enum, multiSelect, string.",
+      "items": {
+        "$ref": "#/$defs/configField"
+      }
+    },
+    "actions": {
+      "type": "array",
+      "description": "Allowlisted local executable actions. Host executes argv directly without shell interpolation and enforces a 256 KB stdout cap.",
+      "items": {
+        "$ref": "#/$defs/action"
+      }
+    }
+  },
+  "x-security-invariants": {
+    "trustModel": "Deterministic SHA-256 fingerprint over Extensions/<id>/; any 1-byte modification immediately transitions a trusted extension to PendingReTrust and blocks execution until re-approved.",
+    "configIsolation": "Mutable user parameters live exclusively in ExtensionConfigs/<id>.json, are clamped/validated against configSchema, and are injected only as JSON data (EDGEDECK_EXT_CONFIG_PATH, EDGEDECK_EXT_CONFIG_JSON when < 16 KB, and window.edgedeck.getConfig()). Never interpolate config into shell commands.",
+    "archiveImportLimits": "Imported .edgedeckext archives must contain no '..', no leading '/', no symlinks (S_IFLNK), <= 10 MB uncompressed, and <= 128 files; newly imported packages always start Untrusted.",
+    "zeroTCC": "Extensions must not trigger silent TCC prompts; avoid osascript System Events, private CGS SPIs, or unprompted scans of ~/Desktop, ~/Documents, ~/Downloads."
+  },
+  "$defs": {
+    "safeIdentifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+    },
+    "relativePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 240,
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+$",
+      "description": "Relative path inside Extensions/<id>/; leading '/' and '..' traversal segments are forbidden."
+    },
+    "configOption": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value", "label"],
+          "properties": {
+            "value": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          }
+        }
+      ]
+    },
+    "configField": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "type", "title", "defaultValue"],
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/safeIdentifier",
+          "description": "Unique key stored in ExtensionConfigs/<id>.json."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["boolean", "number", "enum", "multiSelect", "string"],
+          "description": "Closed 5-primitive pure-data configSchema type."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "defaultValue": {
+          "description": "Fallback value matching `type` (boolean, number, string, or string[])."
+        },
+        "min": {
+          "type": "number",
+          "description": "Lower clamp bound (number fields only)."
+        },
+        "max": {
+          "type": "number",
+          "description": "Upper clamp bound (number fields only)."
+        },
+        "step": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Snap increment (number fields only)."
+        },
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/configOption"
+          },
+          "description": "Allowlisted choices (required for enum and multiSelect fields)."
+        },
+        "maxLength": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096,
+          "default": 512,
+          "description": "Maximum character count after stripping control chars (string fields only)."
+        },
+        "pattern": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "Optional regex validated by host before persisting (string fields only)."
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "boolean" } } },
+          "then": { "properties": { "defaultValue": { "type": "boolean" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "number" } } },
+          "then": { "properties": { "defaultValue": { "type": "number" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "enum" } } },
+          "then": {
+            "required": ["options"],
+            "properties": { "defaultValue": { "type": "string" } }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "multiSelect" } } },
+          "then": {
+            "required": ["options"],
+            "properties": {
+              "defaultValue": {
+                "type": "array",
+                "items": { "type": "string" }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "string" } } },
+          "then": { "properties": { "defaultValue": { "type": "string" } } }
+        }
+      ]
+    },
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "path"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/safeIdentifier"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "path": {
+          "$ref": "#/$defs/relativePath",
+          "description": "Executable script path relative to Extensions/<id>/ (must be chmod +x)."
+        },
+        "args": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 256 },
+          "default": [],
+          "description": "Static argv passed directly to the executable (zero shell evaluation)."
+        },
+        "allowURLTrigger": {
+          "type": "boolean",
+          "default": false,
+          "description": "Permits invoking via edgedeck://ext/run/<id>/<action> once extension is trusted."
+        },
+        "readOnly": {
+          "type": "boolean",
+          "default": false,
+          "description": "Marks non-mutating status/query actions."
+        },
+        "timeoutSeconds": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 120,
+          "default": 20,
+          "description": "Execution timeout in seconds (keep status actions <= 10s, mutations <= 30s)."
+        },
+        "style": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "icon": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
+    }
+  }
+}

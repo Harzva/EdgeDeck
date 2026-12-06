@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Hello Widget · EdgeDeck</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f5f7; --surface: #ffffff; --text: #1d1d1f; --muted: #63666f;
+      --line: rgba(29, 29, 31, 0.12); --accent: #0066cc;
+      font: 14px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #1c1d21; --surface: #26282e; --text: #f3f4f6; --muted: #9ea3ae; --line: rgba(255,255,255,0.12); --accent: #58a6ff; }
+    }
+    body { margin: 0; padding: 24px; background: var(--bg); color: var(--text); }
+    main { max-width: 640px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 16px; }
+    h1 { font-size: 20px; margin: 0; }
+    p { color: var(--muted); margin: 0 0 16px; }
+    .actions { display: flex; gap: 10px; margin-bottom: 16px; }
+    button {
+      padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line);
+      background: var(--surface); color: var(--text); font: inherit; cursor: pointer;
+    }
+    button.primary { background: var(--accent); border-color: transparent; color: #fff; }
+    pre {
+      margin: 0; padding: 14px; border-radius: 12px; background: var(--surface);
+      border: 1px solid var(--line); overflow: auto; font: 12px/1.5 ui-monospace, SFMono-Regular, monospace;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Hello Widget</h1>
+      <small style="color: var(--muted)">EdgeDeck 免编译扩展模板</small>
+    </header>
+    <p>编辑本目录下的 <code>actions/hello.py</code> 或 <code>panel/index.html</code>，回到 EdgeDeck 点击「热重载」即可看到变化。</p>
+    <div class="actions">
+      <button id="btn-ping" class="primary" type="button">运行 ping 动作</button>
+      <button id="btn-summary" type="button">刷新卡片摘要</button>
+    </div>
+    <pre id="output">点击上方按钮调用 window.edgedeck.invoke(...)。</pre>
+  </main>
+  <script>
+    const out = document.getElementById('output');
+    const bridge = () => window.edgedeck || window.harvis;
+    async function run(action, params) {
+      const api = bridge();
+      if (!api || typeof api.invoke !== 'function') {
+        out.textContent = '请在 EdgeDeck 或 HarvisBar 扩展工作台内打开以调用本地桥接 API。';
+        return;
+      }
+      try {
+        const res = await api.invoke(action, params || {});
+        out.textContent = JSON.stringify(res, null, 2);
+      } catch (err) {
+        out.textContent = String(err && err.message ? err.message : err);
+      }
+    }
+    document.getElementById('btn-ping').addEventListener('click', () => run('ping', { from: 'workbench' }));
+    document.getElementById('btn-summary').addEventListener('click', () => run('popover-summary'));
+  </script>
+</body>
+</html>

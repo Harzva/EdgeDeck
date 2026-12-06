@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>系统快捷控制 · EdgeDeck</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f5f7;
+      --surface: rgba(255, 255, 255, 0.86);
+      --surface-subtle: rgba(15, 23, 42, 0.04);
+      --text: #1d1d1f;
+      --muted: #63666f;
+      --line: rgba(29, 29, 31, 0.11);
+      --accent: #0071e3;
+      --accent-soft: rgba(0, 113, 227, 0.12);
+      --ok: #1f8a4c;
+      --ok-soft: rgba(31, 138, 76, 0.13);
+      --warn: #b45309;
+      --warn-soft: rgba(180, 83, 9, 0.13);
+      --radius: 14px;
+      font: 13.5px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #14161a;
+        --surface: rgba(34, 37, 44, 0.82);
+        --surface-subtle: rgba(255, 255, 255, 0.055);
+        --text: #f3f5f8;
+        --muted: #98a0ae;
+        --line: rgba(255, 255, 255, 0.11);
+        --accent: #4aa3ff;
+        --accent-soft: rgba(74, 163, 255, 0.16);
+        --ok: #34d399;
+        --ok-soft: rgba(52, 211, 153, 0.15);
+        --warn: #fbbf24;
+        --warn-soft: rgba(251, 191, 36, 0.15);
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 20px; background: var(--bg); color: var(--text); }
+    main { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+    header {
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
+      padding-bottom: 12px; border-bottom: 1px solid var(--line);
+    }
+    .title-wrap { display: flex; flex-direction: column; gap: 3px; }
+    .title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -0.015em; }
+    h2 { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--muted); letter-spacing: 0.02em; }
+    .sub { margin: 0; font-size: 12px; color: var(--muted); }
+    .pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 560;
+      background: var(--surface-subtle); color: var(--muted);
+    }
+    .pill[data-tone="ok"] { background: var(--ok-soft); color: var(--ok); }
+    .pill[data-tone="accent"] { background: var(--accent-soft); color: var(--accent); }
+    .pill[data-tone="warn"] { background: var(--warn-soft); color: var(--warn); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+      padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .card-title { font-size: 14px; font-weight: 600; }
+    .card-desc { margin: 0; font-size: 12px; color: var(--muted); min-height: 18px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    .btn {
+      appearance: none; border: none; border-radius: 9px; padding: 7px 12px;
+      font: inherit; font-weight: 560; cursor: pointer;
+      background: var(--surface-subtle); color: var(--text);
+      transition: background 140ms ease, transform 120ms ease, opacity 120ms ease;
+    }
+    .btn:hover { background: var(--accent-soft); color: var(--accent); }
+    .btn:active { transform: scale(0.985); }
+    .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .btn.primary { background: var(--accent); color: #fff; }
+    .btn.primary:hover { opacity: 0.92; color: #fff; background: var(--accent); }
+    .btn.active-ok { background: var(--ok-soft); color: var(--ok); }
+    .btn:disabled { opacity: 0.5; cursor: default; }
+    .links-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    @media (max-width: 480px) { .links-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .link-btn { text-align: left; padding: 9px 11px; display: flex; justify-content: space-between; align-items: center; }
+    .config-bar {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+      padding: 10px 14px; border-radius: 12px; background: var(--surface-subtle);
+      font-size: 12px; color: var(--muted);
+    }
+    .config-kv { display: inline-flex; gap: 4px; align-items: center; }
+    .config-kv strong { color: var(--text); font-weight: 560; }
+    .toast {
+      padding: 9px 12px; border-radius: 10px; font-size: 12.5px;
+      background: var(--accent-soft); color: var(--accent);
+    }
+    .toast[data-tone="warn"] { background: var(--warn-soft); color: var(--warn); }
+    .toast[data-tone="ok"] { background: var(--ok-soft); color: var(--ok); }
+    [hidden] { display: none !important; }
+    @media (prefers-reduced-motion: reduce) { .btn { transition: none; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="title-wrap">
+        <div class="title-row">
+          <h1>系统快捷控制</h1>
+          <span id="header-badge" class="pill" data-tone="accent">读取中</span>
+        </div>
+        <p id="header-summary" class="sub">零 TCC 隐私安全 · 仅调用系统标准 CLI 与设置深链</p>
+      </div>
+      <button id="btn-refresh" class="btn" type="button">刷新状态</button>
+    </header>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+    <section class="grid" aria-label="快捷控制模块">
+      <article id="mod-caffeinate" class="card">
+        <div class="card-head">
+          <span class="card-title">防休眠 (Caffeinate)</span>
+          <span id="pill-caff" class="pill">关闭</span>
+        </div>
+        <p id="desc-caff" class="card-desc">绑定宿主 PID，退出自动回收防孤儿进程</p>
+        <button id="btn-caff" class="btn primary" type="button">开启防休眠</button>
+      </article>
+
+      <article id="mod-hidden_files" class="card">
+        <div class="card-head">
+          <span class="card-title">访达隐藏文件</span>
+          <span id="pill-hidden" class="pill">已隐藏</span>
+        </div>
+        <p id="desc-hidden" class="card-desc">切换 AppleShowAllFiles 并温和刷新访达</p>
+        <button id="btn-hidden" class="btn" type="button">切换显示状态</button>
+      </article>
+
+      <article id="mod-network_proxy" class="card">
+        <div class="card-head">
+          <span class="card-title">网络与代理</span>
+          <span id="pill-net" class="pill">探测中</span>
+        </div>
+        <p id="desc-proxy" class="card-desc mono">—</p>
+        <button id="btn-net-settings" class="btn" type="button">打开网络设置</button>
+      </article>
+
+      <article id="mod-clipboard" class="card">
+        <div class="card-head">
+          <span class="card-title">剪贴板安全清理</span>
+          <span class="pill">零读取</span>
+        </div>
+        <p class="card-desc">以空输入调用 pbcopy，直接覆盖当前剪贴板</p>
+        <button id="btn-clip" class="btn" type="button">清空剪贴板</button>
+      </article>
+    </section>
+
+    <section id="mod-settings_links" class="card" aria-labelledby="settings-heading">
+      <div class="card-head">
+        <h2 id="settings-heading">系统设置直达</h2>
+        <span class="pill">仅白名单深链</span>
+      </div>
+      <div id="settings-grid" class="links-grid"></div>
+    </section>
+
+    <section aria-label="实时配置参数">
+      <div id="config-bar" class="config-bar">正在读取 window.edgedeck.getConfig() …</div>
+    </section>
+  </main>
+  <script>
+    (() => {
+      const DEFAULT_CONFIG = {
+        enabledModules: ['caffeinate', 'hidden_files', 'network_proxy', 'clipboard', 'settings_links'],
+        caffeinateMinutes: 60,
+        showProxyAddress: true,
+        compactCardMode: false,
+        customSettingsLabel: '系统设置',
+      };
+      const DEFAULT_LINKS = [
+        { id: 'appearance', title: '外观' },
+        { id: 'sound', title: '声音' },
+        { id: 'network', title: '网络' },
+        { id: 'displays', title: '显示器' },
+        { id: 'bluetooth', title: '蓝牙' },
+        { id: 'privacy', title: '隐私与安全性' },
+      ];
+
+      const $ = (id) => document.getElementById(id);
+      const toastEl = $('toast');
+      let toastTimer = null;
+
+      function showToast(text, tone = 'accent') {
+        if (!text) return;
+        toastEl.textContent = String(text);
+        toastEl.dataset.tone = tone;
+        toastEl.hidden = false;
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { toastEl.hidden = true; }, 3200);
+      }
+
+      function getBridge() {
+        return window.edgedeck || window.harvis || null;
+      }
+
+      async function runAction(action, params = {}) {
+        const api = getBridge();
+        if (!api) {
+          throw new Error('请在 EdgeDeck 扩展工作台内打开以调用本地零 TCC 动作。');
+        }
+        if (typeof api.runAction === 'function') {
+          return await api.runAction(action, params);
+        }
+        if (typeof api.invoke === 'function') {
+          return await api.invoke(action, params);
+        }
+        throw new Error('当前宿主未暴露 runAction / invoke 桥接接口。');
+      }
+
+      async function readHostConfig() {
+        const api = getBridge();
+        if (api && typeof api.getConfig === 'function') {
+          try {
+            const cfg = await Promise.resolve(api.getConfig());
+            if (cfg && typeof cfg === 'object') {
+              return { ...DEFAULT_CONFIG, ...cfg };
+            }
+          } catch (_) {
+            /* fallback to status config */
+          }
+        }
+        return null;
+      }
+
+      function renderConfig(cfg) {
+        const bar = $('config-bar');
+        bar.textContent = '';
+        const mods = Array.isArray(cfg.enabledModules) ? cfg.enabledModules : DEFAULT_CONFIG.enabledModules;
+        const mins = Number(cfg.caffeinateMinutes ?? 60);
+        const entries = [
+          ['启用模块', `${mods.length}/5`],
+          ['防休眠预设', mins <= 0 ? '持续运行' : `${mins} 分钟`],
+          ['代理地址', cfg.showProxyAddress === false ? '已隐藏' : '可见'],
+          ['紧凑卡片', cfg.compactCardMode ? '开启' : '标准'],
+          ['设置标签', String(cfg.customSettingsLabel || '系统设置')],
+        ];
+        entries.forEach(([k, v]) => {
+          const item = document.createElement('span');
+          item.className = 'config-kv';
+          const keyNode = document.createTextNode(`${k}: `);
+          const valNode = document.createElement('strong');
+          valNode.textContent = v;
+          item.append(keyNode, valNode);
+          bar.appendChild(item);
+        });
+
+        const enabledSet = new Set(mods);
+        ['caffeinate', 'hidden_files', 'network_proxy', 'clipboard', 'settings_links'].forEach((mod) => {
+          const el = $(`mod-${mod}`);
+          if (el) el.hidden = !enabledSet.has(mod);
+        });
+        $('settings-heading').textContent = `${cfg.customSettingsLabel || '系统设置'}直达`;
+      }
+
+      function renderSettingsLinks(links) {
+        const grid = $('settings-grid');
+        grid.textContent = '';
+        (Array.isArray(links) && links.length ? links : DEFAULT_LINKS).forEach((link) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn link-btn';
+          const label = document.createElement('span');
+          label.textContent = link.title;
+          const arrow = document.createElement('span');
+          arrow.textContent = '↗';
+          arrow.style.opacity = '0.55';
+          btn.append(label, arrow);
+          btn.addEventListener('click', () => trigger('open-settings', { target: link.id }));
+          grid.appendChild(btn);
+        });
+      }
+
+      function renderStatus(snapshot, hostConfig) {
+        const cfg = { ...DEFAULT_CONFIG, ...(snapshot.config || {}), ...(hostConfig || {}) };
+        renderConfig(cfg);
+        $('header-badge').textContent = snapshot.badge || '就绪';
+        $('header-badge').dataset.tone = snapshot.tone || 'accent';
+        $('header-summary').textContent = snapshot.summary || '零 TCC 系统快捷控制';
+
+        const state = snapshot.state || {};
+        const caff = state.caffeinate || {};
+        const pillCaff = $('pill-caff');
+        const btnCaff = $('btn-caff');
+        if (caff.active) {
+          const rem = typeof caff.remainingMinutes === 'number' && caff.remainingMinutes > 0
+            ? `剩余 ${caff.remainingMinutes} 分钟` : '持续常亮';
+          pillCaff.textContent = rem;
+          pillCaff.dataset.tone = 'ok';
+          $('desc-caff').textContent = `运行中 · PID ${caff.pid || '-'}`;
+          btnCaff.textContent = '停止防休眠';
+          btnCaff.className = 'btn active-ok';
+        } else {
+          const mins = Number(cfg.caffeinateMinutes ?? 60);
+          pillCaff.textContent = '已关闭';
+          pillCaff.dataset.tone = '';
+          $('desc-caff').textContent = mins <= 0 ? '默认持续运行直至手动关闭' : `默认防休眠 ${mins} 分钟（绑定宿主 PID）`;
+          btnCaff.textContent = '开启防休眠';
+          btnCaff.className = 'btn primary';
+        }
+
+        const hiddenShown = Boolean(state.hiddenFilesShown);
+        $('pill-hidden').textContent = hiddenShown ? '已显示' : '已隐藏';
+        $('pill-hidden').dataset.tone = hiddenShown ? 'accent' : '';
+        $('btn-hidden').textContent = hiddenShown ? '隐藏系统文件' : '显示隐藏文件';
+
+        const net = state.network || {};
+        const proxy = state.proxy || {};
+        const netLabel = net.online ? `${net.primaryInterface || '在线'}${net.vpnActive ? ' · VPN' : ''}` : '离线';
+        $('pill-net').textContent = netLabel;
+        $('pill-net').dataset.tone = net.online ? 'ok' : 'warn';
+        $('desc-proxy').textContent = proxy.summary || '直连';
+
+        renderSettingsLinks(state.settingsLinks);
+      }
+
+      async function refresh() {
+        const hostConfig = await readHostConfig();
+        if (hostConfig) renderConfig(hostConfig);
+        try {
+          const res = await runAction('status', {});
+          const parsed = typeof res === 'string' ? JSON.parse(res) : res;
+          if (parsed && typeof parsed === 'object') {
+            renderStatus(parsed, hostConfig);
+          }
+        } catch (err) {
+          renderConfig(hostConfig || DEFAULT_CONFIG);
+          renderSettingsLinks(DEFAULT_LINKS);
+          $('header-badge').textContent = '预览模式';
+          $('header-badge').dataset.tone = 'warn';
+          showToast(err && err.message ? err.message : String(err), 'warn');
+        }
+      }
+
+      async function trigger(action, params = {}) {
+        try {
+          const res = await runAction(action, params);
+          const parsed = typeof res === 'string' ? JSON.parse(res) : res;
+          showToast((parsed && parsed.message) || `已执行 ${action}`, parsed && parsed.ok === false ? 'warn' : 'ok');
+          if (action !== 'open-settings') await refresh();
+        } catch (err) {
+          showToast(err && err.message ? err.message : String(err), 'warn');
+        }
+      }
+
+      $('btn-refresh').addEventListener('click', refresh);
+      $('btn-caff').addEventListener('click', () => trigger('toggle-caffeinate'));
+      $('btn-hidden').addEventListener('click', () => trigger('toggle-hidden-files'));
+      $('btn-net-settings').addEventListener('click', () => trigger('open-settings', { target: 'network' }));
+      $('btn-clip').addEventListener('click', () => trigger('clear-clipboard'));
+      window.addEventListener('edgedeck:config-changed', refresh);
+
+      refresh();
+    })();
+  </script>
+</body>
+</html>

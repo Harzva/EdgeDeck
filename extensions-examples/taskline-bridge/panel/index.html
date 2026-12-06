@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Taskline 任务桥 · EdgeDeck</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="page-header">
+      <div class="title-block">
+        <div class="title-row">
+          <h1>Taskline 任务桥</h1>
+          <span id="status-badge" class="badge" data-tone="muted">读取中</span>
+        </div>
+        <p class="subtitle">
+          <span id="meta-line">正在读取 ~/Library/Application Support/Taskline</span>
+        </p>
+      </div>
+      <div class="header-actions">
+        <button id="btn-open-app" class="btn-text" type="button">打开 Taskline</button>
+        <button id="btn-refresh" class="btn-primary" type="button">刷新</button>
+      </div>
+    </header>
+
+    <p id="warning-line" class="notice" data-tone="warn" role="alert" hidden></p>
+    <p id="feedback-line" class="notice" data-tone="muted" role="status" aria-live="polite" hidden></p>
+
+    <section class="kpi-strip" aria-label="任务统计">
+      <article class="kpi-card">
+        <span class="kpi-label">待办</span>
+        <strong class="kpi-value" id="kpi-todo">—</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">进行中</span>
+        <strong class="kpi-value" id="kpi-progress">—</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">已完成</span>
+        <strong class="kpi-value" id="kpi-done">—</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">第二根绳 Agent</span>
+        <strong class="kpi-value" id="kpi-agents">—</strong>
+      </article>
+    </section>
+
+    <section class="composer" aria-label="安全挂入新任务">
+      <div class="section-head">
+        <h2>挂入新任务</h2>
+        <span class="section-meta">原子写入 tasks.json · 损坏自动熔断</span>
+      </div>
+      <form id="add-form" class="composer-row">
+        <input id="task-input" type="text" placeholder="输入待办、网址或本地绝对路径…" autocomplete="off">
+        <select id="target-select" aria-label="目标应用">
+          <option value="">公共待办</option>
+          <option value="codex">Codex</option>
+          <option value="workbuddy">WorkBuddy</option>
+        </select>
+        <button id="btn-add" class="btn-primary" type="submit">挂上绳</button>
+      </form>
+    </section>
+
+    <section class="section" aria-labelledby="heading-agents">
+      <div class="section-head">
+        <h2 id="heading-agents">Agent 注册表（第二根绳）</h2>
+        <span id="agents-meta" class="section-meta">—</span>
+      </div>
+      <div id="agents-list" class="agent-grid"></div>
+    </section>
+
+    <section class="section" aria-labelledby="heading-tasks">
+      <div class="section-head">
+        <h2 id="heading-tasks">晾衣绳任务</h2>
+        <div class="toolbar">
+          <div class="tabs" role="tablist" aria-label="状态筛选">
+            <button class="tab is-active" data-filter="active" type="button">待处理</button>
+            <button class="tab" data-filter="all" type="button">全部</button>
+            <button class="tab" data-filter="resources" type="button">含附件</button>
+            <button class="tab" data-filter="done" type="button">已完成</button>
+          </div>
+          <input id="search-input" class="search-input" type="search" placeholder="筛选任务…">
+        </div>
+      </div>
+      <div id="tasks-list" class="task-list"></div>
+    </section>
+  </main>
+</body>
+</html>

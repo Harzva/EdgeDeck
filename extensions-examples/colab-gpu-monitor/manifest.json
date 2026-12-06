@@ -1,0 +1,52 @@
+{
+  "id": "colab-gpu-monitor",
+  "name": "Colab GPU 监控",
+  "subtitle": "Google Colab 算力会话 · 零残留守护与一键关机",
+  "version": "1.0.0",
+  "icon": "cpu",
+  "order": 15,
+  "entry": "panel/index.html",
+  "pinTo": ["overview", "tools"],
+  "statusAction": "popover-summary",
+  "quickActionIDs": ["refresh-all"],
+  "hasWorkbench": true,
+  "actions": [
+    {
+      "id": "popover-summary",
+      "title": "卡片摘要",
+      "path": "actions/colab_monitor.py",
+      "args": ["popover-summary"],
+      "readOnly": true,
+      "timeoutSeconds": 6
+    },
+    {
+      "id": "full-snapshot",
+      "title": "读取完整状态",
+      "path": "actions/colab_monitor.py",
+      "args": ["full-snapshot"],
+      "readOnly": true,
+      "timeoutSeconds": 20
+    },
+    {
+      "id": "refresh-all",
+      "title": "刷新云端会话",
+      "icon": "arrow.clockwise",
+      "path": "actions/colab_monitor.py",
+      "args": ["refresh-all"],
+      "readOnly": false,
+      "allowURLTrigger": true,
+      "timeoutSeconds": 30
+    },
+    {
+      "id": "terminate-all",
+      "title": "停止全部会话",
+      "icon": "power",
+      "style": "destructive",
+      "path": "actions/colab_monitor.py",
+      "args": ["terminate-all"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 40
+    }
+  ]
+}

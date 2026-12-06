@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>GPU 与算力服务器 · EdgeDeck</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="page-header">
+      <div class="title-block">
+        <div class="title-row">
+          <h1>GPU 与算力服务器</h1>
+          <span id="status-badge" class="badge" data-tone="muted">读取中</span>
+        </div>
+        <p class="subtitle">
+          <span id="meta-line">正在读取 config/servers.json</span>
+        </p>
+      </div>
+      <div class="header-actions">
+        <button id="btn-refresh" class="btn-primary" type="button">并行刷新</button>
+      </div>
+    </header>
+
+    <p id="warning-line" class="notice" data-tone="warn" role="alert" hidden></p>
+    <p id="feedback-line" class="notice" data-tone="muted" role="status" aria-live="polite" hidden></p>
+
+    <section class="kpi-strip" aria-label="集群概览">
+      <article class="kpi-card">
+        <span class="kpi-label">在线节点</span>
+        <strong class="kpi-value" id="kpi-online">—</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">活跃 GPU</span>
+        <strong class="kpi-value" id="kpi-gpus">—</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">最高温度</span>
+        <strong class="kpi-value" id="kpi-temp">—</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">数据来源</span>
+        <strong class="kpi-value kpi-small" id="kpi-source">—</strong>
+      </article>
+    </section>
+
+    <section class="section" aria-labelledby="heading-servers">
+      <div class="section-head">
+        <h2 id="heading-servers">SSH 节点矩阵</h2>
+        <div class="tabs" role="tablist" aria-label="节点筛选">
+          <button class="tab is-active" data-filter="all" type="button">全部</button>
+          <button class="tab" data-filter="online" type="button">仅在线</button>
+          <button class="tab" data-filter="gpu" type="button">GPU 节点</button>
+        </div>
+      </div>
+      <div id="servers-list" class="server-grid"></div>
+    </section>
+  </main>
+</body>
+</html>

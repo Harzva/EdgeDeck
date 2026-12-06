@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 2,
+  "id": "system-controls",
+  "name": "系统快捷控制",
+  "subtitle": "零 TCC 隐私安全控制中心：防休眠、隐藏文件、网络代理探测与系统设置直达",
+  "version": "1.0.0",
+  "icon": "slider.horizontal.3",
+  "order": 15,
+  "entry": "workbench/index.html",
+  "pinTo": ["drawer"],
+  "statusAction": "status",
+  "hasWorkbench": true,
+  "quickActionIDs": [
+    "toggle-caffeinate",
+    "toggle-hidden-files",
+    "clear-clipboard"
+  ],
+  "configSchema": [
+    {
+      "key": "enabledModules",
+      "type": "multiSelect",
+      "title": "启用控制模块",
+      "description": "勾选显示在边缘卡片与工作台中的零 TCC 系统模块",
+      "defaultValue": [
+        "caffeinate",
+        "hidden_files",
+        "network_proxy",
+        "clipboard",
+        "settings_links"
+      ],
+      "options": [
+        { "value": "caffeinate", "label": "防休眠 (Caffeinate)" },
+        { "value": "hidden_files", "label": "访达隐藏文件" },
+        { "value": "network_proxy", "label": "网络与代理探测" },
+        { "value": "clipboard", "label": "剪贴板清空" },
+        { "value": "settings_links", "label": "系统设置直达" }
+      ]
+    },
+    {
+      "key": "caffeinateMinutes",
+      "type": "number",
+      "title": "防休眠时长（分钟）",
+      "description": "定时防休眠分钟数（15–480，步进 15；设为 0 表示持续运行直至手动关闭）",
+      "defaultValue": 60,
+      "min": 0,
+      "max": 480,
+      "step": 15
+    },
+    {
+      "key": "defaultSettingsTarget",
+      "type": "enum",
+      "title": "首选系统设置面板",
+      "description": "紧凑卡片模式下优先展示的系统设置直达目标（仅限零 TCC 白名单深链）",
+      "defaultValue": "appearance",
+      "options": [
+        { "value": "appearance", "label": "外观" },
+        { "value": "sound", "label": "声音" },
+        { "value": "network", "label": "网络" },
+        { "value": "displays", "label": "显示器" },
+        { "value": "bluetooth", "label": "蓝牙" },
+        { "value": "privacy", "label": "隐私与安全性" }
+      ]
+    },
+    {
+      "key": "showProxyAddress",
+      "type": "boolean",
+      "title": "显示系统代理地址",
+      "description": "关闭后仅展示代理协议状态，隐藏代理主机与端口",
+      "defaultValue": true
+    },
+    {
+      "key": "compactCardMode",
+      "type": "boolean",
+      "title": "紧凑卡片模式",
+      "description": "精简抽屉卡片指标与设置入口行数，适合窄边缘甲板",
+      "defaultValue": false
+    },
+    {
+      "key": "customSettingsLabel",
+      "type": "string",
+      "title": "系统设置标签前缀",
+      "description": "自定义系统设置直达入口的标题前缀（最多 32 个字符）",
+      "defaultValue": "系统设置",
+      "maxLength": 32
+    }
+  ],
+  "actions": [
+    {
+      "id": "status",
+      "title": "刷新系统控制状态",
+      "icon": "arrow.clockwise",
+      "path": "controls.py",
+      "args": ["status"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 6
+    },
+    {
+      "id": "toggle-caffeinate",
+      "title": "切换防休眠",
+      "icon": "cup.and.saucer",
+      "path": "controls.py",
+      "args": ["toggle-caffeinate"],
+      "readOnly": false,
+      "allowURLTrigger": true,
+      "timeoutSeconds": 8
+    },
+    {
+      "id": "toggle-hidden-files",
+      "title": "切换隐藏文件",
+      "icon": "eye",
+      "path": "controls.py",
+      "args": ["toggle-hidden-files"],
+      "readOnly": false,
+      "allowURLTrigger": true,
+      "timeoutSeconds": 8
+    },
+    {
+      "id": "clear-clipboard",
+      "title": "清空剪贴板",
+      "icon": "clipboard",
+      "path": "controls.py",
+      "args": ["clear-clipboard"],
+      "readOnly": false,
+      "allowURLTrigger": true,
+      "timeoutSeconds": 5
+    },
+    {
+      "id": "open-settings",
+      "title": "打开系统设置",
+      "icon": "gearshape",
+      "path": "controls.py",
+      "args": ["open-settings"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 6
+    }
+  ]
+}

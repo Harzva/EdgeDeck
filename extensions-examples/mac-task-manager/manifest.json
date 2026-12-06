@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 2,
+  "id": "mac-task-manager",
+  "name": "任务管理器",
+  "subtitle": "应用内存聚合、异常高耗红线预警与后台程序内存透视（零 TCC）",
+  "version": "1.0.0",
+  "icon": "memorychip",
+  "order": 12,
+  "entry": "workbench/index.html",
+  "pinTo": ["drawer"],
+  "statusAction": "status",
+  "hasWorkbench": true,
+  "quickActionIDs": ["status"],
+  "configSchema": [
+    {
+      "key": "appAnomalyThresholdMB",
+      "type": "number",
+      "title": "应用异常内存红线 (MB)",
+      "description": "单个应用（聚合其 Helper 子进程）超过此值标记为异常高耗",
+      "defaultValue": 2048,
+      "min": 512,
+      "max": 8192,
+      "step": 256
+    },
+    {
+      "key": "bgHighlightThresholdMB",
+      "type": "number",
+      "title": "后台较大内存阈值 (MB)",
+      "description": "后台程序超过此值高亮为内存较大",
+      "defaultValue": 300,
+      "min": 100,
+      "max": 2048,
+      "step": 50
+    },
+    {
+      "key": "bgAnomalyThresholdMB",
+      "type": "number",
+      "title": "后台异常内存红线 (MB)",
+      "description": "后台程序超过此值标记为后台异常高耗",
+      "defaultValue": 800,
+      "min": 256,
+      "max": 4096,
+      "step": 32
+    },
+    {
+      "key": "topN",
+      "type": "number",
+      "title": "展示条目上限",
+      "description": "每个分类列表最多展示的条目数量",
+      "defaultValue": 15,
+      "min": 5,
+      "max": 40,
+      "step": 5
+    },
+    {
+      "key": "includeSystemDaemons",
+      "type": "boolean",
+      "title": "包含系统守护进程",
+      "description": "关闭后仅聚焦当前用户后台服务与菜单栏常驻程序",
+      "defaultValue": true
+    },
+    {
+      "key": "groupByAppBundle",
+      "type": "boolean",
+      "title": "按应用包聚合 Helper 子进程",
+      "description": "将浏览器/Electron 等多进程应用的 Helper 合并统计真实总内存",
+      "defaultValue": true
+    }
+  ],
+  "actions": [
+    {
+      "id": "status",
+      "title": "刷新内存与进程状态",
+      "icon": "arrow.clockwise",
+      "path": "task_manager.py",
+      "args": ["status"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 8
+    },
+    {
+      "id": "terminate-pid",
+      "title": "温和结束非关键进程",
+      "icon": "xmark.circle",
+      "style": "destructive",
+      "path": "task_manager.py",
+      "args": ["terminate-pid"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 6
+    }
+  ]
+}
