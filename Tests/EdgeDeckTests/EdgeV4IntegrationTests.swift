@@ -11,7 +11,6 @@ final class EdgeV4IntegrationTests: XCTestCase {
     private var defaults: UserDefaults!
 
     override func setUp() async throws {
-        try await super.setUp()
         let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent("EdgeDeckV4Tests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -28,7 +27,6 @@ final class EdgeV4IntegrationTests: XCTestCase {
         if let tempDir {
             try? FileManager.default.removeItem(at: tempDir)
         }
-        try await super.tearDown()
     }
 
     // MARK: - 1. Focus Coordinator Dwell, Prefix Latch, Snapshot & Synchronous Reset

@@ -38,6 +38,7 @@ final class EdgeScreenRecorderTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(CGImageSourceGetCount(source), 2)
     }
 
+    @MainActor
     func testMediaThumbnailCacheExtractsImageFromMP4AndGIF() async throws {
         let mp4URL = tempRoot.appendingPathComponent("thumb.mp4", isDirectory: false)
         try makeSyntheticMP4(at: mp4URL, width: 160, height: 120, frameCount: 6, fps: 6)
