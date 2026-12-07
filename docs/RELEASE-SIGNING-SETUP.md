@@ -143,11 +143,13 @@ git push origin v0.8.0
 
 ## 本地调试打包说明
 
-本地开发验证无需 Apple Developer ID 证书，直接运行脚本即可产出本地自签名 `dist/EdgeDeck.app`（已嵌入 `Sparkle.framework` 与完整 `Info.plist`，并在无 `SUPublicEDKey` 时自动降级为只读版本检查，不会弹出 Sparkle 错误窗）：
+在同一路径安装 EdgeDeck 的后续构建时，应持续使用相同的签名身份，让 macOS 可以识别先前的录屏授权。以下命令在钥匙串里只有一个有效的 Developer ID Application 身份时自动选用它，并生成 `dist/EdgeDeck.app`。应用内嵌 `Sparkle.framework` 和完整 `Info.plist`。未设置 `SUPublicEDKey` 时，更新器使用只读版本检查。
 
 ```bash
 ./scripts/package-app.sh
 ```
+
+有多个可用身份时，请通过 `--sign-identity` 或 `APPLE_SIGN_IDENTITY` 指定固定身份。找不到唯一身份且未指定时，脚本沿用 ad-hoc 签名。也可传入 `--sign-identity -` 显式生成 ad-hoc 包。这类包的签名身份随可执行文件改变，更新后可能需要重新授权。从旧 ad-hoc 包首次切换至 Developer ID 签名时，macOS 也可能要求重新授权。
 
 如需本地验证带 Developer ID 签名与公证的完整流程（以方案 A 为例）：
 

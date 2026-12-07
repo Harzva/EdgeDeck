@@ -5,6 +5,19 @@ import XCTest
 
 final class EdgeScreenPermissionGuideTests: XCTestCase {
     @MainActor
+    func testSystemRelaunchResumesOnlyRecentAuthorizationOnce() throws {
+        let suite = "EdgeDeck.grant-test." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let now = Date()
+        EdgePermissionManager.markRecorderAuthorization(defaults: defaults, now: now)
+        XCTAssertTrue(EdgePermissionManager.takeRecentRecorderAuthorization(defaults: defaults, now: now))
+        XCTAssertFalse(EdgePermissionManager.takeRecentRecorderAuthorization(defaults: defaults, now: now))
+        EdgePermissionManager.markRecorderAuthorization(defaults: defaults, now: now.addingTimeInterval(-3600))
+        XCTAssertFalse(EdgePermissionManager.takeRecentRecorderAuthorization(defaults: defaults, now: now))
+    }
+
+    @MainActor
     func testReopeningAfterRemovalShowsTheGuideAgain() {
         _ = NSApplication.shared
         var permissionGranted = true

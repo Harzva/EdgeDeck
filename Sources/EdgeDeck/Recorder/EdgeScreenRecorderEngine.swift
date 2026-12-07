@@ -367,6 +367,7 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
     @Published public var lastError: String?
     @Published public var lastNotice: String?
 
+    var revealRecorderOnShelfAppearance = false
     public var onRecordingFinished: (@MainActor (EdgeRecordingItem) -> Void)?
 
     private var activeStream: SCStream?

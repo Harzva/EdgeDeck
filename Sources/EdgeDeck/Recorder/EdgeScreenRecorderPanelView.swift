@@ -36,6 +36,9 @@ internal struct EdgeScreenRecorderPanelView: View {
         VStack(alignment: .leading, spacing: 10) {
             if !hasPermission {
                 permissionBanner
+                    .background(EdgeScreenPermissionWatcher {
+                        permissionManager.refreshStatuses(preferences: preferences)
+                    })
             }
 
             if let err = recorder.lastError, !err.isEmpty {
@@ -78,9 +81,15 @@ internal struct EdgeScreenRecorderPanelView: View {
                 Text("需要「录屏与系统录音」权限")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(tokens.primaryText)
-                Text("打开系统设置，也可拖入 EdgeDeck 重新授权。")
+                Text("开启 EdgeDeck 后会自动检测；系统提示时请重新打开。")
                     .font(.system(size: 10))
                     .foregroundStyle(tokens.secondaryText)
+                Button("已开启仍无效？修复旧授权…") {
+                    Task { await EdgeScreenRecordingGrantRepair.confirmAndRepair(preferences: preferences) }
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 10))
+                .accessibilityIdentifier("edgedeck.recorder.repairGrant")
             }
 
             Spacer(minLength: 4)
@@ -89,6 +98,7 @@ internal struct EdgeScreenRecorderPanelView: View {
                 permissionManager.authorizeScreenRecording(preferences: preferences)
             }
             .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
+            .accessibilityIdentifier("edgedeck.recorder.authorize")
         }
         .padding(10)
         .background(
@@ -159,7 +169,7 @@ internal struct EdgeScreenRecorderPanelView: View {
             Spacer(minLength: 4)
 
             if hasPermission && !isRecordingActive {
-                Button("重新授权") {
+                Button("权限设置") {
                     permissionManager.authorizeScreenRecording(preferences: preferences)
                 }
                 .buttonStyle(EdgeTextActionButtonStyle())
@@ -168,6 +178,11 @@ internal struct EdgeScreenRecorderPanelView: View {
 
             Button {
                 Task { @MainActor in
+                    permissionManager.refreshStatuses(preferences: preferences)
+                    guard hasPermission else {
+                        onStatusFeedback("当前 EdgeDeck 尚无录屏权限。系统开关已开启时可选择「修复旧授权」。", "warn")
+                        return
+                    }
                     let wins = await recorder.refreshRecordableWindows()
                     onStatusFeedback("已刷新可录窗口（\(wins.count) 个）", "info")
                 }
@@ -184,7 +199,8 @@ internal struct EdgeScreenRecorderPanelView: View {
                 .frame(width: 24, height: 24)
             }
             .buttonStyle(EdgeIconButtonStyle(size: 24))
-            .help("刷新当前运行中的软件与终端窗口")
+            .help("刷新录屏权限和当前桌面的窗口")
+            .accessibilityIdentifier("edgedeck.recorder.refresh")
 
             Button {
                 chooseCustomOutputFolder()
@@ -410,6 +426,7 @@ internal struct EdgeScreenRecorderPanelView: View {
                     .buttonStyle(.plain)
                     .disabled(isRecordingActive)
                     .help("仅录制此独立窗口")
+                    .accessibilityIdentifier("edgedeck.recorder.record.\(win.pid).\(win.windowID)")
                 }
                 .padding(.leading, 8)
             }
@@ -463,6 +480,7 @@ internal struct EdgeScreenRecorderPanelView: View {
             .buttonStyle(.plain)
             .disabled(isRecordingActive)
             .help("仅录制此窗口（拖移或被遮挡也不影响）")
+            .accessibilityIdentifier("edgedeck.recorder.record.\(win.pid).\(win.windowID)")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
