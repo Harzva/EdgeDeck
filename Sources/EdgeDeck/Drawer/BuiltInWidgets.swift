@@ -1485,6 +1485,10 @@ public struct ExtensionCardItemView: View {
                         .lineLimit(compact ? 1 : 2)
                 }
 
+                if let heatmap = snapshot?.heatmap, !heatmap.days.isEmpty {
+                    EdgeExtensionHeatmapView(heatmap: heatmap)
+                }
+
                 if let metrics = snapshot?.metrics, !metrics.isEmpty {
                     HStack(spacing: 8) {
                         ForEach(Array(metrics.prefix(3).enumerated()), id: \.offset) { _, metric in
@@ -1626,5 +1630,228 @@ public struct ExtensionCardItemView: View {
                 Capsule()
                     .fill(tint.opacity(isDark ? 0.18 : 0.12))
             )
+    }
+}
+
+/// Swivora-inspired contribution heatmap rendered natively inside ExtensionCardItemView.
+private struct EdgeExtensionHeatmapView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.edgeAppearanceMode) private var appearanceMode
+    @Environment(\.edgeActiveSkin) private var activeSkin
+
+    let heatmap: EdgeExtensionCardHeatmap
+
+    @State private var selectedDate: String?
+    @State private var hoveredDate: String?
+
+    private static let cellSize: CGFloat = 11
+    private static let cellGap: CGFloat = 3
+    private static let columnStride: CGFloat = 14
+    private static let gutterWidth: CGFloat = 14
+
+    var body: some View {
+        let tokens = EdgeChromePalette.tokens(for: appearanceMode, activeSkin: activeSkin, colorScheme: colorScheme)
+        let totalWeeks = max(1, (heatmap.days.count + 6) / 7)
+        let visibleWeeks = min(max(heatmap.weeks, 8), min(16, totalWeeks))
+        let startWeek = max(0, totalWeeks - visibleWeeks)
+        let startDayOffset = startWeek * 7
+        let visibleDays = Array(heatmap.days.dropFirst(min(startDayOffset, heatmap.days.count)))
+
+        let activeDay = resolvedDay(in: visibleDays)
+        let emeraldDot = tokens.isDark
+            ? Color(red: 0.204, green: 0.827, blue: 0.600)
+            : Color(red: 0.086, green: 0.639, blue: 0.290)
+
+        VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top, spacing: 4) {
+                    VStack(spacing: Self.cellGap) {
+                        ForEach(0..<7, id: \.self) { row in
+                            Text(weekdayLabel(for: row))
+                                .font(.system(size: 8.5, weight: .medium))
+                                .foregroundStyle(tokens.tertiaryText)
+                                .frame(width: Self.gutterWidth, height: Self.cellSize, alignment: .leading)
+                        }
+                    }
+
+                    HStack(spacing: Self.cellGap) {
+                        ForEach(0..<visibleWeeks, id: \.self) { relCol in
+                            VStack(spacing: Self.cellGap) {
+                                ForEach(0..<7, id: \.self) { row in
+                                    let idx = relCol * 7 + row
+                                    if idx < visibleDays.count {
+                                        let day = visibleDays[idx]
+                                        let isFocused = (hoveredDate ?? selectedDate) == day.date
+                                            || (hoveredDate == nil && selectedDate == nil && activeDay?.date == day.date)
+                                        heatmapCell(day: day, isFocused: isFocused, tokens: tokens)
+                                    } else {
+                                        Color.clear
+                                            .frame(width: Self.cellSize, height: Self.cellSize)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if let months = filteredMonthLabels(startWeek: startWeek, visibleWeeks: visibleWeeks),
+                   !months.isEmpty {
+                    ZStack(alignment: .leading) {
+                        Color.clear.frame(height: 11)
+                        ForEach(months, id: \.relCol) { entry in
+                            Text(entry.label)
+                                .font(.system(size: 8.5, weight: .medium))
+                                .foregroundStyle(tokens.tertiaryText)
+                                .offset(x: Self.gutterWidth + 4 + CGFloat(entry.relCol) * Self.columnStride)
+                        }
+                    }
+                    .frame(height: 11)
+                }
+            }
+
+            if let day = activeDay {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 5) {
+                        Text(day.title ?? day.date)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(tokens.primaryText)
+                            .lineLimit(1)
+
+                        Spacer(minLength: 4)
+
+                        Circle()
+                            .fill(day.seconds > 0 ? emeraldDot : tokens.tertiaryText.opacity(0.5))
+                            .frame(width: 6, height: 6)
+
+                        Text(day.durationLabel ?? formatDuration(day.seconds))
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(tokens.primaryText)
+                    }
+
+                    if let apps = day.topApps, !apps.isEmpty {
+                        VStack(alignment: .leading, spacing: 2.5) {
+                            ForEach(Array(apps.prefix(4))) { app in
+                                HStack(spacing: 6) {
+                                    Text(app.name)
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(tokens.secondaryText)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    Text(app.label)
+                                        .font(.system(size: 10, design: .rounded))
+                                        .monospacedDigit()
+                                        .foregroundStyle(tokens.secondaryText)
+                                }
+                            }
+                        }
+                    } else if day.seconds == 0 {
+                        Text("当日暂无活跃记录")
+                            .font(.system(size: 10))
+                            .foregroundStyle(tokens.tertiaryText)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(tokens.subtleSurface)
+                )
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("edgedeck.extension.heatmap")
+    }
+
+    private func heatmapCell(
+        day: EdgeExtensionHeatmapDay,
+        isFocused: Bool,
+        tokens: EdgeSkinTokens
+    ) -> some View {
+        let fillColor = cellColor(level: day.level, tokens: tokens)
+        let ringColor = tokens.isDark ? Color.white : tokens.accent
+        return RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+            .fill(fillColor)
+            .frame(width: Self.cellSize, height: Self.cellSize)
+            .overlay(
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                    .strokeBorder(isFocused ? ringColor : .clear, lineWidth: 1.0)
+            )
+            .contentShape(Rectangle())
+            .onHover { hovering in
+                if hovering {
+                    hoveredDate = day.date
+                } else if hoveredDate == day.date {
+                    hoveredDate = nil
+                }
+            }
+            .onTapGesture {
+                selectedDate = day.date
+            }
+            .help("\(day.title ?? day.date) · \(day.durationLabel ?? formatDuration(day.seconds))")
+    }
+
+    private func cellColor(level: Int, tokens: EdgeSkinTokens) -> Color {
+        if tokens.isDark {
+            switch level {
+            case 1: return Color.white.opacity(0.24)
+            case 2: return Color.white.opacity(0.46)
+            case 3: return Color.white.opacity(0.72)
+            case 4...: return Color.white.opacity(0.96)
+            default: return Color.white.opacity(0.085)
+            }
+        } else {
+            switch level {
+            case 1: return tokens.accent.opacity(0.26)
+            case 2: return tokens.accent.opacity(0.48)
+            case 3: return tokens.accent.opacity(0.74)
+            case 4...: return tokens.accent.opacity(0.95)
+            default: return Color.black.opacity(0.065)
+            }
+        }
+    }
+
+    private func weekdayLabel(for row: Int) -> String {
+        switch row {
+        case 0: return "M"
+        case 2: return "W"
+        case 4: return "F"
+        default: return ""
+        }
+    }
+
+    private func filteredMonthLabels(startWeek: Int, visibleWeeks: Int) -> [(relCol: Int, label: String)]? {
+        guard let months = heatmap.months else { return nil }
+        var result: [(relCol: Int, label: String)] = []
+        var lastRelCol = -3
+        for m in months {
+            let rel = m.column - startWeek
+            guard rel >= 0, rel < visibleWeeks - 1, rel - lastRelCol >= 2 else { continue }
+            result.append((rel, m.label))
+            lastRelCol = rel
+        }
+        return result
+    }
+
+    private func resolvedDay(in visibleDays: [EdgeExtensionHeatmapDay]) -> EdgeExtensionHeatmapDay? {
+        let lookup = Dictionary(uniqueKeysWithValues: heatmap.days.map { ($0.date, $0) })
+        if let hoveredDate, let found = lookup[hoveredDate] {
+            return found
+        }
+        if let selectedDate, let found = lookup[selectedDate] {
+            return found
+        }
+        if let defaultDate = heatmap.selectedDate, let found = lookup[defaultDate] {
+            return found
+        }
+        return visibleDays.last(where: { $0.seconds > 0 }) ?? visibleDays.last
+    }
+
+    private func formatDuration(_ seconds: Int) -> String {
+        let mins = max(0, seconds) / 60
+        let h = mins / 60
+        let m = mins % 60
+        return h > 0 ? "\(h)h \(m)m" : "\(m)m"
     }
 }

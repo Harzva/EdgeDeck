@@ -205,6 +205,9 @@ public final class EdgeExtensionManager: ObservableObject {
     @Published public var lastBannerMessage: String?
     @Published public var lastBannerError: String?
 
+    public var onBeforeInvoke: (@MainActor (String, String) -> Void)?
+    public var onAfterInvoke: (@MainActor (String, String) -> Void)?
+
     public var pendingTrustItems: [EdgeExtensionItem] {
         items.filter { item in
             switch item.trustStatus {
@@ -487,6 +490,7 @@ public final class EdgeExtensionManager: ObservableObject {
         }
 
         let paramsJSON = Self.encodeParamsJSON(params)
+        onBeforeInvoke?(extensionID, actionID)
         let configVars = (try? configStore.runtimeInjection(for: descriptor))?.environmentVariables ?? [:]
         let environment = Self.buildExtensionEnvironment(
             descriptor: descriptor,
@@ -561,6 +565,7 @@ public final class EdgeExtensionManager: ObservableObject {
             }
         }
 
+        onAfterInvoke?(extensionID, actionID)
         if !action.readOnly && action.id != descriptor.manifest.statusAction {
             Task { @MainActor [weak self] in
                 await self?.refreshCard(extensionID: extensionID)

@@ -51,6 +51,10 @@ public struct EdgeAppPaths: Equatable, Sendable {
         screenshotsDirectory.appendingPathComponent("Staging", isDirectory: true)
     }
 
+    public var screenshotsImportedDirectory: URL {
+        screenshotsDirectory.appendingPathComponent("Imported", isDirectory: true)
+    }
+
     public var screenshotsPinnedDirectory: URL {
         screenshotsDirectory.appendingPathComponent("Pinned", isDirectory: true)
     }
@@ -89,6 +93,7 @@ public struct EdgeAppPaths: Equatable, Sendable {
             extensionConfigsDirectory,
             skinsDirectory,
             screenshotsStagingDirectory,
+            screenshotsImportedDirectory,
             screenshotsPinnedDirectory,
             schemasDirectory,
         ]

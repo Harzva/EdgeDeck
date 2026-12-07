@@ -109,10 +109,12 @@ internal struct EdgePinnedItemRow: View {
     let isGroupedView: Bool
     let openWebExternally: Bool
     var sessionBadge: EdgeExtensionAppBadge? = nil
+    var serviceHealth: EdgeLocalServiceHealthStatus? = nil
     let onPrimaryAction: () -> Void
     let onQuickCopy: () -> Void
     let onInlinePreview: (() -> Void)?
     let onPopout: (() -> Void)?
+    var onLaunchService: (() -> Void)? = nil
 
     @State private var isHovered = false
     @State private var showCopiedFeedback = false
@@ -192,6 +194,7 @@ internal struct EdgePinnedItemRow: View {
                         isAvailable: isAvailable,
                         isRunning: isRunning,
                         sessionBadge: sessionBadge,
+                        serviceHealth: serviceHealth,
                         size: 32
                     )
 
@@ -218,6 +221,26 @@ internal struct EdgePinnedItemRow: View {
             .help(rowTooltip)
 
             HStack(spacing: 4) {
+                if item.kind == .webURL,
+                   let onLaunchService,
+                   serviceHealth == .offline || (isHovered && item.launchCommand != nil) {
+                    let hasCommand = (item.launchCommand?.isEmpty == false)
+                    let launchTint = hasCommand ? emerald : tokens.accent
+                    Button(action: onLaunchService) {
+                        Image(systemName: serviceHealth == .launching ? "hourglass" : "play.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(launchTint)
+                            .frame(width: 24, height: 24)
+                            .background(
+                                Circle()
+                                    .fill(launchTint.opacity(isDark ? 0.18 : 0.12))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(hasCommand ? "后台拉起服务：\(item.launchCommand!)" : "配置后台启动命令")
+                    .accessibilityLabel(hasCommand ? "后台拉起 \(item.title)" : "配置启动命令 \(item.title)")
+                }
+
                 if isHovered, openWebExternally, let onInlinePreview {
                     Button(action: onInlinePreview) {
                         Image(systemName: "sidebar.left")
@@ -322,6 +345,41 @@ internal struct EdgePinnedItemRow: View {
             }
             .foregroundStyle(errorColor)
             .lineLimit(1)
+        } else if item.kind == .webURL, let serviceHealth,
+                  serviceHealth == .online || serviceHealth == .offline || serviceHealth == .launching {
+            let dotColor: Color = {
+                switch serviceHealth {
+                case .online: return emerald
+                case .offline: return EdgeLiveRunningDot.offlineRedColor(isDark: tokens.isDark)
+                case .launching: return EdgeLiveRunningDot.launchingAmberColor(isDark: tokens.isDark)
+                case .unknown, .checking: return tokens.tertiaryText
+                }
+            }()
+            let statusWord: String = {
+                switch serviceHealth {
+                case .online: return "在线"
+                case .offline: return "离线"
+                case .launching: return "拉起中…"
+                case .unknown, .checking: return ""
+                }
+            }()
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 6, height: 6)
+                Text(statusWord)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(dotColor)
+                Text("·")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(tokens.tertiaryText)
+                Text(item.subtitleText)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(tokens.secondaryText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .lineLimit(1)
         } else if (item.kind == .application && (isRunning || (sessionBadge?.activeSessions ?? 0) > 0))
             || (item.kind == .cliAgent && (sessionBadge?.activeSessions ?? 0) > 0) {
             let activeCount = sessionBadge?.activeSessions ?? 0
@@ -419,6 +477,7 @@ internal struct EdgePinnedGridTile: View {
     let isActive: Bool
     let isRunning: Bool
     var sessionBadge: EdgeExtensionAppBadge? = nil
+    var serviceHealth: EdgeLocalServiceHealthStatus? = nil
     let onPrimaryAction: () -> Void
     let onQuickCopy: () -> Void
 
@@ -446,6 +505,7 @@ internal struct EdgePinnedGridTile: View {
                     isAvailable: isAvailable,
                     isRunning: isRunning,
                     sessionBadge: sessionBadge,
+                    serviceHealth: serviceHealth,
                     size: 40
                 )
                 .frame(width: 46, height: 46)
@@ -521,6 +581,33 @@ internal struct EdgePinnedGridTile: View {
                 .font(.system(size: 9.5, weight: .medium))
                 .foregroundStyle(errorColor)
                 .lineLimit(1)
+        } else if item.kind == .webURL, let serviceHealth,
+                  serviceHealth == .online || serviceHealth == .offline || serviceHealth == .launching {
+            let dotColor: Color = {
+                switch serviceHealth {
+                case .online: return emerald
+                case .offline: return EdgeLiveRunningDot.offlineRedColor(isDark: tokens.isDark)
+                case .launching: return EdgeLiveRunningDot.launchingAmberColor(isDark: tokens.isDark)
+                case .unknown, .checking: return tokens.tertiaryText
+                }
+            }()
+            let word: String = {
+                switch serviceHealth {
+                case .online: return "在线"
+                case .offline: return "离线"
+                case .launching: return "拉起中"
+                case .unknown, .checking: return ""
+                }
+            }()
+            HStack(spacing: 3) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 4.5, height: 4.5)
+                Text(word)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(dotColor)
+            }
+            .lineLimit(1)
         } else if activeSessionsCount > 0 {
             HStack(spacing: 3) {
                 Circle()
@@ -633,6 +720,10 @@ internal struct EdgePinnedItemContextMenu: View {
     let onCopySymlinkPath: (String) -> Void
     var onCopyHandoffSessionID: ((String) -> Void)? = nil
     var onOpenHandoffProject: ((String) -> Void)? = nil
+    var serviceHealth: EdgeLocalServiceHealthStatus? = nil
+    var onLaunchService: (() -> Void)? = nil
+    var onRecheckHealth: (() -> Void)? = nil
+    var onOpenServiceLog: (() -> Void)? = nil
     let onEdit: () -> Void
     let onMoveUp: () -> Void
     let onMoveDown: () -> Void
@@ -652,6 +743,17 @@ internal struct EdgePinnedItemContextMenu: View {
             }
             Button("在独立窗口预览", action: onPopoutWorkbench)
             Button("刷新内置预览", action: onReloadWorkbench)
+            if item.kind == .webURL, let onLaunchService {
+                Divider()
+                let hasCommand = (item.launchCommand?.isEmpty == false)
+                Button(hasCommand ? "后台拉起服务" : "配置启动命令…", action: onLaunchService)
+                if let onRecheckHealth, serviceHealth != nil {
+                    Button("重新检测在线状态", action: onRecheckHealth)
+                }
+                if let onOpenServiceLog, hasCommand {
+                    Button("查看启动日志", action: onOpenServiceLog)
+                }
+            }
             if item.kind == .localHTML {
                 Button("访达中显示", action: onRevealInFinder)
             }
@@ -881,6 +983,8 @@ internal struct EdgeWorkspaceExpandedWorkbenchView: View {
     let onOpenExternallyOrReveal: (EdgePinnedItem) -> Void
     let onCopyAddress: (String) -> Void
     let onEditItem: (EdgePinnedItem) -> Void
+    var serviceHealth: EdgeLocalServiceHealthStatus? = nil
+    var onLaunchService: ((EdgePinnedItem) -> Void)? = nil
     let contextMenuForItem: (EdgePinnedItem) -> EdgePinnedItemContextMenu
 
     private var tokens: EdgeSkinTokens {
@@ -1198,6 +1302,14 @@ internal struct EdgeWorkspaceExpandedWorkbenchView: View {
                     reloadNonce &+= 1
                 }
                 .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
+
+                if activeItem.kind == .webURL, let onLaunchService {
+                    let hasCommand = (activeItem.launchCommand?.isEmpty == false)
+                    Button(hasCommand ? "后台拉起服务" : "配置启动命令") {
+                        onLaunchService(activeItem)
+                    }
+                    .buttonStyle(EdgeTextActionButtonStyle())
+                }
 
                 Button(activeItem.kind == .localHTML ? "在 Finder 中显示" : "在外部浏览器打开") {
                     onOpenExternallyOrReveal(activeItem)

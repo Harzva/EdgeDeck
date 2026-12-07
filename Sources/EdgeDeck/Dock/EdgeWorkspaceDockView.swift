@@ -11,6 +11,7 @@ public enum EdgeWorkspaceRailInitialMode: String, Sendable {
     case add
     case settings
     case aiCollector
+    case workbenchCollector
 }
 
 // MARK: - Left Workspace & Dock Deck Orchestrator View
@@ -22,6 +23,7 @@ public struct EdgeWorkspaceDockView: View {
         case edit(UUID)
         case settings
         case aiCollector
+        case workbenchCollector
 
         init(initial: EdgeWorkspaceRailInitialMode) {
             switch initial {
@@ -29,6 +31,7 @@ public struct EdgeWorkspaceDockView: View {
             case .add: self = .add
             case .settings: self = .settings
             case .aiCollector: self = .aiCollector
+            case .workbenchCollector: self = .workbenchCollector
             }
         }
     }
@@ -75,6 +78,7 @@ public struct EdgeWorkspaceDockView: View {
     @ObservedObject public var extensionManager: EdgeExtensionManager
     @ObservedObject private var memoryRegistry = EdgeMemoryRegistry.shared
     @ObservedObject private var runningAppsMonitor = EdgeRunningAppsMonitor.shared
+    @ObservedObject private var serviceHealthMonitor = EdgeLocalServiceHealthMonitor.shared
 
     public let activeItemID: UUID?
     public let currentBodyWidth: CGFloat
@@ -254,6 +258,8 @@ public struct EdgeWorkspaceDockView: View {
                                 _ = pinnedStore.recordCopy(id: activeItem.id)
                             },
                             onEditItem: { beginEditFlow(for: $0) },
+                            serviceHealth: serviceHealthMonitor.status(for: activeItem),
+                            onLaunchService: { launchOrConfigureService($0) },
                             contextMenuForItem: itemContextMenu(for:)
                         )
                     } else {
@@ -302,7 +308,7 @@ public struct EdgeWorkspaceDockView: View {
         }
         .onChange(of: dropNonce) { _ in
             if let notice = dropNotice, !notice.isEmpty {
-                if railMode == .add || railMode == .settings || railMode == .aiCollector {
+                if railMode == .add || railMode == .settings || railMode == .aiCollector || railMode == .workbenchCollector {
                     railMode = .list
                 }
                 flashStatus(notice)
@@ -314,6 +320,7 @@ public struct EdgeWorkspaceDockView: View {
             } else if railMode == .settings {
                 _ = memoryRegistry.refreshSnapshot()
             }
+            serviceHealthMonitor.refresh(items: sortedSideItems)
         }
         .onChange(of: railMode) { mode in
             if mode == .add || (mode == .list && sortedSideItems.isEmpty) {
@@ -321,6 +328,14 @@ public struct EdgeWorkspaceDockView: View {
             } else if mode == .settings {
                 _ = memoryRegistry.refreshSnapshot()
             }
+        }
+        .onChange(of: selectedTab) { nextTab in
+            if nextTab == .pinned(.all) || nextTab == .pinned(.web) {
+                serviceHealthMonitor.refresh(items: sortedSideItems)
+            }
+        }
+        .onChange(of: sortedSideItems.count) { _ in
+            serviceHealthMonitor.refresh(items: sortedSideItems)
         }
         .onChange(of: sortedSideItems.isEmpty) { isEmpty in
             if isEmpty && railMode == .list {
@@ -391,6 +406,24 @@ public struct EdgeWorkspaceDockView: View {
                     pinnedStore: pinnedStore,
                     runningAppsMonitor: runningAppsMonitor,
                     publicAIOnly: publicAIOnly,
+                    onStatusNotice: { notice in flashStatus(notice) },
+                    onDone: {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            railMode = .list
+                        }
+                    }
+                )
+
+            case .workbenchCollector:
+                EdgeWorkbenchCollectorView(
+                    side: side,
+                    preferences: preferences,
+                    pinnedStore: pinnedStore,
+                    discoveredServices: discoveredServices,
+                    isScanningServices: isScanningServices,
+                    onScanServices: {
+                        Task { await scanLocalWebServices(manual: true) }
+                    },
                     onStatusNotice: { notice in flashStatus(notice) },
                     onDone: {
                         withAnimation(.easeOut(duration: 0.16)) {
@@ -532,6 +565,8 @@ public struct EdgeWorkspaceDockView: View {
             return "工作台甲板设置"
         case .aiCollector:
             return "收拢 AI / 智能体软件"
+        case .workbenchCollector:
+            return "收拢工程工作台"
         }
     }
 
@@ -607,14 +642,58 @@ public struct EdgeWorkspaceDockView: View {
 
         if tab == .screenshots {
             pillButton.contextMenu {
-                Toggle(
-                    "截图后自动复制到剪贴板",
-                    isOn: $preferences.autoCopyNewScreenshotToClipboard
-                )
-                Toggle(
-                    "截图后自动弹出左侧栏",
-                    isOn: $preferences.autoRevealDrawerOnNewScreenshot
-                )
+                Section("截图后自动动作") {
+                    ForEach(EdgeMediaAutoCopyMode.allCases) { mode in
+                        Button {
+                            preferences.screenshotAutoCopyMode = mode
+                        } label: {
+                            if preferences.screenshotAutoCopyMode == mode {
+                                Label(mode == .filePath ? "复制路径到剪贴板" : mode.displayName, systemImage: "checkmark")
+                            } else {
+                                Text(mode == .filePath ? "复制路径到剪贴板" : mode.displayName)
+                            }
+                        }
+                    }
+                    Toggle(
+                        "截图后自动弹出左侧栏",
+                        isOn: $preferences.autoRevealDrawerOnNewScreenshot
+                    )
+                }
+
+                Section("拖入图片后自动动作") {
+                    ForEach(EdgeMediaAutoCopyMode.allCases) { mode in
+                        Button {
+                            preferences.importedImageAutoCopyMode = mode
+                        } label: {
+                            if preferences.importedImageAutoCopyMode == mode {
+                                Label(mode.displayName, systemImage: "checkmark")
+                            } else {
+                                Text(mode.displayName)
+                            }
+                        }
+                    }
+                }
+
+                Section("路径设置") {
+                    Button("自定义截图目录…") {
+                        promptCustomScreenshotFolderFromPill()
+                    }
+                    Button("自定义图片导入目录…") {
+                        promptCustomImportedFolderFromPill()
+                    }
+                    Button("在访达打开导入目录") {
+                        try? screenshotStore.paths.ensureCoreDirectories()
+                        NSWorkspace.shared.open(screenshotStore.effectiveImportedDirectory)
+                    }
+                    if screenshotStore.customImportedFolderURL != nil {
+                        Button("恢复默认导入目录") {
+                            screenshotStore.clearCustomImportedFolder()
+                            onScreenshotFolderChanged?()
+                            flashStatus("已恢复默认图片导入目录")
+                        }
+                    }
+                }
+
                 Divider()
                 Button("手动抓剪贴板") {
                     captureClipboardScreenshotFromPill()
@@ -640,18 +719,18 @@ public struct EdgeWorkspaceDockView: View {
         let isGrouped = preferences.pinnedGroupedView
         let isGridMode = preferences.pinnedLayoutMode == .grid
 
-        return HStack(spacing: 3.5) {
+        return HStack(spacing: 3) {
             Button(action: openAICollector) {
-                HStack(spacing: 3) {
+                HStack(spacing: 2.5) {
                     Image(systemName: "sparkles")
-                        .font(.system(size: 9.5, weight: .semibold))
-                    Text("AI 收拢")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text("AI收拢")
                         .font(.system(size: 10, weight: .semibold))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
                 .foregroundStyle(tokens.accent)
-                .padding(.horizontal, 6.5)
+                .padding(.horizontal, 6)
                 .frame(height: 24)
                 .background(
                     Capsule(style: .continuous)
@@ -662,17 +741,17 @@ public struct EdgeWorkspaceDockView: View {
             .help("一键发现并收拢本机 AI / 智能体与终端 CLI 到\(side.displayName)甲板")
             .accessibilityIdentifier("edgedeck.dock.action.aiCollector")
 
-            Button(action: pasteFromClipboard) {
-                HStack(spacing: 3) {
-                    Image(systemName: "doc.on.clipboard")
-                        .font(.system(size: 9.5, weight: .medium))
-                    Text("粘贴板")
-                        .font(.system(size: 10, weight: .medium))
+            Button(action: openWorkbenchCollector) {
+                HStack(spacing: 2.5) {
+                    Image(systemName: "globe")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text("收拢工作台")
+                        .font(.system(size: 10, weight: .semibold))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
-                .foregroundStyle(tokens.primaryText.opacity(0.88))
-                .padding(.horizontal, 6.5)
+                .foregroundStyle(tokens.primaryText.opacity(0.90))
+                .padding(.horizontal, 6)
                 .frame(height: 24)
                 .background(
                     Capsule(style: .continuous)
@@ -680,26 +759,40 @@ public struct EdgeWorkspaceDockView: View {
                 )
             }
             .buttonStyle(.plain)
+            .help("按自定义关键字发现工程 HTML 工作台与本地服务并一键收拢")
+            .accessibilityIdentifier("edgedeck.dock.action.workbenchCollector")
+
+            Button(action: pasteFromClipboard) {
+                Image(systemName: "doc.on.clipboard")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(tokens.primaryText.opacity(0.88))
+                    .frame(width: 24, height: 24)
+                    .background(
+                        Circle()
+                            .fill(tokens.subtleSurface)
+                    )
+            }
+            .buttonStyle(.plain)
             .help("读取剪贴板并自动分类固定（网页 / HTML / 应用 / 零拷贝软链 / 常用文本）")
             .accessibilityIdentifier("edgedeck.dock.action.pasteClipboard")
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
             Button {
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.92)) {
                     preferences.pinnedSortMode = isFrequencySort ? .manual : .frequency
                 }
             } label: {
-                HStack(spacing: 2.5) {
+                HStack(spacing: 2) {
                     Image(systemName: isFrequencySort ? "flame.fill" : "line.3.horizontal")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 8.5, weight: .semibold))
                     Text(isFrequencySort ? "频率" : "手动")
                         .font(.system(size: 9.5, weight: .semibold))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
                 .foregroundStyle(isFrequencySort ? tokens.accent : tokens.secondaryText)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 5)
                 .frame(height: 24)
                 .background(
                     Capsule(style: .continuous)
@@ -715,16 +808,16 @@ public struct EdgeWorkspaceDockView: View {
                     preferences.pinnedLayoutMode = isGridMode ? .list : .grid
                 }
             } label: {
-                HStack(spacing: 2.5) {
+                HStack(spacing: 2) {
                     Image(systemName: isGridMode ? "square.grid.3x3.fill" : "list.bullet")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 8.5, weight: .semibold))
                     Text(isGridMode ? "网格" : "列表")
                         .font(.system(size: 9.5, weight: .semibold))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
                 .foregroundStyle(isGridMode ? tokens.accent : tokens.secondaryText)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 5)
                 .frame(height: 24)
                 .background(
                     Capsule(style: .continuous)
@@ -740,16 +833,16 @@ public struct EdgeWorkspaceDockView: View {
                     preferences.pinnedGroupedView.toggle()
                 }
             } label: {
-                HStack(spacing: 2.5) {
+                HStack(spacing: 2) {
                     Image(systemName: isGrouped ? "rectangle.3.group" : "rectangle.stack")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 8.5, weight: .semibold))
                     Text(isGrouped ? "分组" : "平铺")
                         .font(.system(size: 9.5, weight: .semibold))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
                 .foregroundStyle(isGrouped ? tokens.primaryText.opacity(0.92) : tokens.secondaryText)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 5)
                 .frame(height: 24)
                 .background(
                     Capsule(style: .continuous)
@@ -829,6 +922,7 @@ public struct EdgeWorkspaceDockView: View {
         let isAvailable = pinnedStore.isTargetAvailable(item)
         let isRunning = item.kind == .application && runningAppsMonitor.isRunning(path: item.target)
         let sessionBadge = extensionManager.activeSessionBadge(for: item)
+        let serviceHealth = serviceHealthMonitor.status(for: item)
 
         return EdgePinnedItemRow(
             item: item,
@@ -838,10 +932,12 @@ public struct EdgeWorkspaceDockView: View {
             isGroupedView: isGrouped,
             openWebExternally: preferences.openWebInExternalBrowserByDefault,
             sessionBadge: sessionBadge,
+            serviceHealth: serviceHealth,
             onPrimaryAction: { activate(item: item) },
             onQuickCopy: { quickCopy(item: item) },
             onInlinePreview: item.kind.isEmbeddedWorkbench ? { openInlineWorkbench(item) } : nil,
-            onPopout: item.kind.isEmbeddedWorkbench ? { onPopoutWorkbench(item) } : nil
+            onPopout: item.kind.isEmbeddedWorkbench ? { onPopoutWorkbench(item) } : nil,
+            onLaunchService: item.kind == .webURL ? { launchOrConfigureService(item) } : nil
         )
         .contextMenu {
             itemContextMenu(for: item)
@@ -852,6 +948,7 @@ public struct EdgeWorkspaceDockView: View {
         let isAvailable = pinnedStore.isTargetAvailable(item)
         let isRunning = item.kind == .application && runningAppsMonitor.isRunning(path: item.target)
         let sessionBadge = extensionManager.activeSessionBadge(for: item)
+        let serviceHealth = serviceHealthMonitor.status(for: item)
 
         return EdgePinnedGridTile(
             item: item,
@@ -859,6 +956,7 @@ public struct EdgeWorkspaceDockView: View {
             isActive: activeItemID == item.id,
             isRunning: isRunning,
             sessionBadge: sessionBadge,
+            serviceHealth: serviceHealth,
             onPrimaryAction: { activate(item: item) },
             onQuickCopy: { quickCopy(item: item) }
         )
@@ -1026,6 +1124,20 @@ public struct EdgeWorkspaceDockView: View {
             onOpenHandoffProject: { projectPath in
                 openHandoffProject(at: projectPath)
             },
+            serviceHealth: serviceHealthMonitor.status(for: item),
+            onLaunchService: item.kind == .webURL ? { launchOrConfigureService(item) } : nil,
+            onRecheckHealth: item.kind == .webURL ? {
+                serviceHealthMonitor.refresh(items: [item], force: true)
+                flashStatus("正在重新检测「\(item.title)」在线状态…")
+            } : nil,
+            onOpenServiceLog: item.kind == .webURL ? {
+                let logURL = EdgeLocalServiceLauncher.logFileURL(for: item.id)
+                if FileManager.default.fileExists(atPath: logURL.path) {
+                    NSWorkspace.shared.open(logURL)
+                } else {
+                    flashStatus("暂无启动日志，请先点击后台拉起")
+                }
+            } : nil,
             onEdit: {
                 beginEditFlow(for: item)
                 if activeItemID != nil {
@@ -1047,6 +1159,65 @@ public struct EdgeWorkspaceDockView: View {
     private func openAICollector() {
         withAnimation(.spring(response: 0.26, dampingFraction: 1.0)) {
             railMode = .aiCollector
+        }
+    }
+
+    private func openWorkbenchCollector() {
+        withAnimation(.spring(response: 0.26, dampingFraction: 1.0)) {
+            railMode = .workbenchCollector
+        }
+    }
+
+    private func launchOrConfigureService(_ item: EdgePinnedItem) {
+        let cmd = item.launchCommand?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !cmd.isEmpty else {
+            beginEditFlow(for: item)
+            if activeItemID != nil {
+                onCollapseWorkbench()
+            }
+            flashStatus("请先配置「\(item.title)」的后台启动命令")
+            return
+        }
+        do {
+            _ = try serviceHealthMonitor.launchAndVerify(item: item) { [weak pinnedStore] in
+                _ = pinnedStore
+                if activeItemID == item.id {
+                    reloadNonce &+= 1
+                }
+                flashStatus("「\(item.title)」已在后台拉起并上线")
+            }
+            flashStatus("正在后台拉起「\(item.title)」…")
+        } catch {
+            flashStatus(error.localizedDescription)
+        }
+    }
+
+    private func promptCustomScreenshotFolderFromPill() {
+        let panel = NSOpenPanel()
+        panel.title = "关联系统截图目录"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = screenshotStore.systemScreencaptureDirectory
+        if panel.runModal() == .OK, let url = panel.url {
+            screenshotStore.authorizeFolder(url, storeBookmark: true)
+            onScreenshotFolderChanged?()
+            flashStatus("已设置截图目录：\(url.lastPathComponent)")
+        }
+    }
+
+    private func promptCustomImportedFolderFromPill() {
+        let panel = NSOpenPanel()
+        panel.title = "选择图片导入保存目录"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = screenshotStore.effectiveImportedDirectory
+        if panel.runModal() == .OK, let url = panel.url {
+            screenshotStore.authorizeCustomImportedFolder(url, storeBookmark: true)
+            onScreenshotFolderChanged?()
+            flashStatus("已设置导入目录：\(url.lastPathComponent)")
         }
     }
 

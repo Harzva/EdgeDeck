@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 2,
+  "id": "mac-activity-heatmap",
+  "name": "Mac 活跃热力图",
+  "subtitle": "每日用机时长热力图、连续打卡与 App 耗时分布（纯本地零权限）",
+  "version": "1.0.0",
+  "icon": "square.grid.3x3.topleft.filled",
+  "order": 12,
+  "entry": "workbench/index.html",
+  "pinTo": ["drawer"],
+  "statusAction": "status",
+  "hasWorkbench": true,
+  "quickActionIDs": ["refresh"],
+  "configSchema": [
+    {
+      "key": "weeksToShow",
+      "type": "number",
+      "title": "热力图展示周数",
+      "description": "工作台与卡片计算活跃趋势的历史周数（8–24 周）",
+      "defaultValue": 16,
+      "min": 8,
+      "max": 24,
+      "step": 2
+    },
+    {
+      "key": "productiveMinutes",
+      "type": "number",
+      "title": "高效日门槛（分钟）",
+      "description": "单日活跃达到多少分钟计入连续打卡与高效天数",
+      "defaultValue": 120,
+      "min": 15,
+      "max": 480,
+      "step": 15
+    },
+    {
+      "key": "excludedApps",
+      "type": "string",
+      "title": "忽略的应用名（逗号分隔）",
+      "description": "不计入活跃耗时统计的应用名称（大小写不敏感）",
+      "defaultValue": "",
+      "maxLength": 256
+    }
+  ],
+  "actions": [
+    {
+      "id": "status",
+      "title": "获取活跃热力图状态",
+      "icon": "square.grid.3x3.topleft.filled",
+      "path": "activity_heatmap.py",
+      "args": ["status"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5
+    },
+    {
+      "id": "refresh",
+      "title": "刷新活跃统计",
+      "icon": "arrow.clockwise",
+      "path": "activity_heatmap.py",
+      "args": ["status"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5
+    },
+    {
+      "id": "workbench",
+      "title": "加载工作台全量热力图",
+      "icon": "chart.bar.xaxis",
+      "path": "activity_heatmap.py",
+      "args": ["status", "--mode", "workbench"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5
+    },
+    {
+      "id": "clear_history",
+      "title": "清空本地活跃记录",
+      "icon": "trash",
+      "path": "activity_heatmap.py",
+      "args": ["clear_history"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5
+    }
+  ]
+}

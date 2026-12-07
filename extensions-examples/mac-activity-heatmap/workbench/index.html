@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Mac 活跃热力图 · EdgeDeck</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f6f8; --surface: rgba(255,255,255,.94); --subtle: rgba(15,23,42,.05);
+      --text: #181a1f; --muted: #5d6472; --line: rgba(15,23,42,.10);
+      --accent: #0071e3; --accent-soft: rgba(0,113,227,.12);
+      --ok: #16a34a; --ok-soft: rgba(22,163,74,.14);
+      --c0: rgba(15,23,42,.07); --c1: rgba(0,113,227,.26); --c2: rgba(0,113,227,.48); --c3: rgba(0,113,227,.74); --c4: rgba(0,113,227,.96);
+      font: 13.5px/1.48 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1116; --surface: rgba(24,27,34,.92); --subtle: rgba(255,255,255,.06);
+        --text: #f3f5f8; --muted: #969eae; --line: rgba(255,255,255,.10);
+        --accent: #52a8ff; --accent-soft: rgba(82,168,255,.16);
+        --ok: #34d399; --ok-soft: rgba(52,211,153,.15);
+        --c0: rgba(255,255,255,.085); --c1: rgba(255,255,255,.24); --c2: rgba(255,255,255,.46); --c3: rgba(255,255,255,.72); --c4: rgba(255,255,255,.96);
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 20px 22px 28px; background: var(--bg); color: var(--text); }
+    main { max-width: 920px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+    header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+    .title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
+    .sub { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
+    .actions { display: flex; gap: 8px; align-items: center; }
+    .pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--subtle); color: var(--muted); }
+    .pill[data-tone="ok"] { background: var(--ok-soft); color: var(--ok); }
+    .btn { appearance: none; border: none; border-radius: 9px; padding: 6px 12px; font: inherit; font-size: 12.5px; font-weight: 560; cursor: pointer; background: var(--subtle); color: var(--text); }
+    .btn:hover { background: var(--accent-soft); color: var(--accent); }
+    .btn.danger:hover { background: rgba(239,68,68,.16); color: #ef4444; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; }
+    .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 13px 15px; display: flex; flex-direction: column; gap: 4px; }
+    .card .k { font-size: 11.5px; color: var(--muted); }
+    .card .v { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .heat-card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }
+    .heat-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .heat-wrap { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+    .weekdays { display: grid; grid-template-rows: repeat(7, 13px); gap: 4px; font-size: 10px; color: var(--muted); line-height: 13px; padding-right: 4px; }
+    .cols { display: flex; gap: 4px; }
+    .col { display: flex; flex-direction: column; gap: 4px; }
+    .cell { width: 13px; height: 13px; border-radius: 3px; border: 1px solid transparent; padding: 0; cursor: pointer; background: var(--c0); }
+    .cell[data-level="1"] { background: var(--c1); }
+    .cell[data-level="2"] { background: var(--c2); }
+    .cell[data-level="3"] { background: var(--c3); }
+    .cell[data-level="4"] { background: var(--c4); }
+    .cell.active { border-color: var(--accent); transform: scale(1.12); }
+    .months-row { position: relative; height: 15px; margin-left: 24px; font-size: 10.5px; color: var(--muted); }
+    .month-tick { position: absolute; top: 0; }
+    .legend { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
+    .legend .sw { width: 10px; height: 10px; border-radius: 2.5px; display: inline-block; }
+    .split { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+    .detail-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+    .detail-title { font-size: 14px; font-weight: 650; }
+    .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); display: inline-block; margin-right: 5px; }
+    .app-list { display: flex; flex-direction: column; gap: 8px; }
+    .app-row { display: flex; flex-direction: column; gap: 3px; }
+    .app-meta { display: flex; justify-content: space-between; font-size: 12.5px; }
+    .bar-track { height: 5px; border-radius: 999px; background: var(--subtle); overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 999px; background: var(--accent); }
+    .tabs { display: inline-flex; gap: 4px; padding: 3px; border-radius: 9px; background: var(--subtle); }
+    .tab-btn { appearance: none; border: none; border-radius: 7px; padding: 3px 10px; font: inherit; font-size: 11.5px; font-weight: 560; cursor: pointer; background: transparent; color: var(--muted); }
+    .tab-btn[aria-selected="true"] { background: var(--surface); color: var(--text); }
+    .toast { padding: 9px 12px; border-radius: 10px; font-size: 12.5px; background: var(--accent-soft); color: var(--accent); }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <div class="title-row">
+          <h1>Mac 活跃热力图</h1>
+          <span class="pill" data-tone="ok">纯本地 · 零 TCC</span>
+        </div>
+        <p id="summary" class="sub">事件驱动统计前后台应用活跃时间，数据严格保存在本地 Mac。</p>
+      </div>
+      <div class="actions">
+        <button id="btn-refresh" class="btn" type="button">刷新</button>
+        <button id="btn-clear" class="btn danger" type="button">清空记录</button>
+      </div>
+    </header>
+    <div id="toast" class="toast" hidden></div>
+    <section id="kpis" class="kpis"></section>
+    <section class="heat-card">
+      <div class="heat-head">
+        <strong>过去 <span id="weeks-label">24</span> 周用机贡献热力图</strong>
+        <div class="legend">
+          <span>低</span>
+          <span class="sw" style="background:var(--c0)"></span>
+          <span class="sw" style="background:var(--c1)"></span>
+          <span class="sw" style="background:var(--c2)"></span>
+          <span class="sw" style="background:var(--c3)"></span>
+          <span class="sw" style="background:var(--c4)"></span>
+          <span>高</span>
+        </div>
+      </div>
+      <div class="heat-wrap">
+        <div class="weekdays"><span>M</span><span></span><span>W</span><span></span><span>F</span><span></span><span></span></div>
+        <div id="grid" class="cols"></div>
+      </div>
+      <div id="months" class="months-row"></div>
+    </section>
+    <section class="split">
+      <div class="card">
+        <div class="detail-head">
+          <span id="day-title" class="detail-title">今日</span>
+          <span><span class="status-dot"></span><strong id="day-duration">0m</strong></span>
+        </div>
+        <div id="day-apps" class="app-list"></div>
+      </div>
+      <div class="card">
+        <div class="detail-head">
+          <span class="detail-title">高频应用排行</span>
+          <div class="tabs">
+            <button id="tab-7d" class="tab-btn" aria-selected="true" type="button">近 7 天</button>
+            <button id="tab-30d" class="tab-btn" aria-selected="false" type="button">近 30 天</button>
+          </div>
+        </div>
+        <div id="rank-apps" class="app-list"></div>
+      </div>
+    </section>
+  </main>
+  <script>
+    (() => {
+      const $ = (id) => document.getElementById(id);
+      const api = window.edgedeck || window.harvis || null;
+      let snap = null;
+      let selectedDate = null;
+      let rankTab = '7d';
+      let confirmClear = false;
+
+      const showToast = (msg) => { const el = $('toast'); el.hidden = !msg; el.textContent = msg || ''; };
+      const renderAppsList = (container, apps) => {
+        container.textContent = '';
+        if (!apps || !apps.length) {
+          const p = document.createElement('span'); p.className = 'sub'; p.textContent = '暂无活跃记录'; container.appendChild(p); return;
+        }
+        const maxSec = Math.max(1, ...apps.map((a) => a.seconds || 0));
+        apps.forEach((a) => {
+          const row = document.createElement('div'); row.className = 'app-row';
+          const meta = document.createElement('div'); meta.className = 'app-meta';
+          const name = document.createElement('span'); name.textContent = a.name;
+          const dur = document.createElement('span'); dur.textContent = a.label;
+          meta.append(name, dur);
+          const track = document.createElement('div'); track.className = 'bar-track';
+          const fill = document.createElement('div'); fill.className = 'bar-fill';
+          fill.style.width = `${Math.max(4, Math.round(((a.seconds || 0) / maxSec) * 100))}%`;
+          track.appendChild(fill);
+          row.append(meta, track);
+          container.appendChild(row);
+        });
+      };
+
+      const renderDayDetail = () => {
+        const days = (snap && snap.heatmap && snap.heatmap.days) || [];
+        const day = days.find((d) => d.date === selectedDate) || days[days.length - 1];
+        if (!day) return;
+        $('day-title').textContent = day.title || day.date;
+        $('day-duration').textContent = (day.durationLabel || '0m') + ' active';
+        renderAppsList($('day-apps'), day.topApps || []);
+      };
+
+      const renderRank = () => {
+        const st = (snap && snap.state) || {};
+        renderAppsList($('rank-apps'), rankTab === '7d' ? (st.topApps7d || []) : (st.topApps30d || []));
+      };
+
+      const render = (next) => {
+        snap = next;
+        $('summary').textContent = next.summary || '';
+        const st = next.state || {};
+        const hm = next.heatmap || {};
+        const kpis = [
+          { k: '今日活跃时长', v: st.todayFormatted || '0m' },
+          { k: '当前连续打卡', v: `${hm.currentStreak || 0} 天` },
+          { k: '历史最长连续', v: `${hm.bestStreak || 0} 天` },
+          { k: `高效天数 (≥${st.productiveThresholdLabel || '2h'})`, v: `${hm.productiveDays || 0} 天` },
+        ];
+        const kpiBox = $('kpis'); kpiBox.textContent = '';
+        kpis.forEach((item) => {
+          const c = document.createElement('div'); c.className = 'card';
+          const k = document.createElement('span'); k.className = 'k'; k.textContent = item.k;
+          const v = document.createElement('span'); v.className = 'v'; v.textContent = item.v;
+          c.append(k, v); kpiBox.appendChild(c);
+        });
+
+        const weeks = hm.weeks || 24;
+        $('weeks-label').textContent = String(weeks);
+        if (!selectedDate) selectedDate = hm.selectedDate || null;
+
+        const grid = $('grid'); grid.textContent = '';
+        const days = hm.days || [];
+        for (let w = 0; w < weeks; w++) {
+          const col = document.createElement('div'); col.className = 'col';
+          for (let r = 0; r < 7; r++) {
+            const day = days[w * 7 + r];
+            const cell = document.createElement('button'); cell.type = 'button'; cell.className = 'cell';
+            if (day) {
+              cell.dataset.level = String(day.level || 0);
+              cell.title = `${day.title || day.date} · ${day.durationLabel || '0m'}`;
+              if (day.date === selectedDate) cell.classList.add('active');
+              cell.addEventListener('click', () => { selectedDate = day.date; render(snap); });
+            }
+            col.appendChild(cell);
+          }
+          grid.appendChild(col);
+        }
+
+        const monthsBox = $('months'); monthsBox.textContent = '';
+        (hm.months || []).forEach((m) => {
+          const span = document.createElement('span'); span.className = 'month-tick';
+          span.style.left = `${m.column * 17}px`; span.textContent = m.label;
+          monthsBox.appendChild(span);
+        });
+
+        renderDayDetail(); renderRank();
+      };
+
+      async function call(action) {
+        if (!api || typeof api.invoke !== 'function') throw new Error('请在 EdgeDeck 扩展工作台内打开以读取实时热力图。');
+        const res = await api.invoke(action, {});
+        return typeof res === 'string' ? JSON.parse(res) : res;
+      }
+
+      async function refresh() {
+        showToast(''); confirmClear = false; $('btn-clear').textContent = '清空记录';
+        try { const res = await call('workbench'); if (res && res.heatmap) render(res); }
+        catch (err) { showToast(err && err.message ? err.message : String(err)); }
+      }
+
+      $('btn-refresh').addEventListener('click', refresh);
+      $('btn-clear').addEventListener('click', async () => {
+        if (!confirmClear) { confirmClear = true; $('btn-clear').textContent = '再次点击确认清空'; return; }
+        confirmClear = false; $('btn-clear').textContent = '清空记录';
+        try { const r = await call('clear_history'); showToast((r && r.message) || '已清空'); selectedDate = null; await refresh(); }
+        catch (err) { showToast(err && err.message ? err.message : String(err)); }
+      });
+      $('tab-7d').addEventListener('click', () => { rankTab = '7d'; $('tab-7d').setAttribute('aria-selected', 'true'); $('tab-30d').setAttribute('aria-selected', 'false'); renderRank(); });
+      $('tab-30d').addEventListener('click', () => { rankTab = '30d'; $('tab-7d').setAttribute('aria-selected', 'false'); $('tab-30d').setAttribute('aria-selected', 'true'); renderRank(); });
+      window.addEventListener('edgedeck:config-changed', refresh);
+      refresh();
+    })();
+  </script>
+</body>
+</html>

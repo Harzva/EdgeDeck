@@ -29,6 +29,7 @@ public enum EdgeScreenshotError: Error, Equatable, LocalizedError, Sendable {
 public enum EdgeScreenshotSource: String, Codable, Equatable, CaseIterable, Sendable {
     case pinned
     case staging
+    case imported
     case tendedero
     case systemNonTCC
     case authorizedFolder
@@ -37,6 +38,7 @@ public enum EdgeScreenshotSource: String, Codable, Equatable, CaseIterable, Send
         switch self {
         case .pinned: return "已固定"
         case .staging: return "暂存区"
+        case .imported: return "导入图片"
         case .tendedero: return "Tendedero"
         case .systemNonTCC: return "系统截图"
         case .authorizedFolder: return "已授权目录"
@@ -53,9 +55,19 @@ public struct EdgeScreenshotItem: Equatable, Identifiable, Sendable {
     public let modifiedAt: Date
     public let pixelWidth: Int
     public let pixelHeight: Int
+    public let batchID: String?
+    public let batchTitle: String?
 
     public var isPinned: Bool {
         source == .pinned
+    }
+
+    public var isImported: Bool {
+        source == .imported
+    }
+
+    public var isScreenshotCategory: Bool {
+        source != .imported && source != .pinned
     }
 
     public init(
@@ -64,7 +76,9 @@ public struct EdgeScreenshotItem: Equatable, Identifiable, Sendable {
         fileSizeBytes: Int64,
         modifiedAt: Date,
         pixelWidth: Int,
-        pixelHeight: Int
+        pixelHeight: Int,
+        batchID: String? = nil,
+        batchTitle: String? = nil
     ) {
         let normalized = url.standardizedFileURL
         self.id = normalized.path
@@ -75,6 +89,41 @@ public struct EdgeScreenshotItem: Equatable, Identifiable, Sendable {
         self.modifiedAt = modifiedAt
         self.pixelWidth = pixelWidth
         self.pixelHeight = pixelHeight
+        self.batchID = batchID
+        self.batchTitle = batchTitle
+    }
+}
+
+/// Visual shelf entry representing either a single image or a layered multi-image import stack.
+public enum EdgeScreenshotShelfEntry: Identifiable, Equatable, Sendable {
+    case single(EdgeScreenshotItem)
+    case stack(id: String, title: String, items: [EdgeScreenshotItem])
+
+    public var id: String {
+        switch self {
+        case let .single(item):
+            return item.id
+        case let .stack(id, _, _):
+            return "stack:\(id)"
+        }
+    }
+
+    public var latestModifiedAt: Date {
+        switch self {
+        case let .single(item):
+            return item.modifiedAt
+        case let .stack(_, _, items):
+            return items.map(\.modifiedAt).max() ?? Date.distantPast
+        }
+    }
+
+    public var allItems: [EdgeScreenshotItem] {
+        switch self {
+        case let .single(item):
+            return [item]
+        case let .stack(_, _, items):
+            return items
+        }
     }
 }
 
@@ -102,6 +151,7 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
 
     @Published public private(set) var items: [EdgeScreenshotItem] = []
     @Published public private(set) var authorizedFolderURL: URL?
+    @Published public private(set) var customImportedFolderURL: URL?
     @Published public private(set) var lastStatusMessage: String?
     @Published public private(set) var lastErrorMessage: String?
     @Published public var highlightedScreenshotID: String? = nil
@@ -110,6 +160,7 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
 
     private let thumbnailCache: NSCache<NSString, NSImage>
     private var activeSecurityScopedURL: URL?
+    private var activeImportedSecurityScopedURL: URL?
     private var coalesceRefreshTask: Task<Void, Never>?
     private var idlePurgeTask: Task<Void, Never>?
     private var hasCompletedInitialScan = false
@@ -140,10 +191,15 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         self.thumbnailCache = cache
 
         restoreAuthorizedFolderFromPreferences()
+        restoreCustomImportedFolderFromPreferences()
     }
 
     public var systemScreencaptureDirectory: URL {
         paths.systemScreencaptureLocation(defaults: systemScreencaptureDefaults)
+    }
+
+    public var effectiveImportedDirectory: URL {
+        customImportedFolderURL ?? paths.screenshotsImportedDirectory
     }
 
     /// True when macOS saves screenshots into a TCC-protected folder (`~/Desktop`, `~/Documents`,
@@ -160,11 +216,62 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         items.filter { !$0.isPinned }
     }
 
+    public var screenshotCategoryItems: [EdgeScreenshotItem] {
+        items.filter(\.isScreenshotCategory)
+    }
+
+    public var importedItems: [EdgeScreenshotItem] {
+        items.filter(\.isImported)
+    }
+
+    /// Groups items sharing a non-nil `batchID` with 2+ items into layered stacks,
+    /// preserving singletons sorted by recency.
+    nonisolated public static func groupIntoShelfEntries(_ sourceItems: [EdgeScreenshotItem]) -> [EdgeScreenshotShelfEntry] {
+        var groupedByBatch: [String: [EdgeScreenshotItem]] = [:]
+        var singles: [EdgeScreenshotItem] = []
+
+        for item in sourceItems {
+            if let batchID = item.batchID, !batchID.isEmpty {
+                groupedByBatch[batchID, default: []].append(item)
+            } else {
+                singles.append(item)
+            }
+        }
+
+        var entries: [EdgeScreenshotShelfEntry] = singles.map { .single($0) }
+        for (batchID, rawGroup) in groupedByBatch {
+            let sortedGroup = rawGroup.sorted { lhs, rhs in
+                if lhs.modifiedAt != rhs.modifiedAt {
+                    return lhs.modifiedAt > rhs.modifiedAt
+                }
+                return lhs.filename < rhs.filename
+            }
+            if sortedGroup.count >= 2 {
+                let rawTitle = sortedGroup.first?.batchTitle
+                let title = (rawTitle?.isEmpty == false)
+                    ? rawTitle!
+                    : displayTitleForBatchFolder(batchID, count: sortedGroup.count)
+                entries.append(.stack(id: batchID, title: title, items: sortedGroup))
+            } else if let only = sortedGroup.first {
+                entries.append(.single(only))
+            }
+        }
+
+        entries.sort { lhs, rhs in
+            if lhs.latestModifiedAt != rhs.latestModifiedAt {
+                return lhs.latestModifiedAt > rhs.latestModifiedAt
+            }
+            return lhs.id < rhs.id
+        }
+        return entries
+    }
+
     /// Active directories safe to scan right now (strictly excluding unauthorized TCC folders).
     public func activeSourceDirectories() -> [(EdgeScreenshotSource, URL)] {
         var sources: [(EdgeScreenshotSource, URL)] = [
             (.pinned, paths.screenshotsPinnedDirectory),
             (.staging, paths.screenshotsStagingDirectory),
+            (.imported, effectiveImportedDirectory),
         ]
         let tendedero = paths.tendederoScreenshotsDirectory
         if !paths.isTCCProtectedDirectory(tendedero),
@@ -271,6 +378,32 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         refreshNow()
     }
 
+    public func authorizeCustomImportedFolder(_ url: URL, storeBookmark: Bool = true) {
+        stopImportedSecurityScopedAccess()
+        let standardized = url.standardizedFileURL
+        var bookmarkData: Data?
+        if storeBookmark {
+            bookmarkData = try? standardized.bookmarkData(
+                options: .withSecurityScope,
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            )
+        }
+        preferences.setCustomImportedImagesFolder(url: standardized, bookmark: bookmarkData)
+        customImportedFolderURL = standardized
+        lastErrorMessage = nil
+        lastStatusMessage = "已设置图片导入目录：\(standardized.lastPathComponent)"
+        refreshNow()
+    }
+
+    public func clearCustomImportedFolder() {
+        stopImportedSecurityScopedAccess()
+        preferences.clearCustomImportedImagesFolder()
+        customImportedFolderURL = nil
+        lastStatusMessage = "已恢复默认图片导入目录"
+        refreshNow()
+    }
+
     /// Manually captures an image from `pasteboard` ONLY when explicitly triggered by user action.
     /// Rejects concealed or transient pasteboard contents (e.g. password managers).
     @discardableResult
@@ -315,12 +448,15 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         throw EdgeScreenshotError.clipboardNoImage
     }
 
-    /// Validates dropped image files for completeness and copies them into `Screenshots/Staging/`.
+    /// Validates dropped image files for completeness and imports them into `effectiveImportedDirectory`.
+    /// Multiple dropped images (2+) are grouped in a batch subfolder so they render as a layered stack.
     @discardableResult
     public func stageDroppedImageURLs(_ urls: [URL]) throws -> [EdgeScreenshotItem] {
         try paths.ensureCoreDirectories()
-        var staged: [EdgeScreenshotItem] = []
+        let importRoot = effectiveImportedDirectory
+        try FileManager.default.createDirectory(at: importRoot, withIntermediateDirectories: true)
 
+        var validURLs: [URL] = []
         for rawURL in urls {
             let url = rawURL.standardizedFileURL
             guard url.isFileURL,
@@ -329,24 +465,65 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
                   Self.inspectCompleteImage(at: url) != nil else {
                 continue
             }
+            validURLs.append(url)
+        }
+        guard !validURLs.isEmpty else { return [] }
+
+        let isMultiBatch = validURLs.count >= 2
+        let batchID: String?
+        let destinationDirectory: URL
+        if isMultiBatch {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyyMMdd-HHmmss"
+            let suffix = UUID().uuidString.prefix(4).lowercased()
+            let folderName = "Batch-\(formatter.string(from: Date()))-\(suffix)"
+            let batchURL = importRoot.appendingPathComponent(folderName, isDirectory: true)
+            try FileManager.default.createDirectory(at: batchURL, withIntermediateDirectories: true)
+            batchID = folderName
+            destinationDirectory = batchURL
+        } else {
+            batchID = nil
+            destinationDirectory = importRoot
+        }
+
+        let batchTitle = batchID.map { Self.displayTitleForBatchFolder($0, count: validURLs.count) }
+        var staged: [EdgeScreenshotItem] = []
+
+        for url in validURLs {
             let destination = uniqueDestinationURL(
                 forFilename: url.lastPathComponent,
-                in: paths.screenshotsStagingDirectory
+                in: destinationDirectory
             )
             do {
                 try FileManager.default.copyItem(at: url, to: destination)
             } catch {
-                throw EdgeScreenshotError.io("Unable to stage screenshot \(url.lastPathComponent): \(error.localizedDescription)")
+                throw EdgeScreenshotError.io("Unable to import image \(url.lastPathComponent): \(error.localizedDescription)")
             }
-            if let item = Self.buildItem(at: destination, source: .staging) {
+            if let item = Self.buildItem(
+                at: destination,
+                source: .imported,
+                batchID: batchID,
+                batchTitle: batchTitle
+            ) {
                 selfStagedPaths.insert(item.url.path)
                 staged.append(item)
             }
         }
 
         if !staged.isEmpty {
+            switch preferences.importedImageAutoCopyMode {
+            case .none:
+                break
+            case .image:
+                _ = Self.copyImagesToPasteboard(staged)
+            case .filePath:
+                _ = Self.copyPathsToPasteboard(staged)
+            }
             lastErrorMessage = nil
-            lastStatusMessage = "已暂存 \(staged.count) 张截图"
+            lastStatusMessage = isMultiBatch
+                ? "已收拢 \(staged.count) 张图片为分层图集"
+                : "已导入 1 张图片"
             refreshNow()
         }
         return staged
@@ -391,6 +568,17 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
             switch item.source {
             case .staging, .pinned:
                 try manager.removeItem(at: item.url)
+            case .imported:
+                let managedRoot = paths.screenshotsImportedDirectory.standardizedFileURL.path
+                if item.url.standardizedFileURL.path.hasPrefix(managedRoot + "/") {
+                    try manager.removeItem(at: item.url)
+                } else {
+                    do {
+                        try manager.trashItem(at: item.url, resultingItemURL: nil)
+                    } catch {
+                        try manager.removeItem(at: item.url)
+                    }
+                }
             case .tendedero, .systemNonTCC, .authorizedFolder:
                 do {
                     try manager.trashItem(at: item.url, resultingItemURL: nil)
@@ -398,11 +586,71 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
                     try manager.removeItem(at: item.url)
                 }
             }
+            if let batchID = item.batchID, !batchID.isEmpty {
+                let batchDir = item.url.deletingLastPathComponent()
+                let remaining = (try? manager.contentsOfDirectory(atPath: batchDir.path))?
+                    .filter { !$0.hasPrefix(".") } ?? []
+                if remaining.isEmpty {
+                    try? manager.removeItem(at: batchDir)
+                }
+            }
         } catch {
             throw EdgeScreenshotError.io("Unable to remove screenshot: \(error.localizedDescription)")
         }
         lastErrorMessage = nil
-        lastStatusMessage = "已移除截图：\(item.filename)"
+        lastStatusMessage = "已移除：\(item.filename)"
+        refreshNow()
+    }
+
+    public func deleteStack(batchID: String) throws {
+        let stackItems = items.filter { $0.batchID == batchID }
+        guard !stackItems.isEmpty else { return }
+        for entry in stackItems {
+            let cacheKey = Self.thumbnailCacheKey(for: entry.url, maxPixelSize: Self.defaultThumbnailMaxPixelSize)
+            thumbnailCache.removeObject(forKey: cacheKey)
+        }
+        let batchDir = stackItems[0].url.deletingLastPathComponent()
+        let manager = FileManager.default
+        let managedRoot = paths.screenshotsImportedDirectory.standardizedFileURL.path
+        if batchDir.standardizedFileURL.path.hasPrefix(managedRoot + "/") {
+            try manager.removeItem(at: batchDir)
+        } else {
+            for entry in stackItems {
+                if (try? manager.trashItem(at: entry.url, resultingItemURL: nil)) == nil {
+                    try? manager.removeItem(at: entry.url)
+                }
+            }
+            let remaining = (try? manager.contentsOfDirectory(atPath: batchDir.path))?
+                .filter { !$0.hasPrefix(".") } ?? []
+            if remaining.isEmpty {
+                try? manager.removeItem(at: batchDir)
+            }
+        }
+        lastErrorMessage = nil
+        lastStatusMessage = "已移除图集（\(stackItems.count) 张）"
+        refreshNow()
+    }
+
+    public func ungroupStack(batchID: String) throws {
+        let stackItems = items.filter { $0.batchID == batchID }
+        guard !stackItems.isEmpty else { return }
+        let manager = FileManager.default
+        let importRoot = effectiveImportedDirectory
+        try manager.createDirectory(at: importRoot, withIntermediateDirectories: true)
+        let batchDir = stackItems[0].url.deletingLastPathComponent()
+
+        for entry in stackItems {
+            let dest = uniqueDestinationURL(forFilename: entry.filename, in: importRoot)
+            try manager.moveItem(at: entry.url, to: dest)
+            selfStagedPaths.insert(dest.path)
+        }
+        let remaining = (try? manager.contentsOfDirectory(atPath: batchDir.path))?
+            .filter { !$0.hasPrefix(".") } ?? []
+        if remaining.isEmpty {
+            try? manager.removeItem(at: batchDir)
+        }
+        lastErrorMessage = nil
+        lastStatusMessage = "已解散图集为独立图片（\(stackItems.count) 张）"
         refreshNow()
     }
 
@@ -472,6 +720,39 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
     }
 
     // MARK: - Pure Static Helpers
+
+    /// Copies one or more screenshot/image items onto `pasteboard`.
+    /// Single item includes both `.fileURL` and `.png`; multi-item writes all `.fileURL` objects.
+    @discardableResult
+    nonisolated public static func copyImagesToPasteboard(
+        _ items: [EdgeScreenshotItem],
+        pasteboard: NSPasteboard = .general
+    ) -> Bool {
+        let existing = items.filter { FileManager.default.fileExists(atPath: $0.url.standardizedFileURL.path) }
+        guard let first = existing.first else { return false }
+        if existing.count == 1 {
+            return copyScreenshotToPasteboard(first, pasteboard: pasteboard)
+        }
+        let nsURLs = existing.map { $0.url.standardizedFileURL as NSURL }
+        pasteboard.clearContents()
+        return pasteboard.writeObjects(nsURLs)
+    }
+
+    /// Copies one or more item file paths onto `pasteboard` joined by `separator` (`; ` by default).
+    /// Writes strictly `.string` so target inputs receive text paths rather than file attachments.
+    @discardableResult
+    nonisolated public static func copyPathsToPasteboard(
+        _ items: [EdgeScreenshotItem],
+        separator: String = "; ",
+        pasteboard: NSPasteboard = .general
+    ) -> Bool {
+        let paths = items
+            .map { $0.url.standardizedFileURL.path }
+            .filter { FileManager.default.fileExists(atPath: $0) }
+        guard !paths.isEmpty else { return false }
+        pasteboard.clearContents()
+        return pasteboard.setString(paths.joined(separator: separator), forType: .string)
+    }
 
     /// Copies a screenshot item onto `pasteboard` with both `.fileURL` and `.png` representations
     /// decoded safely via ImageIO / `NSBitmapImageRep`.
@@ -563,6 +844,13 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         return (width, height)
     }
 
+    nonisolated private static func displayTitleForBatchFolder(_ folderName: String, count: Int) -> String {
+        if folderName.hasPrefix("Batch-") {
+            return "导入图集 · \(count) 张"
+        }
+        return folderName
+    }
+
     nonisolated private static func scanDirectory(
         _ directoryURL: URL,
         source: EdgeScreenshotSource
@@ -580,8 +868,44 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         var results: [EdgeScreenshotItem] = []
         for child in children {
             let name = child.lastPathComponent
-            guard !name.hasPrefix("."),
-                  supportedExtensions.contains(child.pathExtension.lowercased()) else {
+            guard !name.hasPrefix(".") else { continue }
+            let values = try? child.resourceValues(forKeys: [.isDirectoryKey])
+            if values?.isDirectory == true, source == .imported {
+                guard let nested = try? manager.contentsOfDirectory(
+                    at: child,
+                    includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey],
+                    options: [.skipsHiddenFiles]
+                ) else {
+                    continue
+                }
+                var batchItems: [EdgeScreenshotItem] = []
+                for subChild in nested {
+                    let subName = subChild.lastPathComponent
+                    guard !subName.hasPrefix("."),
+                          supportedExtensions.contains(subChild.pathExtension.lowercased()),
+                          let item = buildItem(at: subChild, source: .imported, batchID: name, batchTitle: nil) else {
+                        continue
+                    }
+                    batchItems.append(item)
+                }
+                let count = batchItems.count
+                let resolvedTitle = displayTitleForBatchFolder(name, count: count)
+                for entry in batchItems {
+                    results.append(EdgeScreenshotItem(
+                        url: entry.url,
+                        source: .imported,
+                        fileSizeBytes: entry.fileSizeBytes,
+                        modifiedAt: entry.modifiedAt,
+                        pixelWidth: entry.pixelWidth,
+                        pixelHeight: entry.pixelHeight,
+                        batchID: count >= 2 ? name : nil,
+                        batchTitle: count >= 2 ? resolvedTitle : nil
+                    ))
+                }
+                continue
+            }
+
+            guard supportedExtensions.contains(child.pathExtension.lowercased()) else {
                 continue
             }
             if let item = buildItem(at: child, source: source) {
@@ -593,7 +917,9 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
 
     nonisolated private static func buildItem(
         at url: URL,
-        source: EdgeScreenshotSource
+        source: EdgeScreenshotSource,
+        batchID: String? = nil,
+        batchTitle: String? = nil
     ) -> EdgeScreenshotItem? {
         let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey])
         guard values?.isRegularFile == true,
@@ -606,7 +932,9 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
             fileSizeBytes: Int64(values?.fileSize ?? 0),
             modifiedAt: values?.contentModificationDate ?? Date.distantPast,
             pixelWidth: dimensions.width,
-            pixelHeight: dimensions.height
+            pixelHeight: dimensions.height,
+            batchID: batchID,
+            batchTitle: batchTitle
         )
     }
 
@@ -697,5 +1025,34 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
     private func stopSecurityScopedAccess() {
         activeSecurityScopedURL?.stopAccessingSecurityScopedResource()
         activeSecurityScopedURL = nil
+    }
+
+    private func restoreCustomImportedFolderFromPreferences() {
+        if let bookmark = preferences.customImportedImagesFolderBookmark {
+            var isStale = false
+            if let resolved = try? URL(
+                resolvingBookmarkData: bookmark,
+                options: [.withSecurityScope],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            ) {
+                if resolved.startAccessingSecurityScopedResource() {
+                    activeImportedSecurityScopedURL = resolved
+                }
+                customImportedFolderURL = resolved.standardizedFileURL
+                return
+            }
+        }
+        if let path = preferences.customImportedImagesFolderPath, !path.isEmpty {
+            let url = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+            if FileManager.default.fileExists(atPath: url.path) {
+                customImportedFolderURL = url
+            }
+        }
+    }
+
+    private func stopImportedSecurityScopedAccess() {
+        activeImportedSecurityScopedURL?.stopAccessingSecurityScopedResource()
+        activeImportedSecurityScopedURL = nil
     }
 }

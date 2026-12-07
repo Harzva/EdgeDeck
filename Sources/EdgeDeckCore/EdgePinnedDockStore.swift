@@ -258,6 +258,8 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
     public var lastCopiedAt: Date?
     public var groupTag: String?
     public var handoff: EdgePinnedHandoffMetadata?
+    public var launchCommand: String?
+    public var launchWorkingDirectory: String?
 
     public init(
         id: UUID = UUID(),
@@ -275,7 +277,9 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
         copyCount: Int = 0,
         lastCopiedAt: Date? = nil,
         groupTag: String? = nil,
-        handoff: EdgePinnedHandoffMetadata? = nil
+        handoff: EdgePinnedHandoffMetadata? = nil,
+        launchCommand: String? = nil,
+        launchWorkingDirectory: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -294,6 +298,10 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
         let normalizedTag = groupTag?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.groupTag = (normalizedTag?.isEmpty == false) ? normalizedTag : nil
         self.handoff = handoff
+        let normalizedCmd = launchCommand?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.launchCommand = (normalizedCmd?.isEmpty == false) ? normalizedCmd : nil
+        let normalizedDir = launchWorkingDirectory?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.launchWorkingDirectory = (normalizedDir?.isEmpty == false) ? normalizedDir : nil
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -313,6 +321,8 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
         case lastCopiedAt
         case groupTag
         case handoff
+        case launchCommand
+        case launchWorkingDirectory
     }
 
     public init(from decoder: Decoder) throws {
@@ -333,6 +343,8 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
         let decodedLastCopiedAt = try container.decodeIfPresent(Date.self, forKey: .lastCopiedAt)
         let decodedGroupTag = try container.decodeIfPresent(String.self, forKey: .groupTag)
         let decodedHandoff = try container.decodeIfPresent(EdgePinnedHandoffMetadata.self, forKey: .handoff)
+        let decodedLaunchCommand = try container.decodeIfPresent(String.self, forKey: .launchCommand)
+        let decodedLaunchDir = try container.decodeIfPresent(String.self, forKey: .launchWorkingDirectory)
 
         self.init(
             id: decodedID,
@@ -350,7 +362,9 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
             copyCount: decodedCopyCount,
             lastCopiedAt: decodedLastCopiedAt,
             groupTag: decodedGroupTag,
-            handoff: decodedHandoff
+            handoff: decodedHandoff,
+            launchCommand: decodedLaunchCommand,
+            launchWorkingDirectory: decodedLaunchDir
         )
     }
 
@@ -372,6 +386,8 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
         try container.encodeIfPresent(lastCopiedAt, forKey: .lastCopiedAt)
         try container.encodeIfPresent(groupTag, forKey: .groupTag)
         try container.encodeIfPresent(handoff, forKey: .handoff)
+        try container.encodeIfPresent(launchCommand, forKey: .launchCommand)
+        try container.encodeIfPresent(launchWorkingDirectory, forKey: .launchWorkingDirectory)
     }
 
     public var copyPayload: String {
@@ -1262,7 +1278,9 @@ public final class EdgePinnedDockStore: ObservableObject {
         iconSymbol: String? = nil,
         preferredWidth: CGFloat? = nil,
         side: EdgeDockSide? = nil,
-        groupTag: String? = nil
+        groupTag: String? = nil,
+        launchCommand: String? = nil,
+        launchWorkingDirectory: String? = nil
     ) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         var item = items[index]
@@ -1286,6 +1304,14 @@ public final class EdgePinnedDockStore: ObservableObject {
         if let groupTag {
             let trimmed = groupTag.trimmingCharacters(in: .whitespacesAndNewlines)
             item.groupTag = trimmed.isEmpty ? nil : trimmed
+        }
+        if let launchCommand {
+            let trimmed = launchCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+            item.launchCommand = trimmed.isEmpty ? nil : trimmed
+        }
+        if let launchWorkingDirectory {
+            let trimmed = launchWorkingDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+            item.launchWorkingDirectory = trimmed.isEmpty ? nil : trimmed
         }
         items[index] = item
         try? persist()

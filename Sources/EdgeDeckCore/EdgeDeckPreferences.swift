@@ -37,6 +37,23 @@ public enum EdgeStarterWidgetID: String, CaseIterable, Codable, Identifiable, Se
     ]
 }
 
+/// Post-capture or post-import automatic clipboard behavior for screenshots & imported image stacks.
+public enum EdgeMediaAutoCopyMode: String, CaseIterable, Codable, Identifiable, Sendable {
+    case none
+    case image
+    case filePath
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .none: return "不自动复制"
+        case .image: return "复制图片"
+        case .filePath: return "复制路径（分号隔开）"
+        }
+    }
+}
+
 /// Safe macOS Carbon hotkey presets for Drawer and Quick Search (zero Accessibility/TCC required).
 public enum EdgeHotkeyPreset: String, CaseIterable, Codable, Identifiable, Sendable {
     case controlOptionE
@@ -254,6 +271,8 @@ public final class EdgeDeckPreferences: ObservableObject {
         static let venomEdgeEnabled = "EdgeDeck.venomEdgeEnabled"
         static let screenshotAuthorizedFolderPath = "EdgeDeck.screenshotAuthorizedFolderPath"
         static let screenshotAuthorizedFolderBookmark = "EdgeDeck.screenshotAuthorizedFolderBookmark"
+        static let customImportedImagesFolderPath = "edgedeck.importedImages.folderPath"
+        static let customImportedImagesFolderBookmark = "edgedeck.importedImages.folderBookmark"
         static let marketplaceFeedURLs = "EdgeDeck.marketplaceFeedURLs"
         static let openWebInExternalBrowserByDefault = "EdgeDeck.openWebInExternalBrowserByDefault"
         static let pinnedSortMode = "EdgeDeck.pinnedSortMode"
@@ -261,12 +280,17 @@ public final class EdgeDeckPreferences: ObservableObject {
         static let pinnedLayoutMode = "EdgeDeck.pinnedLayoutMode"
         static let autoCopyNewScreenshotToClipboard = "edgedeck.screenshots.autoCopyClipboard"
         static let autoRevealDrawerOnNewScreenshot = "edgedeck.screenshots.autoRevealDrawer"
+        static let screenshotAutoCopyMode = "edgedeck.screenshots.autoCopyMode"
+        static let importedImageAutoCopyMode = "edgedeck.importedImages.autoCopyMode"
+        static let workbenchKeywords = "EdgeDeck.workbenchKeywords"
+        static let workbenchScanDirectories = "EdgeDeck.workbenchScanDirectories"
     }
 
     public let defaults: UserDefaults
     private var isRestoring = false
     private var isSyncingLegacySideProperties = false
     private var isSyncingSkinProperties = false
+    private var isSyncingAutoCopyMode = false
 
     @Published public var assistantName: String {
         didSet {
@@ -463,6 +487,56 @@ public final class EdgeDeckPreferences: ObservableObject {
         }
     }
 
+    @Published public var customImportedImagesFolderPath: String? {
+        didSet {
+            persistIfReady {
+                if let path = customImportedImagesFolderPath, !path.isEmpty {
+                    defaults.set(path, forKey: Keys.customImportedImagesFolderPath)
+                } else {
+                    defaults.removeObject(forKey: Keys.customImportedImagesFolderPath)
+                }
+            }
+        }
+    }
+
+    @Published public var customImportedImagesFolderBookmark: Data? {
+        didSet {
+            persistIfReady {
+                if let bookmark = customImportedImagesFolderBookmark, !bookmark.isEmpty {
+                    defaults.set(bookmark, forKey: Keys.customImportedImagesFolderBookmark)
+                } else {
+                    defaults.removeObject(forKey: Keys.customImportedImagesFolderBookmark)
+                }
+            }
+        }
+    }
+
+    @Published public var workbenchKeywords: [String] {
+        didSet {
+            let normalized = Self.normalizeWorkbenchKeywords(workbenchKeywords)
+            if normalized != workbenchKeywords {
+                workbenchKeywords = normalized
+                return
+            }
+            persistIfReady {
+                defaults.set(normalized, forKey: Keys.workbenchKeywords)
+            }
+        }
+    }
+
+    @Published public var workbenchScanDirectories: [String] {
+        didSet {
+            let normalized = Self.normalizeWorkbenchScanDirectories(workbenchScanDirectories)
+            if normalized != workbenchScanDirectories {
+                workbenchScanDirectories = normalized
+                return
+            }
+            persistIfReady {
+                defaults.set(normalized, forKey: Keys.workbenchScanDirectories)
+            }
+        }
+    }
+
     @Published public var marketplaceFeedURLs: [String] {
         didSet {
             let normalized = Self.normalizeMarketplaceFeedURLs(marketplaceFeedURLs)
@@ -512,6 +586,39 @@ public final class EdgeDeckPreferences: ObservableObject {
         didSet {
             persistIfReady {
                 defaults.set(autoCopyNewScreenshotToClipboard, forKey: Keys.autoCopyNewScreenshotToClipboard)
+                if !isSyncingAutoCopyMode {
+                    isSyncingAutoCopyMode = true
+                    if autoCopyNewScreenshotToClipboard && screenshotAutoCopyMode == .none {
+                        screenshotAutoCopyMode = .image
+                    } else if !autoCopyNewScreenshotToClipboard && screenshotAutoCopyMode != .none {
+                        screenshotAutoCopyMode = .none
+                    }
+                    isSyncingAutoCopyMode = false
+                }
+            }
+        }
+    }
+
+    @Published public var screenshotAutoCopyMode: EdgeMediaAutoCopyMode {
+        didSet {
+            persistIfReady {
+                defaults.set(screenshotAutoCopyMode.rawValue, forKey: Keys.screenshotAutoCopyMode)
+                if !isSyncingAutoCopyMode {
+                    isSyncingAutoCopyMode = true
+                    let expectedBool = (screenshotAutoCopyMode != .none)
+                    if autoCopyNewScreenshotToClipboard != expectedBool {
+                        autoCopyNewScreenshotToClipboard = expectedBool
+                    }
+                    isSyncingAutoCopyMode = false
+                }
+            }
+        }
+    }
+
+    @Published public var importedImageAutoCopyMode: EdgeMediaAutoCopyMode {
+        didSet {
+            persistIfReady {
+                defaults.set(importedImageAutoCopyMode.rawValue, forKey: Keys.importedImageAutoCopyMode)
             }
         }
     }
@@ -601,6 +708,14 @@ public final class EdgeDeckPreferences: ObservableObject {
         let storedVenomEdgeEnabled = defaults.object(forKey: Keys.venomEdgeEnabled) as? Bool ?? true
         let storedScreenshotFolderPath = defaults.string(forKey: Keys.screenshotAuthorizedFolderPath)
         let storedScreenshotFolderBookmark = defaults.data(forKey: Keys.screenshotAuthorizedFolderBookmark)
+        let storedImportedFolderPath = defaults.string(forKey: Keys.customImportedImagesFolderPath)
+        let storedImportedFolderBookmark = defaults.data(forKey: Keys.customImportedImagesFolderBookmark)
+        let storedWorkbenchKeywords = Self.normalizeWorkbenchKeywords(
+            defaults.stringArray(forKey: Keys.workbenchKeywords) ?? Self.defaultWorkbenchKeywords
+        )
+        let storedWorkbenchScanDirs = Self.normalizeWorkbenchScanDirectories(
+            defaults.stringArray(forKey: Keys.workbenchScanDirectories) ?? []
+        )
         let storedFeedURLs = Self.normalizeMarketplaceFeedURLs(
             defaults.stringArray(forKey: Keys.marketplaceFeedURLs) ?? []
         )
@@ -610,7 +725,13 @@ public final class EdgeDeckPreferences: ObservableObject {
         let storedPinnedGroupedView = defaults.object(forKey: Keys.pinnedGroupedView) as? Bool ?? true
         let storedPinnedLayoutMode = defaults.string(forKey: Keys.pinnedLayoutMode)
             .flatMap(EdgePinnedLayoutMode.init(rawValue:)) ?? .list
-        let storedAutoCopyNewScreenshot = defaults.object(forKey: Keys.autoCopyNewScreenshotToClipboard) as? Bool ?? true
+        let storedAutoCopyMode = defaults.string(forKey: Keys.screenshotAutoCopyMode)
+            .flatMap(EdgeMediaAutoCopyMode.init(rawValue:))
+        let storedAutoCopyNewScreenshot = defaults.object(forKey: Keys.autoCopyNewScreenshotToClipboard) as? Bool
+        let resolvedAutoCopyMode = storedAutoCopyMode ?? ((storedAutoCopyNewScreenshot ?? true) ? .image : .none)
+        let resolvedAutoCopyBool = storedAutoCopyMode.map { $0 != .none } ?? (storedAutoCopyNewScreenshot ?? true)
+        let storedImportedAutoCopyMode = defaults.string(forKey: Keys.importedImageAutoCopyMode)
+            .flatMap(EdgeMediaAutoCopyMode.init(rawValue:)) ?? .none
         let storedAutoRevealDrawer = defaults.object(forKey: Keys.autoRevealDrawerOnNewScreenshot) as? Bool ?? true
 
         var resolvedConfigs = Self.defaultSideConfigs()
@@ -651,12 +772,18 @@ public final class EdgeDeckPreferences: ObservableObject {
         self.venomEdgeEnabled = storedVenomEdgeEnabled
         self.screenshotAuthorizedFolderPath = storedScreenshotFolderPath
         self.screenshotAuthorizedFolderBookmark = storedScreenshotFolderBookmark
+        self.customImportedImagesFolderPath = storedImportedFolderPath
+        self.customImportedImagesFolderBookmark = storedImportedFolderBookmark
+        self.workbenchKeywords = storedWorkbenchKeywords
+        self.workbenchScanDirectories = storedWorkbenchScanDirs
         self.marketplaceFeedURLs = storedFeedURLs
         self.openWebInExternalBrowserByDefault = storedOpenWebExternal
         self.pinnedSortMode = storedPinnedSortMode
         self.pinnedGroupedView = storedPinnedGroupedView
         self.pinnedLayoutMode = storedPinnedLayoutMode
-        self.autoCopyNewScreenshotToClipboard = storedAutoCopyNewScreenshot
+        self.autoCopyNewScreenshotToClipboard = resolvedAutoCopyBool
+        self.screenshotAutoCopyMode = resolvedAutoCopyMode
+        self.importedImageAutoCopyMode = storedImportedAutoCopyMode
         self.autoRevealDrawerOnNewScreenshot = storedAutoRevealDrawer
         self.ambientEdgeIndicator = storedAmbient
         self.drawerShortcut = storedDrawerKey
@@ -808,6 +935,16 @@ public final class EdgeDeckPreferences: ObservableObject {
     public func clearAuthorizedScreenshotFolder() {
         screenshotAuthorizedFolderPath = nil
         screenshotAuthorizedFolderBookmark = nil
+    }
+
+    public func setCustomImportedImagesFolder(url: URL, bookmark: Data? = nil) {
+        customImportedImagesFolderPath = url.standardizedFileURL.path
+        customImportedImagesFolderBookmark = bookmark
+    }
+
+    public func clearCustomImportedImagesFolder() {
+        customImportedImagesFolderPath = nil
+        customImportedImagesFolderBookmark = nil
     }
 
     public func resetWidgets() {
@@ -1015,6 +1152,42 @@ public final class EdgeDeckPreferences: ObservableObject {
         }
         for item in EdgeStarterWidgetID.defaultOrder where seen.insert(item).inserted {
             result.append(item)
+        }
+        return result
+    }
+
+    nonisolated public static let defaultWorkbenchKeywords: [String] = [
+        "html", "index", "idx", "工作台", "workbench", "dashboard", "素材",
+    ]
+
+    nonisolated public static func normalizeWorkbenchKeywords(_ input: [String]) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for raw in input {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  !trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+                continue
+            }
+            let key = trimmed.lowercased()
+            if seen.insert(key).inserted {
+                result.append(trimmed)
+            }
+        }
+        return result
+    }
+
+    nonisolated public static func normalizeWorkbenchScanDirectories(_ input: [String]) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for raw in input {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let expanded = (trimmed as NSString).expandingTildeInPath
+            let standardized = URL(fileURLWithPath: expanded, isDirectory: true).standardizedFileURL.path
+            if seen.insert(standardized.lowercased()).inserted {
+                result.append(standardized)
+            }
         }
         return result
     }

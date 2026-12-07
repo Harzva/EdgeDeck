@@ -896,6 +896,89 @@ public struct EdgeExtensionAppBadge: Codable, Equatable, Sendable, Identifiable 
     }
 }
 
+public struct EdgeExtensionHeatmapApp: Codable, Equatable, Sendable, Identifiable {
+    public var id: String { name }
+    public let name: String
+    public let seconds: Int
+    public let label: String
+
+    public init(name: String, seconds: Int, label: String) {
+        self.name = name
+        self.seconds = max(0, seconds)
+        self.label = label
+    }
+}
+
+public struct EdgeExtensionHeatmapDay: Codable, Equatable, Sendable, Identifiable {
+    public var id: String { date }
+    public let date: String
+    public let weekday: Int
+    public let seconds: Int
+    public let level: Int
+    public let title: String?
+    public let durationLabel: String?
+    public let topApps: [EdgeExtensionHeatmapApp]?
+
+    public init(
+        date: String,
+        weekday: Int,
+        seconds: Int,
+        level: Int,
+        title: String? = nil,
+        durationLabel: String? = nil,
+        topApps: [EdgeExtensionHeatmapApp]? = nil
+    ) {
+        self.date = date
+        self.weekday = min(max(weekday, 0), 6)
+        self.seconds = max(0, seconds)
+        self.level = min(max(level, 0), 4)
+        self.title = title
+        self.durationLabel = durationLabel
+        self.topApps = topApps
+    }
+}
+
+public struct EdgeExtensionHeatmapMonthLabel: Codable, Equatable, Sendable {
+    public let column: Int
+    public let label: String
+
+    public init(column: Int, label: String) {
+        self.column = max(0, column)
+        self.label = label
+    }
+}
+
+public struct EdgeExtensionCardHeatmap: Codable, Equatable, Sendable {
+    public let weeks: Int
+    public let days: [EdgeExtensionHeatmapDay]
+    public let months: [EdgeExtensionHeatmapMonthLabel]?
+    public let selectedDate: String?
+    public let currentStreak: Int?
+    public let bestStreak: Int?
+    public let productiveDays: Int?
+    public let footnote: String?
+
+    public init(
+        weeks: Int,
+        days: [EdgeExtensionHeatmapDay],
+        months: [EdgeExtensionHeatmapMonthLabel]? = nil,
+        selectedDate: String? = nil,
+        currentStreak: Int? = nil,
+        bestStreak: Int? = nil,
+        productiveDays: Int? = nil,
+        footnote: String? = nil
+    ) {
+        self.weeks = max(1, weeks)
+        self.days = days
+        self.months = months
+        self.selectedDate = selectedDate
+        self.currentStreak = currentStreak
+        self.bestStreak = bestStreak
+        self.productiveDays = productiveDays
+        self.footnote = footnote
+    }
+}
+
 public struct EdgeExtensionCardSnapshot: Codable, Equatable, Sendable {
     public let badge: String?
     public let tone: String?
@@ -903,6 +986,7 @@ public struct EdgeExtensionCardSnapshot: Codable, Equatable, Sendable {
     public let metrics: [EdgeExtensionCardMetric]?
     public let items: [EdgeExtensionCardRow]?
     public let appBadges: [EdgeExtensionAppBadge]?
+    public let heatmap: EdgeExtensionCardHeatmap?
     public let updatedAt: String?
 
     public init(
@@ -912,6 +996,7 @@ public struct EdgeExtensionCardSnapshot: Codable, Equatable, Sendable {
         metrics: [EdgeExtensionCardMetric]? = nil,
         items: [EdgeExtensionCardRow]? = nil,
         appBadges: [EdgeExtensionAppBadge]? = nil,
+        heatmap: EdgeExtensionCardHeatmap? = nil,
         updatedAt: String? = nil
     ) {
         self.badge = badge
@@ -920,11 +1005,12 @@ public struct EdgeExtensionCardSnapshot: Codable, Equatable, Sendable {
         self.metrics = metrics
         self.items = items
         self.appBadges = appBadges
+        self.heatmap = heatmap
         self.updatedAt = updatedAt
     }
 
     private enum CodingKeys: String, CodingKey {
-        case badge, tone, summary, metrics, items, rows
+        case badge, tone, summary, metrics, items, rows, heatmap
         case appBadges
         case appBadgesSnake = "app_badges"
         case updatedAt
@@ -941,6 +1027,7 @@ public struct EdgeExtensionCardSnapshot: Codable, Equatable, Sendable {
             ?? values.decodeIfPresent([EdgeExtensionCardRow].self, forKey: .rows)
         appBadges = try values.decodeIfPresent([EdgeExtensionAppBadge].self, forKey: .appBadges)
             ?? values.decodeIfPresent([EdgeExtensionAppBadge].self, forKey: .appBadgesSnake)
+        heatmap = try values.decodeIfPresent(EdgeExtensionCardHeatmap.self, forKey: .heatmap)
         updatedAt = try values.decodeIfPresent(String.self, forKey: .updatedAt)
             ?? values.decodeIfPresent(String.self, forKey: .updatedAtSnake)
     }
@@ -953,6 +1040,7 @@ public struct EdgeExtensionCardSnapshot: Codable, Equatable, Sendable {
         try values.encodeIfPresent(metrics, forKey: .metrics)
         try values.encodeIfPresent(items, forKey: .items)
         try values.encodeIfPresent(appBadges, forKey: .appBadges)
+        try values.encodeIfPresent(heatmap, forKey: .heatmap)
         try values.encodeIfPresent(updatedAt, forKey: .updatedAt)
     }
 }

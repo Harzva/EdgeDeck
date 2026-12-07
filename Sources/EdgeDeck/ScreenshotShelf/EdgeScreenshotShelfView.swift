@@ -9,7 +9,8 @@ import UniformTypeIdentifiers
 
 public enum EdgeScreenshotFilter: String, CaseIterable, Identifiable, Sendable {
     case all
-    case recent
+    case screenshots
+    case imported
     case pinned
 
     public var id: String { rawValue }
@@ -17,15 +18,17 @@ public enum EdgeScreenshotFilter: String, CaseIterable, Identifiable, Sendable {
     public var displayName: String {
         switch self {
         case .all: return "全部"
-        case .recent: return "最近"
-        case .pinned: return "已收藏"
+        case .screenshots: return "截图"
+        case .imported: return "导入"
+        case .pinned: return "收藏"
         }
     }
 
     public var symbolName: String {
         switch self {
         case .all: return "square.grid.2x2"
-        case .recent: return "clock"
+        case .screenshots: return "camera.viewfinder"
+        case .imported: return "photo.stack"
         case .pinned: return "pin.fill"
         }
     }
@@ -190,6 +193,9 @@ public struct EdgeScreenshotShelfView: View {
     @State private var isDropTargeted: Bool = false
     @State private var feedbackText: String?
     @State private var feedbackTone: String = "info"
+    @State private var expandedBatchID: String?
+    @State private var isSelecting: Bool = false
+    @State private var selectedIDs: Set<String> = []
 
     private static let gridColumns: [GridItem] = [
         GridItem(.flexible(minimum: 0), spacing: 8),
@@ -229,11 +235,31 @@ public struct EdgeScreenshotShelfView: View {
         switch selectedFilter {
         case .all:
             return store.items
-        case .recent:
-            return store.recentItems
+        case .screenshots:
+            return store.screenshotCategoryItems
+        case .imported:
+            return store.importedItems
         case .pinned:
             return store.pinnedItems
         }
+    }
+
+    private var displayedEntries: [EdgeScreenshotShelfEntry] {
+        EdgeScreenshotShelfStore.groupIntoShelfEntries(displayedItems)
+    }
+
+    private var expandedStackInfo: (id: String, title: String, items: [EdgeScreenshotItem])? {
+        guard let expandedBatchID else { return nil }
+        for entry in displayedEntries {
+            if case let .stack(id, title, stackItems) = entry, id == expandedBatchID {
+                return (id, title, stackItems)
+            }
+        }
+        return nil
+    }
+
+    private var activeSelectedItems: [EdgeScreenshotItem] {
+        displayedItems.filter { selectedIDs.contains($0.id) }
     }
 
     public var body: some View {
@@ -248,10 +274,20 @@ public struct EdgeScreenshotShelfView: View {
                 feedbackStrip(text: activeNotice.text, tone: activeNotice.tone)
             }
 
-            filterBar
+            if let expanded = expandedStackInfo {
+                expandedStackHeader(stackID: expanded.id, title: expanded.title, items: expanded.items)
+            } else {
+                filterBar
+            }
 
-            ZStack {
+            ZStack(alignment: .bottom) {
                 contentBody
+                if isSelecting && !selectedIDs.isEmpty {
+                    multiSelectActionBar
+                        .padding(.horizontal, 6)
+                        .padding(.bottom, 6)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
                 if isDropTargeted {
                     dropTargetOverlay
                 }
@@ -355,18 +391,57 @@ public struct EdgeScreenshotShelfView: View {
 
     private var autoActionsMenuButton: some View {
         Menu {
-            Toggle(
-                "截图后自动复制到剪贴板",
-                isOn: $preferences.autoCopyNewScreenshotToClipboard
-            )
-            Toggle(
-                "截图后自动弹出左侧栏并高亮预览",
-                isOn: $preferences.autoRevealDrawerOnNewScreenshot
-            )
-            if store.authorizedFolderURL != nil {
-                Divider()
-                Button("取消关联外部截图目录", role: .destructive) {
-                    unlinkAuthorizedFolder()
+            Section("截图后自动动作") {
+                ForEach(EdgeMediaAutoCopyMode.allCases) { mode in
+                    Button {
+                        preferences.screenshotAutoCopyMode = mode
+                    } label: {
+                        if preferences.screenshotAutoCopyMode == mode {
+                            Label(mode == .filePath ? "复制路径到剪贴板" : mode.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(mode == .filePath ? "复制路径到剪贴板" : mode.displayName)
+                        }
+                    }
+                }
+                Toggle(
+                    "截图后自动弹出左侧栏并高亮预览",
+                    isOn: $preferences.autoRevealDrawerOnNewScreenshot
+                )
+            }
+
+            Section("拖入图片后自动动作") {
+                ForEach(EdgeMediaAutoCopyMode.allCases) { mode in
+                    Button {
+                        preferences.importedImageAutoCopyMode = mode
+                    } label: {
+                        if preferences.importedImageAutoCopyMode == mode {
+                            Label(mode.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(mode.displayName)
+                        }
+                    }
+                }
+            }
+
+            Section("路径设置") {
+                Button("自定义截图目录…") {
+                    promptSystemFolderAuthorization()
+                }
+                Button("自定义图片导入目录…") {
+                    promptCustomImportedFolderAuthorization()
+                }
+                Button("在访达打开导入目录") {
+                    openImportedDirectory()
+                }
+                if store.customImportedFolderURL != nil {
+                    Button("恢复默认导入目录") {
+                        resetCustomImportedFolder()
+                    }
+                }
+                if store.authorizedFolderURL != nil {
+                    Button("取消关联外部截图目录", role: .destructive) {
+                        unlinkAuthorizedFolder()
+                    }
                 }
             }
         } label: {
@@ -382,7 +457,7 @@ public struct EdgeScreenshotShelfView: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("新截图自动动作设置")
+        .help("截图 / 图片导入自动动作与路径设置")
         .accessibilityIdentifier("edgedeck.screenshots.autoActions")
     }
 
@@ -477,28 +552,30 @@ public struct EdgeScreenshotShelfView: View {
     }
 
     private var filterBar: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 4) {
             ForEach(EdgeScreenshotFilter.allCases) { filter in
                 let isSelected = selectedFilter == filter
                 let count = countForFilter(filter)
                 Button {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.92)) {
                         selectedFilter = filter
+                        expandedBatchID = nil
                     }
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 3.5) {
                         Text(filter.displayName)
-                            .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                            .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                            .fixedSize(horizontal: true, vertical: false)
                         if count > 0 {
                             Text("\(count)")
-                                .font(.system(size: 9.5, weight: .semibold))
+                                .font(.system(size: 9, weight: .semibold))
                                 .monospacedDigit()
                                 .opacity(isSelected ? 0.78 : 0.65)
                         }
                     }
                     .foregroundStyle(isSelected ? tokens.activePillText : tokens.secondaryText)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
+                    .padding(.horizontal, 8.5)
+                    .padding(.vertical, 4.5)
                     .background(
                         Capsule(style: .continuous)
                             .fill(isSelected ? tokens.activePillFill : tokens.inactivePillFill)
@@ -508,14 +585,159 @@ public struct EdgeScreenshotShelfView: View {
                 .accessibilityIdentifier("edgedeck.screenshots.filter.\(filter.rawValue)")
             }
 
-            Spacer(minLength: 0)
+            Spacer(minLength: 2)
+
+            Button {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    isSelecting.toggle()
+                    if !isSelecting {
+                        selectedIDs.removeAll()
+                    }
+                }
+            } label: {
+                Text(isSelecting ? "完成" : "多选")
+                    .font(.system(size: 10, weight: .semibold))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .foregroundStyle(isSelecting ? tokens.activePillText : tokens.secondaryText)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4.5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(isSelecting ? tokens.accent : tokens.subtleSurface)
+                    )
+            }
+            .buttonStyle(.plain)
+            .help(isSelecting ? "退出多选模式" : "多选批量复制图片或路径")
+            .accessibilityIdentifier("edgedeck.screenshots.multiselect")
         }
+    }
+
+    private func expandedStackHeader(stackID: String, title: String, items: [EdgeScreenshotItem]) -> some View {
+        HStack(spacing: 6) {
+            Button {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    expandedBatchID = nil
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 9.5, weight: .bold))
+                    Text("返回")
+                        .font(.system(size: 10.5, weight: .semibold))
+                }
+                .foregroundStyle(tokens.primaryText)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4.5)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(tokens.subtleSurface)
+                )
+            }
+            .buttonStyle(.plain)
+
+            Text("\(title)（\(items.count) 张）")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(tokens.primaryText)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            Button {
+                copyMultipleImages(items, label: title)
+            } label: {
+                Label("复制图片", systemImage: "photo.on.rectangle")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .buttonStyle(EdgeTextActionButtonStyle())
+            .help("复制本图集全部图片到剪贴板")
+
+            Button {
+                copyMultiplePaths(items, label: title)
+            } label: {
+                Label("复制路径", systemImage: "link")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .buttonStyle(EdgeTextActionButtonStyle())
+            .help("复制本图集全部路径到剪贴板（分号隔开）")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("edgedeck.screenshots.stackHeader.\(stackID)")
+    }
+
+    private var multiSelectActionBar: some View {
+        let items = activeSelectedItems
+        return HStack(spacing: 6) {
+            Text("已选 \(items.count) 张")
+                .font(.system(size: 10.5, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(tokens.primaryText)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            Button {
+                copyMultipleImages(items, label: "已选 \(items.count) 张")
+            } label: {
+                HStack(spacing: 3.5) {
+                    Image(systemName: "photo.on.rectangle")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text("复制图片")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .foregroundStyle(tokens.activePillText)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Capsule(style: .continuous).fill(tokens.accent))
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                copyMultiplePaths(items, label: "已选 \(items.count) 张")
+            } label: {
+                HStack(spacing: 3.5) {
+                    Image(systemName: "link")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text("复制路径 (;)")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .foregroundStyle(tokens.primaryText)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Capsule(style: .continuous).fill(tokens.subtleSurface))
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    selectedIDs.removeAll()
+                    isSelecting = false
+                }
+            } label: {
+                Text("取消")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(tokens.secondaryText)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            Capsule(style: .continuous)
+                .fill(tokens.isDark ? Color(red: 0.13, green: 0.15, blue: 0.20).opacity(0.96) : Color.white.opacity(0.96))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(tokens.cardStrokeTop, lineWidth: 0.85)
+                .allowsHitTesting(false)
+        )
+        .shadow(color: Color.black.opacity(tokens.isDark ? 0.35 : 0.14), radius: 10, y: 4)
     }
 
     private func countForFilter(_ filter: EdgeScreenshotFilter) -> Int {
         switch filter {
         case .all: return store.items.count
-        case .recent: return store.recentItems.count
+        case .screenshots: return store.screenshotCategoryItems.count
+        case .imported: return store.importedItems.count
         case .pinned: return store.pinnedItems.count
         }
     }
@@ -524,53 +746,175 @@ public struct EdgeScreenshotShelfView: View {
 
     @ViewBuilder
     private var contentBody: some View {
-        let items = displayedItems
-        if items.isEmpty {
-            emptyStateView
-        } else {
+        if let expanded = expandedStackInfo {
+            let stackItems = expanded.items
             ScrollView(.vertical, showsIndicators: false) {
-                switch layout {
-                case .grid:
-                    LazyVGrid(columns: Self.gridColumns, spacing: 8) {
-                        ForEach(items) { item in
-                            EdgeScreenshotGridTile(
-                                item: item,
-                                store: store,
-                                tokens: tokens,
-                                onQuickLook: {
-                                    EdgeQuickLookController.shared.preview(item: item, in: items)
-                                },
-                                onCopy: { copyScreenshotToPasteboard(item) },
-                                onPin: { pinItem(item) },
-                                onReveal: { revealInFinder(item) },
-                                onDelete: { deleteItem(item) }
-                            )
-                        }
-                    }
-                    .padding(.bottom, 16)
-
-                case .filmstrip:
-                    LazyVStack(spacing: 8) {
-                        ForEach(items) { item in
-                            EdgeScreenshotFilmstripCard(
-                                item: item,
-                                store: store,
-                                tokens: tokens,
-                                onQuickLook: {
-                                    EdgeQuickLookController.shared.preview(item: item, in: items)
-                                },
-                                onCopy: { copyScreenshotToPasteboard(item) },
-                                onPin: { pinItem(item) },
-                                onReveal: { revealInFinder(item) },
-                                onDelete: { deleteItem(item) }
-                            )
-                        }
-                    }
-                    .padding(.bottom, 16)
-                }
+                itemsCollectionView(stackItems)
+                    .padding(.bottom, isSelecting && !selectedIDs.isEmpty ? 54 : 16)
             }
             .edgeScrollBottomFade(height: 14)
+        } else {
+            let entries = displayedEntries
+            if entries.isEmpty {
+                emptyStateView
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    entriesCollectionView(entries, flatItems: displayedItems)
+                        .padding(.bottom, isSelecting && !selectedIDs.isEmpty ? 54 : 16)
+                }
+                .edgeScrollBottomFade(height: 14)
+            }
         }
+    }
+
+    @ViewBuilder
+    private func entriesCollectionView(
+        _ entries: [EdgeScreenshotShelfEntry],
+        flatItems: [EdgeScreenshotItem]
+    ) -> some View {
+        switch layout {
+        case .grid:
+            LazyVGrid(columns: Self.gridColumns, spacing: 8) {
+                ForEach(entries) { entry in
+                    switch entry {
+                    case let .single(item):
+                        gridTile(for: item, previewCollection: flatItems)
+                    case let .stack(id, title, stackItems):
+                        let stackSelected = !stackItems.isEmpty && stackItems.allSatisfy { selectedIDs.contains($0.id) }
+                        EdgeScreenshotStackCard(
+                            batchID: id,
+                            title: title,
+                            items: stackItems,
+                            store: store,
+                            tokens: tokens,
+                            isSelecting: isSelecting,
+                            isSelected: stackSelected,
+                            onTap: {
+                                if isSelecting {
+                                    toggleStackSelection(stackItems)
+                                } else {
+                                    withAnimation(.easeOut(duration: 0.18)) {
+                                        expandedBatchID = id
+                                    }
+                                }
+                            },
+                            onCopyImages: { copyMultipleImages(stackItems, label: title) },
+                            onCopyPaths: { copyMultiplePaths(stackItems, label: title) },
+                            onUngroup: { ungroupStack(id) },
+                            onDeleteStack: { deleteStack(id) }
+                        )
+                    }
+                }
+            }
+
+        case .filmstrip:
+            LazyVStack(spacing: 8) {
+                ForEach(entries) { entry in
+                    switch entry {
+                    case let .single(item):
+                        filmstripCard(for: item, previewCollection: flatItems)
+                    case let .stack(id, title, stackItems):
+                        let stackSelected = !stackItems.isEmpty && stackItems.allSatisfy { selectedIDs.contains($0.id) }
+                        EdgeScreenshotStackFilmstripCard(
+                            batchID: id,
+                            title: title,
+                            items: stackItems,
+                            store: store,
+                            tokens: tokens,
+                            isSelecting: isSelecting,
+                            isSelected: stackSelected,
+                            onTap: {
+                                if isSelecting {
+                                    toggleStackSelection(stackItems)
+                                } else {
+                                    withAnimation(.easeOut(duration: 0.18)) {
+                                        expandedBatchID = id
+                                    }
+                                }
+                            },
+                            onCopyImages: { copyMultipleImages(stackItems, label: title) },
+                            onCopyPaths: { copyMultiplePaths(stackItems, label: title) },
+                            onUngroup: { ungroupStack(id) },
+                            onDeleteStack: { deleteStack(id) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func itemsCollectionView(_ items: [EdgeScreenshotItem]) -> some View {
+        switch layout {
+        case .grid:
+            LazyVGrid(columns: Self.gridColumns, spacing: 8) {
+                ForEach(items) { item in
+                    gridTile(for: item, previewCollection: items)
+                }
+            }
+        case .filmstrip:
+            LazyVStack(spacing: 8) {
+                ForEach(items) { item in
+                    filmstripCard(for: item, previewCollection: items)
+                }
+            }
+        }
+    }
+
+    private func gridTile(
+        for item: EdgeScreenshotItem,
+        previewCollection: [EdgeScreenshotItem]
+    ) -> some View {
+        EdgeScreenshotGridTile(
+            item: item,
+            store: store,
+            tokens: tokens,
+            isSelecting: isSelecting,
+            isSelected: selectedIDs.contains(item.id),
+            onTapPrimary: {
+                if isSelecting {
+                    toggleItemSelection(item)
+                } else {
+                    EdgeQuickLookController.shared.preview(item: item, in: previewCollection)
+                }
+            },
+            onQuickLook: {
+                EdgeQuickLookController.shared.preview(item: item, in: previewCollection)
+            },
+            onCopyImage: { copyScreenshotToPasteboard(item) },
+            onCopyPath: { copyPathToPasteboard(item) },
+            onPin: { pinItem(item) },
+            onReveal: { revealInFinder(item) },
+            onDelete: { deleteItem(item) }
+        )
+    }
+
+    private func filmstripCard(
+        for item: EdgeScreenshotItem,
+        previewCollection: [EdgeScreenshotItem]
+    ) -> some View {
+        EdgeScreenshotFilmstripCard(
+            item: item,
+            store: store,
+            tokens: tokens,
+            isSelecting: isSelecting,
+            isSelected: selectedIDs.contains(item.id),
+            onTapPrimary: {
+                if isSelecting {
+                    toggleItemSelection(item)
+                } else {
+                    EdgeQuickLookController.shared.preview(item: item, in: previewCollection)
+                }
+            },
+            onQuickLook: {
+                EdgeQuickLookController.shared.preview(item: item, in: previewCollection)
+            },
+            onCopyImage: { copyScreenshotToPasteboard(item) },
+            onCopyPath: { copyPathToPasteboard(item) },
+            onPin: { pinItem(item) },
+            onReveal: { revealInFinder(item) },
+            onDelete: { deleteItem(item) }
+        )
     }
 
     private var emptyStateView: some View {
@@ -692,6 +1036,35 @@ public struct EdgeScreenshotShelfView: View {
         showFeedback("已取消关联外部截图目录", tone: "info")
     }
 
+    private func promptCustomImportedFolderAuthorization() {
+        let panel = NSOpenPanel()
+        panel.title = "选择图片导入保存目录"
+        panel.message = "拖入或导入的单个图片和分层图集将保存至此目录。"
+        panel.prompt = "选择目录"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = store.effectiveImportedDirectory
+
+        if panel.runModal() == .OK, let selectedURL = panel.url {
+            store.authorizeCustomImportedFolder(selectedURL, storeBookmark: true)
+            onAuthorizedFolderChanged?()
+            showFeedback("已设置图片导入目录：\(selectedURL.lastPathComponent)", tone: "ok")
+        }
+    }
+
+    private func resetCustomImportedFolder() {
+        store.clearCustomImportedFolder()
+        onAuthorizedFolderChanged?()
+        showFeedback("已恢复默认图片导入目录", tone: "info")
+    }
+
+    private func openImportedDirectory() {
+        try? store.paths.ensureCoreDirectories()
+        NSWorkspace.shared.open(store.effectiveImportedDirectory)
+    }
+
     private func openStagingDirectory() {
         try? store.paths.ensureCoreDirectories()
         NSWorkspace.shared.open(store.paths.screenshotsStagingDirectory)
@@ -700,6 +1073,64 @@ public struct EdgeScreenshotShelfView: View {
     private func copyScreenshotToPasteboard(_ item: EdgeScreenshotItem) {
         _ = EdgeScreenshotShelfStore.copyScreenshotToPasteboard(item)
         showFeedback("已复制图片到剪贴板：\(item.filename)", tone: "ok")
+    }
+
+    private func copyPathToPasteboard(_ item: EdgeScreenshotItem) {
+        _ = EdgeScreenshotShelfStore.copyPathsToPasteboard([item])
+        showFeedback("已复制文件路径：\(item.filename)", tone: "ok")
+    }
+
+    private func copyMultipleImages(_ items: [EdgeScreenshotItem], label: String) {
+        guard !items.isEmpty else { return }
+        _ = EdgeScreenshotShelfStore.copyImagesToPasteboard(items)
+        showFeedback("已复制「\(label)」\(items.count) 张图片到剪贴板", tone: "ok")
+    }
+
+    private func copyMultiplePaths(_ items: [EdgeScreenshotItem], label: String) {
+        guard !items.isEmpty else { return }
+        _ = EdgeScreenshotShelfStore.copyPathsToPasteboard(items)
+        showFeedback("已复制 \(items.count) 条文件路径（分号隔开）", tone: "ok")
+    }
+
+    private func toggleItemSelection(_ item: EdgeScreenshotItem) {
+        if selectedIDs.contains(item.id) {
+            selectedIDs.remove(item.id)
+        } else {
+            selectedIDs.insert(item.id)
+        }
+    }
+
+    private func toggleStackSelection(_ stackItems: [EdgeScreenshotItem]) {
+        let ids = Set(stackItems.map(\.id))
+        if !ids.isEmpty && ids.isSubset(of: selectedIDs) {
+            selectedIDs.subtract(ids)
+        } else {
+            selectedIDs.formUnion(ids)
+        }
+    }
+
+    private func ungroupStack(_ batchID: String) {
+        do {
+            try store.ungroupStack(batchID: batchID)
+            if expandedBatchID == batchID {
+                expandedBatchID = nil
+            }
+            showFeedback("已解散图集为独立图片", tone: "info")
+        } catch {
+            showFeedback(error.localizedDescription, tone: "error")
+        }
+    }
+
+    private func deleteStack(_ batchID: String) {
+        do {
+            try store.deleteStack(batchID: batchID)
+            if expandedBatchID == batchID {
+                expandedBatchID = nil
+            }
+            showFeedback("已移除分层图集", tone: "info")
+        } catch {
+            showFeedback(error.localizedDescription, tone: "error")
+        }
     }
 
     private func pinItem(_ item: EdgeScreenshotItem) {
@@ -801,14 +1232,370 @@ public struct EdgeScreenshotShelfView: View {
     }
 }
 
+// MARK: - Layered Stack Card (Grid & Filmstrip)
+
+private struct EdgeScreenshotStackCard: View {
+    let batchID: String
+    let title: String
+    let items: [EdgeScreenshotItem]
+    @ObservedObject var store: EdgeScreenshotShelfStore
+    let tokens: EdgeSkinTokens
+    let isSelecting: Bool
+    let isSelected: Bool
+    let onTap: @MainActor () -> Void
+    let onCopyImages: @MainActor () -> Void
+    let onCopyPaths: @MainActor () -> Void
+    let onUngroup: @MainActor () -> Void
+    let onDeleteStack: @MainActor () -> Void
+
+    @State private var frontThumb: NSImage?
+    @State private var secondThumb: NSImage?
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        let backStroke = tokens.hairline
+
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .topTrailing) {
+                Color.clear
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 86, maxHeight: 86)
+                    .overlay {
+                        ZStack {
+                            if items.count >= 3 {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(tokens.isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.06))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(backStroke, lineWidth: 0.75)
+                                    )
+                                    .scaleEffect(0.88)
+                                    .offset(y: -7)
+                                    .rotationEffect(.degrees(-3.5))
+                            }
+
+                            ZStack {
+                                if let secondThumb {
+                                    Image(nsImage: secondThumb)
+                                        .resizable()
+                                        .interpolation(.high)
+                                        .aspectRatio(contentMode: .fill)
+                                } else {
+                                    tokens.subtleSurface
+                                }
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(backStroke, lineWidth: 0.75)
+                            )
+                            .shadow(color: Color.black.opacity(tokens.isDark ? 0.35 : 0.12), radius: 3, y: 1)
+                            .scaleEffect(0.94)
+                            .offset(y: -3.5)
+                            .rotationEffect(.degrees(2.5))
+
+                            ZStack {
+                                if let frontThumb {
+                                    Image(nsImage: frontThumb)
+                                        .resizable()
+                                        .interpolation(.high)
+                                        .aspectRatio(contentMode: .fill)
+                                } else {
+                                    ZStack {
+                                        tokens.subtleSurface
+                                        Image(systemName: "photo.stack")
+                                            .font(.system(size: 16, weight: .medium))
+                                            .foregroundStyle(tokens.tertiaryText)
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(backStroke, lineWidth: 0.75)
+                            )
+                        }
+                        .padding(.top, 7)
+                        .padding(.horizontal, 4)
+                    }
+                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .onTapGesture(perform: onTap)
+
+                HStack(spacing: 3) {
+                    if isSelecting {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(isSelected ? tokens.accent : .white.opacity(0.9))
+                            .padding(2)
+                            .background(Circle().fill(Color.black.opacity(0.55)))
+                    }
+                    Spacer(minLength: 0)
+                    HStack(spacing: 3) {
+                        Image(systemName: "square.stack.3d.up.fill")
+                            .font(.system(size: 8.5, weight: .semibold))
+                        Text("\(items.count) 张")
+                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
+                    .background(Capsule(style: .continuous).fill(Color.black.opacity(0.68)))
+                }
+                .padding(5)
+                .allowsHitTesting(false)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("图集 · \(items.count) 张")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(tokens.primaryText)
+                    .lineLimit(1)
+
+                HStack(spacing: 4) {
+                    Text(title)
+                        .font(.system(size: 9))
+                        .foregroundStyle(tokens.tertiaryText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    Spacer(minLength: 2)
+
+                    stackMiniAction(symbol: "photo.on.rectangle", help: "复制全部图片", action: onCopyImages)
+                    stackMiniAction(symbol: "link", help: "复制全部路径 (;)", action: onCopyPaths)
+                }
+            }
+            .padding(.horizontal, 2)
+        }
+        .frame(minWidth: 0, maxWidth: .infinity)
+        .padding(7)
+        .background(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            isHovered ? tokens.hoverSurface : tokens.cardTop,
+                            isHovered ? tokens.hoverSurface : tokens.cardBottom,
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder(
+                    isSelected
+                        ? tokens.accent
+                        : (isHovered ? tokens.accent.opacity(0.38) : tokens.cardStrokeTop),
+                    lineWidth: isSelected ? 1.8 : 0.75
+                )
+                .allowsHitTesting(false)
+        )
+        .onHover { isHovered = $0 }
+        .onDrag {
+            guard let first = items.first else { return NSItemProvider() }
+            return NSItemProvider(contentsOf: first.url) ?? NSItemProvider()
+        }
+        .contextMenu {
+            Button(action: onTap) { Label("展开查看全部（\(items.count) 张）", systemImage: "square.grid.2x2") }
+            Button(action: onCopyImages) { Label("复制全部图片到剪贴板", systemImage: "photo.on.rectangle") }
+            Button(action: onCopyPaths) { Label("复制全部路径（分号隔开）", systemImage: "link") }
+            Button(action: onUngroup) { Label("解散图集为独立图片", systemImage: "rectangle.expand.vertical") }
+            Divider()
+            Button(role: .destructive, action: onDeleteStack) {
+                Label("删除整个图集", systemImage: "trash")
+            }
+        }
+        .task(id: "\(batchID)|\(items.count)") {
+            if let first = items.first {
+                frontThumb = await store.thumbnail(for: first, maxPixelSize: EdgeScreenshotShelfStore.defaultThumbnailMaxPixelSize)
+            }
+            if items.count >= 2 {
+                secondThumb = await store.thumbnail(for: items[1], maxPixelSize: EdgeScreenshotShelfStore.defaultThumbnailMaxPixelSize)
+            }
+        }
+        .accessibilityIdentifier("edgedeck.screenshots.stack.\(batchID)")
+    }
+
+    private func stackMiniAction(
+        symbol: String,
+        help: String,
+        action: @escaping @MainActor () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(tokens.secondaryText)
+                .frame(width: 20, height: 20)
+                .background(Circle().fill(tokens.subtleSurface))
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+}
+
+private struct EdgeScreenshotStackFilmstripCard: View {
+    let batchID: String
+    let title: String
+    let items: [EdgeScreenshotItem]
+    @ObservedObject var store: EdgeScreenshotShelfStore
+    let tokens: EdgeSkinTokens
+    let isSelecting: Bool
+    let isSelected: Bool
+    let onTap: @MainActor () -> Void
+    let onCopyImages: @MainActor () -> Void
+    let onCopyPaths: @MainActor () -> Void
+    let onUngroup: @MainActor () -> Void
+    let onDeleteStack: @MainActor () -> Void
+
+    @State private var frontThumb: NSImage?
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack(alignment: .topTrailing) {
+                Color.clear
+                    .frame(width: 82, height: 56)
+                    .overlay {
+                        if let frontThumb {
+                            Image(nsImage: frontThumb)
+                                .resizable()
+                                .interpolation(.high)
+                                .aspectRatio(contentMode: .fill)
+                        } else {
+                            tokens.subtleSurface
+                        }
+                    }
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                HStack(spacing: 2) {
+                    Image(systemName: "square.stack.3d.up.fill")
+                        .font(.system(size: 8, weight: .bold))
+                    Text("\(items.count)")
+                        .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(Capsule(style: .continuous).fill(Color.black.opacity(0.68)))
+                .padding(4)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .onTapGesture(perform: onTap)
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 4) {
+                    if isSelecting {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(isSelected ? tokens.accent : tokens.tertiaryText)
+                    }
+                    Text(title)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(tokens.primaryText)
+                        .lineLimit(1)
+                }
+
+                Text("点击展开全部 \(items.count) 张图片")
+                    .font(.system(size: 10))
+                    .foregroundStyle(tokens.secondaryText)
+                    .lineLimit(1)
+
+                HStack(spacing: 5) {
+                    Text("分层图集")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(tokens.accent)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule(style: .continuous).fill(tokens.accent.opacity(tokens.isDark ? 0.18 : 0.12)))
+
+                    Spacer(minLength: 2)
+
+                    Button(action: onTap) {
+                        Image(systemName: "rectangle.grid.2x2")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(tokens.secondaryText)
+                            .frame(width: 21, height: 21)
+                            .background(Circle().fill(tokens.subtleSurface))
+                    }
+                    .buttonStyle(.plain)
+                    .help("展开图集")
+
+                    Button(action: onCopyImages) {
+                        Image(systemName: "photo.on.rectangle")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(tokens.secondaryText)
+                            .frame(width: 21, height: 21)
+                            .background(Circle().fill(tokens.subtleSurface))
+                    }
+                    .buttonStyle(.plain)
+                    .help("复制全部图片")
+
+                    Button(action: onCopyPaths) {
+                        Image(systemName: "link")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(tokens.secondaryText)
+                            .frame(width: 21, height: 21)
+                            .background(Circle().fill(tokens.subtleSurface))
+                    }
+                    .buttonStyle(.plain)
+                    .help("复制全部路径 (;)")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            isHovered ? tokens.hoverSurface : tokens.cardTop,
+                            isHovered ? tokens.hoverSurface : tokens.cardBottom,
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder(isSelected ? tokens.accent : tokens.cardStrokeTop, lineWidth: isSelected ? 1.8 : 0.75)
+                .allowsHitTesting(false)
+        )
+        .onHover { isHovered = $0 }
+        .contextMenu {
+            Button(action: onTap) { Label("展开查看全部（\(items.count) 张）", systemImage: "square.grid.2x2") }
+            Button(action: onCopyImages) { Label("复制全部图片到剪贴板", systemImage: "photo.on.rectangle") }
+            Button(action: onCopyPaths) { Label("复制全部路径（分号隔开）", systemImage: "link") }
+            Button(action: onUngroup) { Label("解散图集为独立图片", systemImage: "rectangle.expand.vertical") }
+            Divider()
+            Button(role: .destructive, action: onDeleteStack) { Label("删除整个图集", systemImage: "trash") }
+        }
+        .task(id: batchID) {
+            if let first = items.first {
+                frontThumb = await store.thumbnail(for: first, maxPixelSize: EdgeScreenshotShelfStore.defaultThumbnailMaxPixelSize)
+            }
+        }
+    }
+}
+
 // MARK: - Grid Thumbnail Tile (Zero-Copy Drag Out + 3MB NSCache Async Downsample)
 
 private struct EdgeScreenshotGridTile: View {
     let item: EdgeScreenshotItem
     @ObservedObject var store: EdgeScreenshotShelfStore
     let tokens: EdgeSkinTokens
+    let isSelecting: Bool
+    let isSelected: Bool
+    let onTapPrimary: @MainActor () -> Void
     let onQuickLook: @MainActor () -> Void
-    let onCopy: @MainActor () -> Void
+    let onCopyImage: @MainActor () -> Void
+    let onCopyPath: @MainActor () -> Void
     let onPin: @MainActor () -> Void
     let onReveal: @MainActor () -> Void
     let onDelete: @MainActor () -> Void
@@ -835,11 +1622,17 @@ private struct EdgeScreenshotGridTile: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .onTapGesture {
-                        onQuickLook()
+                        onTapPrimary()
                     }
 
                 HStack(spacing: 4) {
-                    if item.isPinned {
+                    if isSelecting {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(isSelected ? tokens.accent : .white.opacity(0.9))
+                            .padding(2)
+                            .background(Circle().fill(Color.black.opacity(0.55)))
+                    } else if item.isPinned {
                         Image(systemName: "pin.fill")
                             .font(.system(size: 8.5, weight: .bold))
                             .foregroundStyle(.white)
@@ -863,7 +1656,7 @@ private struct EdgeScreenshotGridTile: View {
             }
             .overlay(alignment: .bottomLeading) {
                 if isHighlighted {
-                    Text("新截图")
+                    Text(item.isImported ? "新导入" : "新截图")
                         .font(.system(size: 8.5, weight: .bold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6)
@@ -889,9 +1682,9 @@ private struct EdgeScreenshotGridTile: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
 
-                HStack(spacing: 4) {
+                HStack(spacing: 3) {
                     Text(EdgeScreenshotFormatters.fileSize(item.fileSizeBytes))
-                        .font(.system(size: 9.5))
+                        .font(.system(size: 9))
                         .monospacedDigit()
                         .foregroundStyle(tokens.tertiaryText)
                         .lineLimit(1)
@@ -899,7 +1692,8 @@ private struct EdgeScreenshotGridTile: View {
                     Spacer(minLength: 2)
 
                     tileMiniAction(symbol: "eye", help: "QuickLook 预览", action: onQuickLook)
-                    tileMiniAction(symbol: "doc.on.doc", help: "复制图片", action: onCopy)
+                    tileMiniAction(symbol: "photo.on.rectangle", help: "复制图片", action: onCopyImage)
+                    tileMiniAction(symbol: "link", help: "复制文件路径", action: onCopyPath)
                     tileMiniAction(
                         symbol: item.isPinned ? "pin.fill" : "pin",
                         help: item.isPinned ? "已收藏固定" : "收藏固定",
@@ -928,10 +1722,12 @@ private struct EdgeScreenshotGridTile: View {
         .overlay(
             RoundedRectangle(cornerRadius: 13, style: .continuous)
                 .strokeBorder(
-                    isHighlighted
-                        ? highlightColor
-                        : (isHovered ? tokens.accent.opacity(0.38) : tokens.cardStrokeTop),
-                    lineWidth: isHighlighted ? 2.0 : 0.75
+                    isSelected
+                        ? tokens.accent
+                        : (isHighlighted
+                            ? highlightColor
+                            : (isHovered ? tokens.accent.opacity(0.38) : tokens.cardStrokeTop)),
+                    lineWidth: (isHighlighted || isSelected) ? 2.0 : 0.75
                 )
                 .allowsHitTesting(false)
         )
@@ -952,33 +1748,16 @@ private struct EdgeScreenshotGridTile: View {
             NSItemProvider(contentsOf: item.url) ?? NSItemProvider()
         }
         .contextMenu {
-            Button {
-                onQuickLook()
-            } label: {
-                Label("QuickLook 预览", systemImage: "eye")
-            }
-            Button {
-                onCopy()
-            } label: {
-                Label("复制图片到剪贴板", systemImage: "doc.on.doc")
-            }
+            Button(action: onCopyImage) { Label("复制图片到剪贴板", systemImage: "photo.on.rectangle") }
+            Button(action: onCopyPath) { Label("复制文件路径", systemImage: "link") }
+            Button(action: onQuickLook) { Label("快速预览", systemImage: "eye") }
             if !item.isPinned {
-                Button {
-                    onPin()
-                } label: {
-                    Label("收藏固定（跨卷安全复制）", systemImage: "pin")
-                }
+                Button(action: onPin) { Label("收藏固定", systemImage: "pin") }
             }
-            Button {
-                onReveal()
-            } label: {
-                Label("在访达中显示", systemImage: "folder")
-            }
+            Button(action: onReveal) { Label("在访达中显示", systemImage: "folder") }
             Divider()
-            Button(role: .destructive) {
-                onDelete()
-            } label: {
-                Label(item.source == .staging || item.source == .pinned ? "删除" : "移至废纸篓", systemImage: "trash")
+            Button(role: .destructive, action: onDelete) {
+                Label(item.source == .staging || item.source == .pinned || item.source == .imported ? "删除" : "移至废纸篓", systemImage: "trash")
             }
         }
         .task(id: item.id) {
@@ -1015,9 +1794,9 @@ private struct EdgeScreenshotGridTile: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: 9.5, weight: .semibold))
                 .foregroundStyle(active ? tokens.accent : tokens.secondaryText)
-                .frame(width: 20, height: 20)
+                .frame(width: 19, height: 19)
                 .background(
                     Circle()
                         .fill(active ? tokens.accent.opacity(tokens.isDark ? 0.22 : 0.14) : tokens.subtleSurface)
@@ -1034,8 +1813,12 @@ private struct EdgeScreenshotFilmstripCard: View {
     let item: EdgeScreenshotItem
     @ObservedObject var store: EdgeScreenshotShelfStore
     let tokens: EdgeSkinTokens
+    let isSelecting: Bool
+    let isSelected: Bool
+    let onTapPrimary: @MainActor () -> Void
     let onQuickLook: @MainActor () -> Void
-    let onCopy: @MainActor () -> Void
+    let onCopyImage: @MainActor () -> Void
+    let onCopyPath: @MainActor () -> Void
     let onPin: @MainActor () -> Void
     let onReveal: @MainActor () -> Void
     let onDelete: @MainActor () -> Void
@@ -1074,10 +1857,18 @@ private struct EdgeScreenshotFilmstripCard: View {
                     .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .onTapGesture {
-                        onQuickLook()
+                        onTapPrimary()
                     }
 
-                if item.isPinned {
+                if isSelecting {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(isSelected ? tokens.accent : .white.opacity(0.9))
+                        .padding(2)
+                        .background(Circle().fill(Color.black.opacity(0.55)))
+                        .padding(3)
+                        .allowsHitTesting(false)
+                } else if item.isPinned {
                     Image(systemName: "pin.fill")
                         .font(.system(size: 8, weight: .bold))
                         .foregroundStyle(.white)
@@ -1089,7 +1880,7 @@ private struct EdgeScreenshotFilmstripCard: View {
             }
             .overlay(alignment: .bottomLeading) {
                 if isHighlighted {
-                    Text("新截图")
+                    Text(item.isImported ? "新导入" : "新截图")
                         .font(.system(size: 8, weight: .bold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 5)
@@ -1131,7 +1922,7 @@ private struct EdgeScreenshotFilmstripCard: View {
                 }
                 .lineLimit(1)
 
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Text(item.source.displayName)
                         .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(item.isPinned ? tokens.accent : tokens.tertiaryText)
@@ -1149,7 +1940,8 @@ private struct EdgeScreenshotFilmstripCard: View {
                     Spacer(minLength: 2)
 
                     filmstripAction(symbol: "eye", help: "QuickLook 预览", action: onQuickLook)
-                    filmstripAction(symbol: "doc.on.doc", help: "复制图片", action: onCopy)
+                    filmstripAction(symbol: "photo.on.rectangle", help: "复制图片", action: onCopyImage)
+                    filmstripAction(symbol: "link", help: "复制文件路径", action: onCopyPath)
                     filmstripAction(
                         symbol: item.isPinned ? "pin.fill" : "pin",
                         help: item.isPinned ? "已收藏固定" : "收藏固定",
@@ -1178,10 +1970,12 @@ private struct EdgeScreenshotFilmstripCard: View {
         .overlay(
             RoundedRectangle(cornerRadius: 13, style: .continuous)
                 .strokeBorder(
-                    isHighlighted
-                        ? highlightColor
-                        : (isHovered ? tokens.accent.opacity(0.38) : tokens.cardStrokeTop),
-                    lineWidth: isHighlighted ? 2.0 : 0.75
+                    isSelected
+                        ? tokens.accent
+                        : (isHighlighted
+                            ? highlightColor
+                            : (isHovered ? tokens.accent.opacity(0.38) : tokens.cardStrokeTop)),
+                    lineWidth: (isHighlighted || isSelected) ? 2.0 : 0.75
                 )
                 .allowsHitTesting(false)
         )
@@ -1202,15 +1996,16 @@ private struct EdgeScreenshotFilmstripCard: View {
             NSItemProvider(contentsOf: item.url) ?? NSItemProvider()
         }
         .contextMenu {
-            Button { onQuickLook() } label: { Label("QuickLook 预览", systemImage: "eye") }
-            Button { onCopy() } label: { Label("复制图片到剪贴板", systemImage: "doc.on.doc") }
+            Button(action: onCopyImage) { Label("复制图片到剪贴板", systemImage: "photo.on.rectangle") }
+            Button(action: onCopyPath) { Label("复制文件路径", systemImage: "link") }
+            Button(action: onQuickLook) { Label("快速预览", systemImage: "eye") }
             if !item.isPinned {
-                Button { onPin() } label: { Label("收藏固定（跨卷安全复制）", systemImage: "pin") }
+                Button(action: onPin) { Label("收藏固定", systemImage: "pin") }
             }
-            Button { onReveal() } label: { Label("在访达中显示", systemImage: "folder") }
+            Button(action: onReveal) { Label("在访达中显示", systemImage: "folder") }
             Divider()
-            Button(role: .destructive) { onDelete() } label: {
-                Label(item.source == .staging || item.source == .pinned ? "删除" : "移至废纸篓", systemImage: "trash")
+            Button(role: .destructive, action: onDelete) {
+                Label(item.source == .staging || item.source == .pinned || item.source == .imported ? "删除" : "移至废纸篓", systemImage: "trash")
             }
         }
         .task(id: item.id) {

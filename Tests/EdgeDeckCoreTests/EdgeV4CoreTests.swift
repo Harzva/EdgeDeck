@@ -664,4 +664,202 @@ final class EdgeV4CoreTests: XCTestCase {
         XCTAssertFalse(second.autoCopyNewScreenshotToClipboard)
         XCTAssertFalse(second.autoRevealDrawerOnNewScreenshot)
     }
+
+    // MARK: - v0.6 Layered Image Stacks, Auto-Copy Modes, Service Health & Heatmap
+
+    @MainActor func testLayeredImageStacksAndMediaAutoCopyModes() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("edgedeck-v6-stacks-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let suite = "com.edgedeck.v6.media.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let prefs = EdgeDeckPreferences(defaults: defaults)
+        XCTAssertEqual(prefs.screenshotAutoCopyMode, .image)
+        XCTAssertEqual(prefs.importedImageAutoCopyMode, .none)
+        prefs.screenshotAutoCopyMode = .filePath
+        XCTAssertTrue(prefs.autoCopyNewScreenshotToClipboard)
+        prefs.screenshotAutoCopyMode = .none
+        XCTAssertFalse(prefs.autoCopyNewScreenshotToClipboard)
+        prefs.importedImageAutoCopyMode = .filePath
+
+        let reloadedPrefs = EdgeDeckPreferences(defaults: defaults)
+        XCTAssertEqual(reloadedPrefs.screenshotAutoCopyMode, .none)
+        XCTAssertEqual(reloadedPrefs.importedImageAutoCopyMode, .filePath)
+
+        let paths = EdgeAppPaths(baseURL: root, homeDirectoryURL: root)
+        try paths.ensureCoreDirectories()
+        let store = EdgeScreenshotShelfStore(paths: paths, preferences: prefs)
+
+        // Create 3 valid 1x1 PNGs in a source folder.
+        let srcDir = root.appendingPathComponent("Src", isDirectory: true)
+        try FileManager.default.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII="
+        let pngData = try XCTUnwrap(Data(base64Encoded: pngBase64))
+        var urls: [URL] = []
+        for idx in 1...3 {
+            let u = srcDir.appendingPathComponent("img-\(idx).png")
+            try pngData.write(to: u)
+            urls.append(u)
+        }
+
+        // Single image stays unstacked.
+        let single = try store.stageDroppedImageURLs([urls[0]])
+        XCTAssertEqual(single.count, 1)
+        XCTAssertNil(single[0].batchID)
+        XCTAssertEqual(single[0].source, .imported)
+
+        // Multiple dropped images form a layered stack in Imported/Batch-*.
+        let batch = try store.stageDroppedImageURLs(Array(urls[1...2]))
+        XCTAssertEqual(batch.count, 2)
+        let batchID = try XCTUnwrap(batch[0].batchID)
+        XCTAssertEqual(batch[1].batchID, batchID)
+
+        let entries = EdgeScreenshotShelfStore.groupIntoShelfEntries(store.importedItems)
+        XCTAssertTrue(entries.contains { entry in
+            if case let .stack(id, _, stackItems) = entry {
+                return id == batchID && stackItems.count == 2
+            }
+            return false
+        })
+
+        // Copy paths with "; " strictly writes .string only to custom pasteboard.
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+        XCTAssertTrue(EdgeScreenshotShelfStore.copyPathsToPasteboard(batch, pasteboard: pb))
+        let copiedStr = pb.string(forType: .string)
+        XCTAssertEqual(copiedStr, batch.map { $0.url.standardizedFileURL.path }.joined(separator: "; "))
+        XCTAssertNil(pb.data(forType: .png))
+
+        // Copy multiple images writes multiple NSURLs cleanly.
+        XCTAssertTrue(EdgeScreenshotShelfStore.copyImagesToPasteboard(batch, pasteboard: pb))
+        let pbURLs = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        XCTAssertEqual(pbURLs?.count, 2)
+    }
+
+    func testLoopbackEndpointProbeLaunchCommandAndWorkbenchDiscovery() throws {
+        let ep1 = EdgeLocalServiceProbe.loopbackEndpoint(for: "http://127.0.0.1:3847/panel")
+        XCTAssertEqual(ep1?.host, "127.0.0.1")
+        XCTAssertEqual(ep1?.port, 3847)
+
+        let ep2 = EdgeLocalServiceProbe.loopbackEndpoint(for: "http://localhost:5678")
+        XCTAssertEqual(ep2?.host, "127.0.0.1")
+        XCTAssertEqual(ep2?.port, 5678)
+
+        XCTAssertNil(EdgeLocalServiceProbe.loopbackEndpoint(for: "https://example.com"))
+
+        // Pinned item launchCommand persistence roundtrip
+        let original = EdgePinnedItem(
+            kind: .webURL,
+            title: "WeMediaBot",
+            target: "http://127.0.0.1:3847",
+            launchCommand: "npm run start",
+            launchWorkingDirectory: "/tmp"
+        )
+        let data = try JSONEncoder().encode(original)
+        let decoded = try JSONDecoder().decode(EdgePinnedItem.self, from: data)
+        XCTAssertEqual(decoded.launchCommand, "npm run start")
+        XCTAssertEqual(decoded.launchWorkingDirectory, "/tmp")
+
+        // Local workbench discovery by custom keywords (idx / 工作台 / html)
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("edgedeck-v6-wb-\(UUID().uuidString)", isDirectory: true)
+        let proj = root.appendingPathComponent("DemoProject", isDirectory: true)
+        try FileManager.default.createDirectory(at: proj, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        try "<title>BotStudio · 素材工作台</title>".write(
+            to: proj.appendingPathComponent("idx.html"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try "<title>Ignored</title>".write(
+            to: proj.appendingPathComponent("notes.txt"),
+            atomically: true,
+            encoding: .utf8
+        )
+        let nm = proj.appendingPathComponent("node_modules", isDirectory: true)
+        try FileManager.default.createDirectory(at: nm, withIntermediateDirectories: true)
+        try "<title>Vendor</title>".write(
+            to: nm.appendingPathComponent("idx.html"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let found = EdgeLocalDiscovery.discoverLocalWorkbenches(
+            roots: [root],
+            keywords: ["idx"],
+            maxDepth: 4,
+            maxResults: 20
+        )
+        XCTAssertEqual(found.count, 1)
+        XCTAssertEqual(found[0].title, "BotStudio · 素材工作台")
+        XCTAssertEqual(found[0].matchedKeyword, "idx")
+    }
+
+    func testMacActivityStoreAndHeatmapCardSnapshotDecoding() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("edgedeck-v6-act-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let ledgerURL = root.appendingPathComponent("activity.json")
+        let store = EdgeMacActivityStore(fileURL: ledgerURL)
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let d1Start = cal.date(from: DateComponents(year: 2026, month: 12, day: 6, hour: 23, minute: 50))!
+        let d1End = cal.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 0, minute: 10))!
+        let recorded = store.recordSegment(appName: "Arc", bundleID: "company.thebrowser.Browser", start: d1Start, end: d1End, calendar: cal)
+        XCTAssertEqual(recorded, 1200)
+        try store.save()
+
+        let reloaded = EdgeMacActivityStore(fileURL: ledgerURL)
+        let ledger = reloaded.currentLedger()
+        XCTAssertEqual(ledger.days["2026-12-06"]?.totalSeconds, 600)
+        XCTAssertEqual(ledger.days["2026-12-07"]?.totalSeconds, 600)
+
+        // Single uninterrupted segment is capped at maxSingleSegmentSeconds (3600s)
+        let capped = reloaded.recordSegment(
+            appName: "Cursor",
+            bundleID: "com.cursor",
+            start: d1End,
+            end: d1End.addingTimeInterval(10_000),
+            calendar: cal
+        )
+        XCTAssertEqual(capped, Int(EdgeMacActivityStore.maxSingleSegmentSeconds))
+
+        // CardSnapshot heatmap decoding
+        let json = """
+        {
+          "badge": "2h 10m",
+          "summary": "Test",
+          "heatmap": {
+            "weeks": 8,
+            "days": [
+              {
+                "date": "2026-12-07",
+                "weekday": 0,
+                "seconds": 7800,
+                "level": 3,
+                "title": "Monday, 7 Dec",
+                "durationLabel": "2h 10m",
+                "topApps": [{"name": "Arc", "seconds": 4800, "label": "1h 20m"}]
+              }
+            ],
+            "months": [{"column": 0, "label": "Dec"}],
+            "selectedDate": "2026-12-07",
+            "currentStreak": 1,
+            "bestStreak": 3,
+            "productiveDays": 5
+          }
+        }
+        """
+        let snap = try JSONDecoder().decode(EdgeExtensionCardSnapshot.self, from: Data(json.utf8))
+        XCTAssertEqual(snap.heatmap?.weeks, 8)
+        XCTAssertEqual(snap.heatmap?.days.first?.topApps?.first?.name, "Arc")
+    }
 }

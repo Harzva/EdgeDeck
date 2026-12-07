@@ -257,6 +257,8 @@ public enum EdgeDeckLaunchArguments {
         switch lowered {
         case "aicollector", "ai-collector", "ai_collector", "ai":
             return .aiCollector
+        case "workbenchcollector", "workbench-collector", "workbench_collector", "wb":
+            return .workbenchCollector
         default:
             return .list
         }
@@ -719,6 +721,17 @@ final class EdgeDeckCoordinator: ObservableObject {
         }
 
         startFileWatchCoordinator()
+        EdgeMacActivityMonitor.shared.start()
+        extensionManager.onBeforeInvoke = { extID, actionID in
+            if extID == EdgeMacActivityStore.extensionID && actionID != "clear_history" {
+                EdgeMacActivityMonitor.shared.flushNow()
+            }
+        }
+        extensionManager.onAfterInvoke = { extID, actionID in
+            if extID == EdgeMacActivityStore.extensionID && actionID == "clear_history" {
+                EdgeMacActivityMonitor.shared.syncAfterExternalClear()
+            }
+        }
         extensionManager.start(autoRefresh: true, useInternalWatcher: false)
         hotkeyManager.start(
             preferences: preferences,
@@ -745,6 +758,9 @@ final class EdgeDeckCoordinator: ObservableObject {
             drawerControllers[side]?.hide()
         }
         visibleSides.removeAll()
+        EdgeMacActivityMonitor.shared.stop()
+        extensionManager.onBeforeInvoke = nil
+        extensionManager.onAfterInvoke = nil
         extensionManager.stop()
         EdgeQuickSearchController.shared.hide()
     }
@@ -782,13 +798,19 @@ final class EdgeDeckCoordinator: ObservableObject {
 
     func syncFileWatchScreenshotDirectories() {
         let nonTCC = nonTCCScreenshotWatchDirectories()
-        let authorized = screenshotStore.authorizedFolderURL.map { [$0] } ?? []
+        let authorized = [
+            screenshotStore.authorizedFolderURL,
+            screenshotStore.customImportedFolderURL,
+        ].compactMap { $0 }
         fileWatchCoordinator.updateScreenshotDirectories(nonTCC: nonTCC, authorized: authorized)
     }
 
     private func startFileWatchCoordinator() {
         let nonTCC = nonTCCScreenshotWatchDirectories()
-        let authorized = screenshotStore.authorizedFolderURL.map { [$0] } ?? []
+        let authorized = [
+            screenshotStore.authorizedFolderURL,
+            screenshotStore.customImportedFolderURL,
+        ].compactMap { $0 }
         fileWatchCoordinator.start(
             screenshotDirectories: nonTCC,
             authorizedScreenshotDirectories: authorized
@@ -816,8 +838,13 @@ final class EdgeDeckCoordinator: ObservableObject {
     private func handleNewScreenshotsDetected(_ newItems: [EdgeScreenshotItem]) {
         guard let latest = newItems.first else { return }
 
-        if preferences.autoCopyNewScreenshotToClipboard {
-            _ = EdgeScreenshotShelfStore.copyScreenshotToPasteboard(latest)
+        switch preferences.screenshotAutoCopyMode {
+        case .image:
+            _ = EdgeScreenshotShelfStore.copyImagesToPasteboard(newItems)
+        case .filePath:
+            _ = EdgeScreenshotShelfStore.copyPathsToPasteboard(newItems)
+        case .none:
+            break
         }
 
         if preferences.autoRevealDrawerOnNewScreenshot {
@@ -882,6 +909,11 @@ final class EdgeDeckCoordinator: ObservableObject {
         if !paths.isTCCProtectedDirectory(sysDir),
            FileManager.default.fileExists(atPath: sysDir.path) {
             dirs.append(sysDir)
+        }
+        let importedDir = screenshotStore.effectiveImportedDirectory
+        if !paths.isTCCProtectedDirectory(importedDir),
+           FileManager.default.fileExists(atPath: importedDir.path) {
+            dirs.append(importedDir)
         }
         return dirs
     }
@@ -1584,6 +1616,18 @@ final class EdgeDeckCoordinator: ObservableObject {
             let folder = spec.pinned ? paths.screenshotsPinnedDirectory : paths.screenshotsStagingDirectory
             let dest = folder.appendingPathComponent(spec.name)
             writeSyntheticTestScreenshotPNG(to: dest, top: spec.top, bottom: spec.bottom, label: spec.title)
+        }
+
+        // Seed a synthetic multi-image layered stack in Imported/ for Retina QA.
+        let batchDir = paths.screenshotsImportedDirectory.appendingPathComponent("Batch-20261207-demo", isDirectory: true)
+        try? fm.createDirectory(at: batchDir, withIntermediateDirectories: true)
+        let stackSpecs: [(String, NSColor, NSColor, String)] = [
+            ("WeChat-01.png", NSColor(calibratedRed: 0.16, green: 0.34, blue: 0.62, alpha: 1), NSColor(calibratedRed: 0.08, green: 0.16, blue: 0.30, alpha: 1), "Layer 1"),
+            ("WeChat-02.png", NSColor(calibratedRed: 0.24, green: 0.45, blue: 0.36, alpha: 1), NSColor(calibratedRed: 0.10, green: 0.20, blue: 0.16, alpha: 1), "Layer 2"),
+            ("WeChat-03.png", NSColor(calibratedRed: 0.48, green: 0.24, blue: 0.34, alpha: 1), NSColor(calibratedRed: 0.18, green: 0.08, blue: 0.14, alpha: 1), "Layer 3"),
+        ]
+        for (name, top, bottom, label) in stackSpecs {
+            writeSyntheticTestScreenshotPNG(to: batchDir.appendingPathComponent(name), top: top, bottom: bottom, label: label)
         }
     }
 

@@ -135,11 +135,13 @@ internal struct EdgeLiveRunningDot: View {
     let size: CGFloat
     let ringWidth: CGFloat
     let ringColor: Color?
+    let customColor: Color?
 
-    init(size: CGFloat = 8, ringWidth: CGFloat = 1.75, ringColor: Color? = nil) {
+    init(size: CGFloat = 8, ringWidth: CGFloat = 1.75, ringColor: Color? = nil, color: Color? = nil) {
         self.size = size
         self.ringWidth = ringWidth
         self.ringColor = ringColor
+        self.customColor = color
     }
 
     static func emeraldColor(isDark: Bool) -> Color {
@@ -148,9 +150,21 @@ internal struct EdgeLiveRunningDot: View {
             : Color(red: 0.063, green: 0.725, blue: 0.506) // #10B981
     }
 
+    static func offlineRedColor(isDark: Bool) -> Color {
+        isDark
+            ? Color(red: 0.973, green: 0.443, blue: 0.443) // #F87171
+            : Color(red: 0.863, green: 0.149, blue: 0.149) // #DC2626
+    }
+
+    static func launchingAmberColor(isDark: Bool) -> Color {
+        isDark
+            ? Color(red: 0.984, green: 0.749, blue: 0.141) // #FBBF24
+            : Color(red: 0.851, green: 0.467, blue: 0.024) // #D97706
+    }
+
     var body: some View {
         let tokens = EdgeChromePalette.tokens(for: appearanceMode, activeSkin: activeSkin, colorScheme: colorScheme)
-        let dotColor = Self.emeraldColor(isDark: tokens.isDark)
+        let dotColor = customColor ?? Self.emeraldColor(isDark: tokens.isDark)
         let effectiveRing = ringColor ?? (tokens.isDark ? tokens.shellBottom : Color.white)
 
         Circle()
@@ -202,6 +216,7 @@ internal struct EdgePinnedItemBadgeIcon: View {
     let isAvailable: Bool
     let isRunning: Bool
     let sessionBadge: EdgeExtensionAppBadge?
+    let serviceHealth: EdgeLocalServiceHealthStatus?
     let size: CGFloat
 
     @State private var loadedFavicon: NSImage?
@@ -211,12 +226,14 @@ internal struct EdgePinnedItemBadgeIcon: View {
         isAvailable: Bool,
         isRunning: Bool = false,
         sessionBadge: EdgeExtensionAppBadge? = nil,
+        serviceHealth: EdgeLocalServiceHealthStatus? = nil,
         size: CGFloat
     ) {
         self.item = item
         self.isAvailable = isAvailable
         self.isRunning = isRunning
         self.sessionBadge = sessionBadge
+        self.serviceHealth = serviceHealth
         self.size = size
     }
 
@@ -224,6 +241,19 @@ internal struct EdgePinnedItemBadgeIcon: View {
         let tokens = EdgeChromePalette.tokens(for: appearanceMode, activeSkin: activeSkin, colorScheme: colorScheme)
         let activeSessionsCount = sessionBadge?.activeSessions ?? 0
         let showsLiveDot = isAvailable && ((item.kind == .application && isRunning) || (item.kind == .cliAgent && activeSessionsCount > 0))
+        let webHealthColor: Color? = {
+            guard item.kind == .webURL, let serviceHealth else { return nil }
+            switch serviceHealth {
+            case .online:
+                return EdgeLiveRunningDot.emeraldColor(isDark: tokens.isDark)
+            case .offline:
+                return EdgeLiveRunningDot.offlineRedColor(isDark: tokens.isDark)
+            case .launching:
+                return EdgeLiveRunningDot.launchingAmberColor(isDark: tokens.isDark)
+            case .unknown, .checking:
+                return nil
+            }
+        }()
         ZStack(alignment: .bottomTrailing) {
             mainGlyph(tokens: tokens)
                 .frame(width: size, height: size)
@@ -241,6 +271,14 @@ internal struct EdgePinnedItemBadgeIcon: View {
                         )
                 }
                 .frame(width: max(13, size * 0.40), height: max(13, size * 0.40))
+                .offset(x: 2, y: 2)
+            } else if let webHealthColor {
+                EdgeLiveRunningDot(
+                    size: max(8, size * 0.27),
+                    ringWidth: 1.8,
+                    ringColor: tokens.isDark ? tokens.shellBottom : Color.white,
+                    color: webHealthColor
+                )
                 .offset(x: 2, y: 2)
             } else if showsLiveDot {
                 EdgeLiveRunningDot(

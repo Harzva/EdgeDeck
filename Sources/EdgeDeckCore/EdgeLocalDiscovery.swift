@@ -65,6 +65,32 @@ public struct EdgeDiscoveredAIApp: Identifiable, Equatable, Sendable {
     }
 }
 
+/// Discovered local HTML workbench matched by custom keywords inside user-specified project roots.
+public struct EdgeDiscoveredWorkbench: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let filePath: String
+    public let projectName: String
+    public let matchedKeyword: String
+    public let modifiedAt: Date
+
+    public init(
+        title: String,
+        filePath: String,
+        projectName: String,
+        matchedKeyword: String,
+        modifiedAt: Date
+    ) {
+        let canonical = URL(fileURLWithPath: filePath).standardizedFileURL.resolvingSymlinksInPath().path
+        self.id = canonical
+        self.title = title
+        self.filePath = canonical
+        self.projectName = projectName
+        self.matchedKeyword = matchedKeyword
+        self.modifiedAt = modifiedAt
+    }
+}
+
 /// Universal, read-only local discovery engine for macOS Dock apps, local AI apps, and running loopback web workbenches.
 public struct EdgeLocalDiscovery: Sendable {
     private static let lsofExecutablePath = "/usr/sbin/lsof"
@@ -960,6 +986,167 @@ public struct EdgeLocalDiscovery: Sendable {
             }
         }
         return output.replacingOccurrences(of: "&amp;", with: "&", options: .caseInsensitive)
+    }
+
+    private static let ignoredWorkbenchDirectories: Set<String> = [
+        "node_modules", ".git", ".build", "DerivedData", "dist",
+        "target", ".venv", "__pycache__", ".next", ".cache", "Pods",
+    ]
+
+    /// Scans user-provided project roots for local `.html`/`.htm` workbenches matching any keyword.
+    /// Zero cold-start TCC: callers pass explicit user-selected directories (or safe dev directories).
+    public static func discoverLocalWorkbenches(
+        roots: [URL],
+        keywords: [String],
+        maxDepth: Int = 4,
+        maxResults: Int = 60,
+        homeDirectoryURL: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> [EdgeDiscoveredWorkbench] {
+        _ = homeDirectoryURL
+        let clampedDepth = max(1, min(maxDepth, 7))
+        let clampedLimit = max(1, min(maxResults, 120))
+        let cleanedKeywords = keywords
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !roots.isEmpty, !cleanedKeywords.isEmpty else { return [] }
+
+        let fileManager = FileManager.default
+        var discovered: [EdgeDiscoveredWorkbench] = []
+        var seenCanonicalPaths: Set<String> = []
+
+        for rawRoot in roots {
+            let rootURL = rawRoot.standardizedFileURL.resolvingSymlinksInPath()
+            var isDir: ObjCBool = false
+            guard fileManager.fileExists(atPath: rootURL.path, isDirectory: &isDir),
+                  isDir.boolValue else {
+                continue
+            }
+
+            var queue: [(url: URL, depth: Int)] = [(rootURL, 0)]
+            var queueIndex = 0
+            while queueIndex < queue.count && discovered.count < clampedLimit * 2 {
+                let (dirURL, depth) = queue[queueIndex]
+                queueIndex += 1
+                guard let children = try? fileManager.contentsOfDirectory(
+                    at: dirURL,
+                    includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey],
+                    options: [.skipsHiddenFiles]
+                ) else {
+                    continue
+                }
+
+                for child in children {
+                    let name = child.lastPathComponent
+                    guard !name.hasPrefix(".") else { continue }
+                    let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey])
+                    if values?.isSymbolicLink == true { continue }
+
+                    if values?.isDirectory == true {
+                        guard depth + 1 < clampedDepth,
+                              !ignoredWorkbenchDirectories.contains(name) else {
+                            continue
+                        }
+                        queue.append((child, depth + 1))
+                        continue
+                    }
+
+                    guard values?.isRegularFile == true else { continue }
+                    let ext = child.pathExtension.lowercased()
+                    guard ext == "html" || ext == "htm" else { continue }
+
+                    let canonical = child.standardizedFileURL.resolvingSymlinksInPath().path
+                    guard !seenCanonicalPaths.contains(canonical) else { continue }
+
+                    let loweredName = name.lowercased()
+                    let parentName = dirURL.lastPathComponent
+                    let loweredParent = parentName.lowercased()
+                    let extractedTitle = readSmallHTMLTitle(at: child)
+                    let loweredTitle = extractedTitle?.lowercased() ?? ""
+
+                    if let matched = matchWorkbenchKeyword(
+                        keywords: cleanedKeywords,
+                        loweredFilename: loweredName,
+                        loweredParent: loweredParent,
+                        loweredTitle: loweredTitle,
+                        relativeDepth: depth + 1
+                    ) {
+                        seenCanonicalPaths.insert(canonical)
+                        let fallbackStem = child.deletingPathExtension().lastPathComponent
+                        let rawDisplayTitle = (extractedTitle?.isEmpty == false ? extractedTitle! : fallbackStem)
+                        let projectName = (dirURL == rootURL) ? rootURL.lastPathComponent : parentName
+                        let displayTitle = (rawDisplayTitle.lowercased() == "index" || rawDisplayTitle.lowercased() == "main")
+                            ? "\(projectName) · \(fallbackStem)"
+                            : rawDisplayTitle
+                        discovered.append(EdgeDiscoveredWorkbench(
+                            title: displayTitle,
+                            filePath: canonical,
+                            projectName: projectName,
+                            matchedKeyword: matched,
+                            modifiedAt: values?.contentModificationDate ?? Date.distantPast
+                        ))
+                    }
+                }
+            }
+        }
+
+        discovered.sort { lhs, rhs in
+            if lhs.modifiedAt != rhs.modifiedAt {
+                return lhs.modifiedAt > rhs.modifiedAt
+            }
+            return lhs.title < rhs.title
+        }
+        return Array(discovered.prefix(clampedLimit))
+    }
+
+    private static func matchWorkbenchKeyword(
+        keywords: [String],
+        loweredFilename: String,
+        loweredParent: String,
+        loweredTitle: String,
+        relativeDepth: Int
+    ) -> String? {
+        for rawKeyword in keywords {
+            let k = rawKeyword.lowercased()
+            if k == "html" || k == ".html" {
+                let commonEntry = loweredFilename == "index.html"
+                    || loweredFilename == "index.htm"
+                    || loweredFilename == "main.html"
+                    || loweredFilename == "idx.html"
+                    || loweredFilename.contains("工作台")
+                    || loweredFilename.contains("workbench")
+                    || loweredFilename.contains("dashboard")
+                    || loweredFilename.contains("app")
+                    || loweredFilename.contains("demo")
+                if commonEntry || relativeDepth <= 2 {
+                    return rawKeyword
+                }
+                continue
+            }
+            if k == "idx" {
+                if loweredFilename == "index.html"
+                    || loweredFilename == "index.htm"
+                    || loweredFilename.contains("idx")
+                    || loweredTitle.contains("idx") {
+                    return rawKeyword
+                }
+                continue
+            }
+            if loweredFilename.contains(k) || loweredParent.contains(k) || loweredTitle.contains(k) {
+                return rawKeyword
+            }
+        }
+        return nil
+    }
+
+    private static func readSmallHTMLTitle(at url: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        let chunk = handle.readData(ofLength: 4096)
+        guard !chunk.isEmpty,
+              let text = String(data: chunk, encoding: .utf8) ?? String(data: chunk, encoding: .isoLatin1) else {
+            return nil
+        }
+        return extractHTMLTitle(from: text)
     }
 }
 

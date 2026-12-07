@@ -249,6 +249,18 @@ public enum EdgeMarketplaceCatalog {
             isOfficial: true
         ),
         EdgeMarketplaceItem(
+            id: "mac-activity-heatmap",
+            name: "Mac 活跃热力图",
+            subtitle: "每日用机时长热力图、连续打卡与 App 耗时分布（纯本地零权限）",
+            version: "1.0.0",
+            author: "EdgeDeck Official",
+            icon: "square.grid.3x3.topleft.filled",
+            category: "system",
+            tags: ["热力图", "活跃时长", "纯本地", "零TCC"],
+            bundledTemplateName: "mac-activity-heatmap",
+            isOfficial: true
+        ),
+        EdgeMarketplaceItem(
             id: "html-workbench-radar",
             name: "HTML 工作台雷达",
             subtitle: "按自定义关键字索引 index.html / main.html 与本地工作台，一键打开或钉入左侧",
