@@ -835,6 +835,17 @@ public struct EdgePluginMarketplaceView: View {
         }
     }
 
+    private var filteredInstalledItems: [EdgeExtensionItem] {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return extensionManager.items }
+        return extensionManager.items.filter { item in
+            let manifest = item.descriptor.manifest
+            return manifest.name.lowercased().contains(query)
+                || (manifest.subtitle?.lowercased().contains(query) ?? false)
+                || item.id.lowercased().contains(query)
+        }
+    }
+
     private var marketCardColumns: [GridItem] {
         [
             GridItem(.flexible(), spacing: 11, alignment: .top),
@@ -844,9 +855,7 @@ public struct EdgePluginMarketplaceView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 11) {
-            headerSection
-
-            segmentedTabBar
+            marketplaceTopCommandBar
 
             if let prompt = pendingTrustPrompt {
                 pendingTrustConfirmationBanner(prompt)
@@ -881,37 +890,112 @@ public struct EdgePluginMarketplaceView: View {
         .onChange(of: extensionManager.revision) { _ in
             ensureSelectedInstalledID()
         }
+        .onChange(of: searchQuery) { nextQuery in
+            if !nextQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               selectedTab == .feeds {
+                selectedTab = .curated
+            }
+        }
     }
 
-    // MARK: - Header & Tabs (Zero Accordions, Zero Nested Bordered Banners)
+    // MARK: - Top Search & Download Command Bar (Zero Accordions, Zero Nested Bordered Banners)
 
-    private var headerSection: some View {
+    private var marketplaceTopCommandBar: some View {
         HStack(alignment: .center, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("插件市场与参数微调")
-                    .font(.system(size: 14, weight: .semibold))
-                    .tracking(-0.2)
-                    .foregroundStyle(tokens.primaryText)
+            HStack(spacing: 4) {
+                ForEach(EdgeMarketplaceTab.allCases) { tab in
+                    let isSelected = selectedTab == tab
+                    let badgeCount: Int? = {
+                        switch tab {
+                        case .curated: return combinedCatalogItems.count
+                        case .installed: return extensionManager.items.count
+                        case .feeds: return preferences.marketplaceFeedURLs.isEmpty ? nil : preferences.marketplaceFeedURLs.count
+                        }
+                    }()
 
-                Text("免编译扩展包 · 代码与配置物理分离 · SHA-256 信任门禁")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(tokens.secondaryText)
-                    .lineLimit(1)
+                    Button {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.92)) {
+                            selectedTab = tab
+                            pendingUninstallID = nil
+                            pendingUninstallRemoveConfig = false
+                        }
+                    } label: {
+                        HStack(spacing: 4.5) {
+                            Image(systemName: tab.symbolName)
+                                .font(.system(size: 10, weight: .semibold))
+                            Text(tab.displayName)
+                                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                                .lineLimit(1)
+                            if let badgeCount {
+                                Text("\(badgeCount)")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .monospacedDigit()
+                                    .opacity(isSelected ? 0.78 : 0.65)
+                            }
+                        }
+                        .foregroundStyle(isSelected ? tokens.activePillText : tokens.secondaryText)
+                        .padding(.horizontal, 9.5)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isSelected ? tokens.activePillFill : tokens.inactivePillFill)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("edgedeck.marketplace.tab.\(tab.rawValue)")
+                }
             }
+            .fixedSize(horizontal: true, vertical: false)
 
-            Spacer(minLength: 6)
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(tokens.tertiaryText)
+
+                TextField("搜索插件、功能或标签…", text: $searchQuery)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11))
+                    .foregroundStyle(tokens.primaryText)
+                    .accessibilityIdentifier("edgedeck.marketplace.search")
+
+                if !searchQuery.isEmpty {
+                    Button {
+                        searchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(tokens.tertiaryText)
+                    }
+                    .buttonStyle(.plain)
+                    .help("清空搜索")
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5.5)
+            .frame(minWidth: 160, maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(tokens.pillFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(tokens.pillBorder, lineWidth: 0.75)
+                    .allowsHitTesting(false)
+            )
 
             Button {
                 promptImportArchive()
             } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: "square.and.arrow.down")
+                    Image(systemName: "arrow.down.circle.fill")
                         .font(.system(size: 10.5, weight: .semibold))
-                    Text("导入 .edgedeckext")
+                    Text("导入安装")
+                        .lineLimit(1)
                 }
             }
             .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
-            .help("预检 Zip-Slip / 符号链接 / 体积上限后导入，默认未信任")
+            .fixedSize(horizontal: true, vertical: false)
+            .help("从本地 .edgedeckext 导入安装（预检 Zip-Slip / 符号链接 / 体积上限）")
             .accessibilityIdentifier("edgedeck.marketplace.import")
 
             Button {
@@ -919,7 +1003,7 @@ public struct EdgePluginMarketplaceView: View {
                     await refreshAllRemoteFeeds()
                 }
             } label: {
-                HStack(spacing: 4) {
+                Group {
                     if isRefreshingFeeds {
                         ProgressView()
                             .controlSize(.mini)
@@ -927,60 +1011,13 @@ public struct EdgePluginMarketplaceView: View {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 10.5, weight: .semibold))
                     }
-                    Text("刷新远程源")
                 }
+                .frame(width: 16, height: 14)
             }
             .buttonStyle(EdgeTextActionButtonStyle())
             .disabled(isRefreshingFeeds)
-            .help("仅手动点击时拉取已配置的 https:// JSON 订阅源，零后台轮询")
+            .help("刷新远程订阅源（仅手动点击时拉取 https:// JSON）")
             .accessibilityIdentifier("edgedeck.marketplace.refreshFeeds")
-        }
-    }
-
-    private var segmentedTabBar: some View {
-        HStack(spacing: 5) {
-            ForEach(EdgeMarketplaceTab.allCases) { tab in
-                let isSelected = selectedTab == tab
-                let badgeCount: Int? = {
-                    switch tab {
-                    case .curated: return combinedCatalogItems.count
-                    case .installed: return extensionManager.items.count
-                    case .feeds: return preferences.marketplaceFeedURLs.isEmpty ? nil : preferences.marketplaceFeedURLs.count
-                    }
-                }()
-
-                Button {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.92)) {
-                        selectedTab = tab
-                        pendingUninstallID = nil
-                        pendingUninstallRemoveConfig = false
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: tab.symbolName)
-                            .font(.system(size: 10.5, weight: .semibold))
-                        Text(tab.displayName)
-                            .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                        if let badgeCount {
-                            Text("\(badgeCount)")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .monospacedDigit()
-                                .opacity(isSelected ? 0.78 : 0.65)
-                        }
-                    }
-                    .foregroundStyle(isSelected ? tokens.activePillText : tokens.secondaryText)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 5.5)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(isSelected ? tokens.activePillFill : tokens.inactivePillFill)
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("edgedeck.marketplace.tab.\(tab.rawValue)")
-            }
-
-            Spacer(minLength: 0)
         }
     }
 
@@ -1081,7 +1118,7 @@ public struct EdgePluginMarketplaceView: View {
 
     private var curatedCatalogSection: some View {
         VStack(alignment: .leading, spacing: 11) {
-            categoryFilterAndSearchBar
+            categoryFilterStrip
 
             if filteredCatalogItems.isEmpty {
                 EdgeGlassCard(cornerRadius: 14, padding: 18) {
@@ -1161,8 +1198,11 @@ public struct EdgePluginMarketplaceView: View {
         }
     }
 
-    private var categoryFilterAndSearchBar: some View {
-        HStack(alignment: .center, spacing: 8) {
+    private var categoryFilterStrip: some View {
+        let uninstalledBundledItems = filteredCatalogItems.filter {
+            extensionManager.item(for: $0.id) == nil && $0.bundledTemplateName != nil
+        }
+        return HStack(alignment: .center, spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 5) {
                     ForEach(EdgeMarketplaceCategory.allCases) { category in
@@ -1201,41 +1241,17 @@ public struct EdgePluginMarketplaceView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(tokens.tertiaryText)
-
-                TextField("搜索小组件或标签…", text: $searchQuery)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11))
-                    .foregroundStyle(tokens.primaryText)
-                    .accessibilityIdentifier("edgedeck.marketplace.search")
-
-                if !searchQuery.isEmpty {
-                    Button {
-                        searchQuery = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(tokens.tertiaryText)
-                    }
-                    .buttonStyle(.plain)
-                    .help("清空搜索")
+            if !uninstalledBundledItems.isEmpty {
+                Button {
+                    installAllBundledItems(uninstalledBundledItems)
+                } label: {
+                    Label("下载全部 (\(uninstalledBundledItems.count))", systemImage: "arrow.down.circle.fill")
                 }
+                .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
+                .fixedSize(horizontal: true, vertical: false)
+                .help("一键下载并安装当前列表内尚未安装的官方小组件")
+                .accessibilityIdentifier("edgedeck.marketplace.installAll")
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5.5)
-            .frame(minWidth: 185, maxWidth: 235)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(tokens.pillFill)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(tokens.pillBorder, lineWidth: 0.75)
-                    .allowsHitTesting(false)
-            )
         }
     }
 
@@ -1250,23 +1266,16 @@ public struct EdgePluginMarketplaceView: View {
         return EdgeGlassCard(cornerRadius: 14, padding: 13, fillHeight: true) {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(alignment: .top, spacing: 10) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        catColor.opacity(tokens.isDark ? 0.25 : 0.15),
-                                        catColor.opacity(tokens.isDark ? 0.10 : 0.06),
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .frame(width: 38, height: 38)
-                        Image(systemName: item.icon)
-                            .font(.system(size: 15.5, weight: .semibold))
-                            .foregroundStyle(catColor)
-                    }
+                    EdgeExtensionLogoView(
+                        extensionID: item.id,
+                        bundledTemplateName: item.bundledTemplateName,
+                        rootURL: installed?.descriptor.rootURL,
+                        logoFileName: installed?.descriptor.manifest.logo,
+                        fallbackSymbol: item.icon,
+                        accentColor: catColor,
+                        size: 42,
+                        framed: true
+                    )
 
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(alignment: .center, spacing: 5) {
@@ -1394,7 +1403,7 @@ public struct EdgePluginMarketplaceView: View {
                             Button {
                                 installBundledItem(item, templateName: templateName)
                             } label: {
-                                Label("一键安装", systemImage: "plus.circle.fill")
+                                Label("下载安装", systemImage: "arrow.down.circle.fill")
                             }
                             .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
                             .accessibilityIdentifier("edgedeck.marketplace.install.\(item.id)")
@@ -1510,10 +1519,26 @@ public struct EdgePluginMarketplaceView: View {
                     .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
                 }
             }
+        } else if filteredInstalledItems.isEmpty {
+            EdgeGlassCard(cornerRadius: 14, padding: 16) {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(tokens.tertiaryText)
+                    Text("没有匹配“\(searchQuery)”的已安装扩展")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(tokens.secondaryText)
+                    Spacer(minLength: 4)
+                    Button("清空搜索") {
+                        searchQuery = ""
+                    }
+                    .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
+                }
+            }
         } else {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    ForEach(extensionManager.items) { item in
+                    ForEach(filteredInstalledItems) { item in
                         let isSelected = resolvedSelectedInstalledItem?.id == item.id
                         let status = resolvedTrustStatus(for: item)
                         Button {
@@ -1525,6 +1550,15 @@ public struct EdgePluginMarketplaceView: View {
                                 Circle()
                                     .fill(trustDotColor(for: status))
                                     .frame(width: 6, height: 6)
+                                EdgeExtensionLogoView(
+                                    extensionID: item.id,
+                                    rootURL: item.descriptor.rootURL,
+                                    logoFileName: item.descriptor.manifest.logo,
+                                    fallbackSymbol: item.descriptor.manifest.icon,
+                                    accentColor: isSelected ? tokens.activePillText : tokens.secondaryText,
+                                    size: 15,
+                                    framed: false
+                                )
                                 Text(item.descriptor.manifest.name)
                                     .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
                                     .lineLimit(1)
@@ -1561,14 +1595,15 @@ public struct EdgePluginMarketplaceView: View {
         return EdgeGlassCard(cornerRadius: 14, padding: 14) {
             VStack(alignment: .leading, spacing: 11) {
                 HStack(alignment: .top, spacing: 10) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(tokens.accent.opacity(tokens.isDark ? 0.22 : 0.13))
-                            .frame(width: 36, height: 36)
-                        Image(systemName: manifest.icon)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(tokens.accent)
-                    }
+                    EdgeExtensionLogoView(
+                        extensionID: item.id,
+                        rootURL: item.descriptor.rootURL,
+                        logoFileName: manifest.logo,
+                        fallbackSymbol: manifest.icon,
+                        accentColor: tokens.accent,
+                        size: 42,
+                        framed: true
+                    )
 
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
@@ -1896,12 +1931,13 @@ public struct EdgePluginMarketplaceView: View {
     // MARK: - Trust Status & Helpers
 
     private var resolvedSelectedInstalledItem: EdgeExtensionItem? {
+        let pool = filteredInstalledItems.isEmpty ? extensionManager.items : filteredInstalledItems
         if let selectedInstalledID,
-           let match = extensionManager.items.first(where: { $0.id == selectedInstalledID }) {
+           let match = pool.first(where: { $0.id == selectedInstalledID }) {
             return match
         }
-        return extensionManager.items.first(where: { !$0.descriptor.manifest.configSchema.isEmpty })
-            ?? extensionManager.items.first
+        return pool.first(where: { !$0.descriptor.manifest.configSchema.isEmpty })
+            ?? pool.first
     }
 
     private func ensureSelectedInstalledID() {
@@ -2056,6 +2092,7 @@ public struct EdgePluginMarketplaceView: View {
                 into: extensionManager.catalog.directoryURL,
                 overwriteExisting: false
             )
+            EdgeExtensionLogoCache.shared.invalidate()
             extensionManager.reload()
             selectedInstalledID = descriptor.id
             let fingerprint = (try? extensionManager.trustStore.fingerprint(for: descriptor).shortSummary) ?? "sha256"
@@ -2068,6 +2105,38 @@ public struct EdgePluginMarketplaceView: View {
             showStatus("已安装「\(descriptor.manifest.name)」，请核验 SHA-256 指纹后启用", tone: "warn")
         } catch {
             showStatus("安装「\(item.name)」失败：\(localizedMarketplaceError(error))", tone: "error")
+        }
+    }
+
+    private func installAllBundledItems(_ items: [EdgeMarketplaceItem]) {
+        lastExportedArchiveURL = nil
+        var installedNames: [String] = []
+        var firstError: Error?
+        var lastDescriptor: EdgeExtensionDescriptor?
+        for item in items {
+            guard let templateName = item.bundledTemplateName else { continue }
+            do {
+                let descriptor = try EdgeMarketplaceCatalog.installBundledTemplate(
+                    named: templateName,
+                    fromSearchRoots: bundledTemplateSearchRoots,
+                    into: extensionManager.catalog.directoryURL,
+                    overwriteExisting: false
+                )
+                installedNames.append(descriptor.manifest.name)
+                lastDescriptor = descriptor
+            } catch {
+                if firstError == nil { firstError = error }
+            }
+        }
+        EdgeExtensionLogoCache.shared.invalidate()
+        extensionManager.reload()
+        if let lastDescriptor {
+            selectedInstalledID = lastDescriptor.id
+        }
+        if !installedNames.isEmpty {
+            showStatus("已下载安装 \(installedNames.count) 项官方插件，请在右侧或「已安装微调」中核验启用", tone: "warn")
+        } else if let firstError {
+            showStatus("批量安装失败：\(localizedMarketplaceError(firstError))", tone: "error")
         }
     }
 

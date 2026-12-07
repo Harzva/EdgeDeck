@@ -415,8 +415,15 @@ public struct EdgeAgentCreatorView: View {
                                     selectedExtensionID = item.id
                                 } label: {
                                     HStack(spacing: 4.5) {
-                                        Image(systemName: item.descriptor.manifest.icon)
-                                            .font(.system(size: 10, weight: .semibold))
+                                        EdgeExtensionLogoView(
+                                            extensionID: item.id,
+                                            rootURL: item.descriptor.rootURL,
+                                            logoFileName: item.descriptor.manifest.logo,
+                                            fallbackSymbol: item.descriptor.manifest.icon,
+                                            accentColor: isSelected ? tokens.activePillText : tokens.secondaryText,
+                                            size: 14,
+                                            framed: false
+                                        )
                                         Text(item.descriptor.manifest.name)
                                             .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
                                             .lineLimit(1)

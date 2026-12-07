@@ -109,6 +109,7 @@ public final class EdgeWorkbenchWindowController: NSWindowController, NSWindowDe
     private var activeWatcher: EdgeFileWatchCoordinator = .shared
     private var activePaths: EdgeAppPaths = .shared
     private var skinCancellable: AnyCancellable?
+    private var sectionCancellable: AnyCancellable?
     private var visualCheckAppearance: NSAppearance?
 
     public init() {
@@ -183,7 +184,7 @@ public final class EdgeWorkbenchWindowController: NSWindowController, NSWindowDe
 
         if let existing = window {
             existing.appearance = targetAppearance
-            existing.title = "EdgeDeck 创意工坊 · \(section.displayName)"
+            existing.title = "EdgeDeck · \(section.displayName)"
             if let hosting = existing.contentViewController as? NSHostingController<AnyView> {
                 hosting.rootView = rootView
             } else {
@@ -201,7 +202,7 @@ public final class EdgeWorkbenchWindowController: NSWindowController, NSWindowDe
             backing: .buffered,
             defer: false
         )
-        createdWindow.title = "EdgeDeck 创意工坊 · \(section.displayName)"
+        createdWindow.title = "EdgeDeck · \(section.displayName)"
         createdWindow.contentMinSize = NSSize(width: 780, height: 520)
         createdWindow.isReleasedWhenClosed = false
         createdWindow.appearance = targetAppearance
@@ -296,6 +297,8 @@ public final class EdgeWorkbenchWindowController: NSWindowController, NSWindowDe
     public func windowWillClose(_ notification: Notification) {
         skinCancellable?.cancel()
         skinCancellable = nil
+        sectionCancellable?.cancel()
+        sectionCancellable = nil
         if let contentView = window?.contentView {
             Self.teardownWebViews(in: contentView)
         }
@@ -339,6 +342,14 @@ public final class EdgeWorkbenchWindowController: NSWindowController, NSWindowDe
                 window.appearance = self.resolvedAppearance(preferences: preferences, activeSkin: resolved)
             }
         }
+        sectionCancellable?.cancel()
+        sectionCancellable = selectionState.$activeSection
+            .sink { [weak self] section in
+                Task { @MainActor in
+                    guard let self, let window = self.window, self.visualCheckAppearance == nil else { return }
+                    window.title = "EdgeDeck · \(section.displayName)"
+                }
+            }
     }
 
     private func resolvedActiveSkin(
@@ -751,9 +762,15 @@ private struct EdgeWorkbenchView: View {
             selection.selectedExtensionID = item.id
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: item.descriptor.manifest.icon)
-                    .frame(width: 18)
-                    .foregroundStyle(isSelected ? Color.white : EdgeChromePalette.accent(for: colorScheme))
+                EdgeExtensionLogoView(
+                    extensionID: item.id,
+                    rootURL: item.descriptor.rootURL,
+                    logoFileName: item.descriptor.manifest.logo,
+                    fallbackSymbol: item.descriptor.manifest.icon,
+                    accentColor: isSelected ? Color.white : EdgeChromePalette.accent(for: colorScheme),
+                    size: 18,
+                    framed: false
+                )
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.descriptor.manifest.name)
                         .font(.system(size: 12.5, weight: .semibold))

@@ -276,4 +276,27 @@ final class EdgeV7CoreTests: XCTestCase {
         XCTAssertEqual(EdgePinBehaviorMode.pushAside.displayName, "固定并排推开（共用一屏）")
         XCTAssertEqual(EdgePinBehaviorMode.allCases.count, 2)
     }
+
+    // MARK: - 6. Manifest Optional Logo Path
+
+    func testManifestDecodesOptionalLogoAndRejectsTraversal() throws {
+        let withLogo = try JSONDecoder().decode(
+            EdgeExtensionManifest.self,
+            from: Data(#"{"id":"demo","name":"Demo","entry":"index.html","logo":"logo.png"}"#.utf8)
+        )
+        XCTAssertEqual(withLogo.logo, "logo.png")
+
+        let omittedLogo = try JSONDecoder().decode(
+            EdgeExtensionManifest.self,
+            from: Data(#"{"id":"demo-plain","name":"Plain","entry":"index.html"}"#.utf8)
+        )
+        XCTAssertNil(omittedLogo.logo)
+
+        let unsafeLogo = try JSONDecoder().decode(
+            EdgeExtensionManifest.self,
+            from: Data(#"{"id":"demo-unsafe","name":"Unsafe","entry":"index.html","logo":"../../etc/passwd"}"#.utf8)
+        )
+        XCTAssertNil(unsafeLogo.logo)
+        XCTAssertNil(EdgeExtensionManifest.sanitizedRelativeLogoPath("/abs/logo.png"))
+    }
 }

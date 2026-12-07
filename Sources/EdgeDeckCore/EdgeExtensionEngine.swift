@@ -134,6 +134,7 @@ public struct EdgeExtensionManifest: Codable, Equatable, Sendable {
     public let version: String
     public let subtitle: String?
     public let icon: String
+    public let logo: String?
     public let order: Int
     public let entry: String
     public let pinTo: [String]
@@ -149,6 +150,7 @@ public struct EdgeExtensionManifest: Codable, Equatable, Sendable {
         version: String = "1.0.0",
         subtitle: String? = nil,
         icon: String = "puzzlepiece.extension",
+        logo: String? = nil,
         order: Int = 100,
         entry: String = "index.html",
         pinTo: [String] = [],
@@ -165,6 +167,7 @@ public struct EdgeExtensionManifest: Codable, Equatable, Sendable {
         self.version = version
         self.subtitle = subtitle
         self.icon = icon
+        self.logo = Self.sanitizedRelativeLogoPath(logo)
         self.order = order
         self.entry = entry
         self.pinTo = pinTo
@@ -185,6 +188,8 @@ public struct EdgeExtensionManifest: Codable, Equatable, Sendable {
         case subtitle
         case description
         case icon
+        case logo
+        case logoPath = "logo_path"
         case order
         case entry
         case webEntry = "web_entry"
@@ -222,6 +227,9 @@ public struct EdgeExtensionManifest: Codable, Equatable, Sendable {
         subtitle = try values.decodeIfPresent(String.self, forKey: .subtitle)
             ?? values.decodeIfPresent(String.self, forKey: .description)
         icon = try values.decodeIfPresent(String.self, forKey: .icon) ?? "puzzlepiece.extension"
+        let rawLogo = try values.decodeIfPresent(String.self, forKey: .logo)
+            ?? values.decodeIfPresent(String.self, forKey: .logoPath)
+        logo = Self.sanitizedRelativeLogoPath(rawLogo)
         order = try values.decodeIfPresent(Int.self, forKey: .order) ?? 100
         entry = try values.decodeIfPresent(String.self, forKey: .entry)
             ?? values.decodeIfPresent(String.self, forKey: .webEntry)
@@ -270,6 +278,7 @@ public struct EdgeExtensionManifest: Codable, Equatable, Sendable {
         try values.encode(version, forKey: .version)
         try values.encodeIfPresent(subtitle, forKey: .subtitle)
         if icon != "puzzlepiece.extension" { try values.encode(icon, forKey: .icon) }
+        try values.encodeIfPresent(logo, forKey: .logo)
         if order != 100 { try values.encode(order, forKey: .order) }
         try values.encode(entry, forKey: .entry)
         if !pinTo.isEmpty { try values.encode(pinTo, forKey: .pinTo) }
@@ -278,6 +287,19 @@ public struct EdgeExtensionManifest: Codable, Equatable, Sendable {
         if !hasWorkbench { try values.encode(hasWorkbench, forKey: .hasWorkbench) }
         try values.encode(actions, forKey: .actions)
         if !configSchema.isEmpty { try values.encode(configSchema, forKey: .configSchema) }
+    }
+
+    public static func sanitizedRelativeLogoPath(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              !trimmed.hasPrefix("/") else {
+            return nil
+        }
+        let segments = trimmed.split(separator: "/", omittingEmptySubsequences: false)
+        guard !segments.contains("..") else {
+            return nil
+        }
+        return trimmed
     }
 
     public static func isSafeIdentifier(_ id: String) -> Bool {

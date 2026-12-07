@@ -432,6 +432,16 @@ public struct EdgeDrawerView: View {
         let pref = preferences.widgetFocusPreference(for: entry.id)
         let expanded = pref.expandPolicy == .pinnedOpen || focusCoordinator.forcedHoverID == entry.id
         let headerMeta = focusHeaderMetadata(for: entry)
+        let resolvedLogoImage: NSImage? = {
+            if case let .extensionItem(item) = entry {
+                return EdgeExtensionLogoCache.shared.image(
+                    extensionID: item.id,
+                    rootURL: item.descriptor.rootURL,
+                    logoFileName: item.descriptor.manifest.logo
+                )
+            }
+            return nil
+        }()
         let canMoveUp = preferences.canMoveWidget(entry.id, delta: -1, allIDs: orderedIDs)
         let canMoveDown = preferences.canMoveWidget(entry.id, delta: 1, allIDs: orderedIDs)
         let isDropTarget = dropTargetWidgetID == entry.id && draggingWidgetID != entry.id
@@ -440,6 +450,7 @@ public struct EdgeDrawerView: View {
         return EdgeFocusWidgetRow(
             widgetID: entry.id,
             symbol: headerMeta.symbol,
+            logoImage: resolvedLogoImage,
             title: headerMeta.title,
             metricText: headerMeta.metricText,
             metricTone: headerMeta.metricTone,

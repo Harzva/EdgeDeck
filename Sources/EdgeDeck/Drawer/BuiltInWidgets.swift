@@ -1425,10 +1425,15 @@ public struct ExtensionCardItemView: View {
         VStack(alignment: .leading, spacing: compact ? 6 : 7) {
             if showHeader {
                 HStack(spacing: 6) {
-                    Text(Image(systemName: manifest.icon))
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(tokens.accent)
-                        .frame(width: 16)
+                    EdgeExtensionLogoView(
+                        extensionID: item.id,
+                        rootURL: item.descriptor.rootURL,
+                        logoFileName: manifest.logo,
+                        fallbackSymbol: manifest.icon,
+                        accentColor: tokens.accent,
+                        size: 18,
+                        framed: false
+                    )
 
                     Text(manifest.name)
                         .font(.system(size: 12, weight: .semibold))

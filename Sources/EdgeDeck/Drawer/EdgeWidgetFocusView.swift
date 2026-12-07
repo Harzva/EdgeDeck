@@ -189,6 +189,7 @@ public struct EdgeFocusWidgetRow<ExpandedContent: View>: View {
 
     public let widgetID: String
     public let symbol: String
+    public let logoImage: NSImage?
     public let title: String
     public let metricText: String
     public let metricTone: String?
@@ -211,6 +212,7 @@ public struct EdgeFocusWidgetRow<ExpandedContent: View>: View {
     public init(
         widgetID: String,
         symbol: String,
+        logoImage: NSImage? = nil,
         title: String,
         metricText: String,
         metricTone: String? = nil,
@@ -230,6 +232,7 @@ public struct EdgeFocusWidgetRow<ExpandedContent: View>: View {
     ) {
         self.widgetID = widgetID
         self.symbol = symbol
+        self.logoImage = logoImage
         self.title = title
         self.metricText = metricText
         self.metricTone = metricTone
@@ -335,10 +338,18 @@ public struct EdgeFocusWidgetRow<ExpandedContent: View>: View {
                         .foregroundStyle(tokens.secondaryText.opacity(isHeaderHovered ? 0.85 : 0.32))
                         .frame(width: 11, height: 14)
 
-                    Image(systemName: symbol)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(tokens.accent)
-                        .frame(width: 14, height: 14)
+                    if let logoImage {
+                        Image(nsImage: logoImage)
+                            .interpolation(.high)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 17, height: 17)
+                    } else {
+                        Image(systemName: symbol)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(tokens.accent)
+                            .frame(width: 14, height: 14)
+                    }
 
                     Text(title)
                         .font(.system(size: 12, weight: isExpanded ? .semibold : .medium))

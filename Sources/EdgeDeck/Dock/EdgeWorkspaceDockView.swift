@@ -523,12 +523,21 @@ public struct EdgeWorkspaceDockView: View {
                 .buttonStyle(EdgeTextActionButtonStyle())
             } else if let onOpenHub {
                 Button {
+                    onOpenHub(.marketplace)
+                } label: {
+                    Text(Image(systemName: "square.grid.2x2"))
+                }
+                .buttonStyle(EdgeIconButtonStyle(size: 24))
+                .help("打开插件市场（直接搜索与下载插件）")
+                .accessibilityIdentifier("edgedeck.dock.openMarketplace")
+
+                Button {
                     onOpenHub(.skins)
                 } label: {
                     Text(Image(systemName: "paintpalette"))
                 }
                 .buttonStyle(EdgeIconButtonStyle(size: 24))
-                .help("打开皮肤市场 / 插件市场 / Agent 创意工坊")
+                .help("打开皮肤市场与毒液设置")
             }
 
             Button {

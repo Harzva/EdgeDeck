@@ -2002,6 +2002,59 @@ private struct EdgeMenuBarPopoverView: View {
 
     private var primaryActionsSection: some View {
         VStack(spacing: 4) {
+            HStack(spacing: 6) {
+                Button {
+                    coordinator.openHub(section: .marketplace, marketplaceTab: .curated)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "square.grid.2x2")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text("插件市场")
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                        Text("\(EdgeMarketplaceCatalog.curatedItems.count)")
+                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Capsule(style: .continuous).fill(accent.opacity(0.16)))
+                    }
+                    .foregroundStyle(accent)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6.5)
+                    .padding(.horizontal, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(accent.opacity(0.14))
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("打开插件市场，直接搜索与下载官方和远程插件")
+                .accessibilityIdentifier("edgedeck.menubar.openMarketplace")
+
+                Button {
+                    coordinator.openSearch()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 11.5, weight: .medium))
+                        Text("全局快搜")
+                            .font(.system(size: 12, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6.5)
+                    .padding(.horizontal, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.primary.opacity(0.06))
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("全局快搜 (\(preferences.searchShortcut == .disabled ? "⌃⌥Space" : preferences.searchShortcut.displayName))")
+            }
+            .padding(.bottom, 2)
+
             let leftOpen = coordinator.isDrawerVisible(on: .left)
             let leftCount = pinnedStore.items(for: .left).count
             menuRowButton(
@@ -2022,27 +2075,11 @@ private struct EdgeMenuBarPopoverView: View {
             }
 
             menuRowButton(
-                title: "全局快搜",
-                symbol: "magnifyingglass",
-                trailingText: preferences.searchShortcut == .disabled ? "⌃⌥Space" : preferences.searchShortcut.displayName
-            ) {
-                coordinator.openSearch()
-            }
-
-            menuRowButton(
                 title: "左侧截图暂存架",
                 symbol: "photo.on.rectangle.angled",
                 trailingText: nil
             ) {
                 coordinator.openScreenshotShelf()
-            }
-
-            menuRowButton(
-                title: "插件市场与参数微调",
-                symbol: "square.grid.2x2",
-                trailingText: "\(extensionManager.items.count) 扩展"
-            ) {
-                coordinator.openHub(section: .marketplace, marketplaceTab: .curated)
             }
 
             menuRowButton(
