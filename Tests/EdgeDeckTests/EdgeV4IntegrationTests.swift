@@ -48,14 +48,21 @@ final class EdgeV4IntegrationTests: XCTestCase {
         XCTAssertTrue(coordinator.isExpanded(id: "systemPulse", preference: prefs["systemPulse"]!))
         XCTAssertFalse(coordinator.isExpanded(id: "quickCapture", preference: prefs["quickCapture"]!))
 
+        func waitUntil(_ condition: () -> Bool) async {
+            for _ in 0..<50 {
+                if condition() { return }
+                try? await Task.sleep(nanoseconds: 20_000_000)
+            }
+        }
+
         // Hover quickCapture -> dwell fires -> expands quickCapture
         coordinator.pointerEnteredWidget(id: "quickCapture", orderedIDs: ordered, preferences: prefs)
-        try await Task.sleep(nanoseconds: 45_000_000)
+        await waitUntil { coordinator.isExpanded(id: "quickCapture", preference: prefs["quickCapture"]!) }
         XCTAssertTrue(coordinator.isExpanded(id: "quickCapture", preference: prefs["quickCapture"]!))
 
         // Move downward to ext:mac-task-manager -> quickCapture latches above (Δy == 0pt)
         coordinator.pointerEnteredWidget(id: "ext:mac-task-manager", orderedIDs: ordered, preferences: prefs)
-        try await Task.sleep(nanoseconds: 45_000_000)
+        await waitUntil { coordinator.isExpanded(id: "ext:mac-task-manager", preference: prefs["ext:mac-task-manager"]!) }
         XCTAssertTrue(coordinator.isExpanded(id: "ext:mac-task-manager", preference: prefs["ext:mac-task-manager"]!))
         XCTAssertTrue(coordinator.isExpanded(id: "quickCapture", preference: prefs["quickCapture"]!))
         XCTAssertTrue(coordinator.stateMachine.latchedAboveIDs.contains("quickCapture"))

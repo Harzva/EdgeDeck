@@ -254,9 +254,11 @@ final class EdgeV31IntegrationTests: XCTestCase {
         let webItem = try pinnedStore.pin(urlString: "http://127.0.0.1:8080/dashboard", title: "本地控制台", side: .left)
         let snippetA = try XCTUnwrap(pinnedStore.pinTextSnippet("echo A", title: "片段 A", side: .left))
         let snippetB = try XCTUnwrap(pinnedStore.pinTextSnippet("echo B", title: "片段 B", side: .left))
+        let fakeClaudeURL = tempRoot.appendingPathComponent("Claude.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: fakeClaudeURL, withIntermediateDirectories: true)
         let fakeAIApp = EdgeDiscoveredAIApp(
             name: "Claude",
-            appPath: "/Applications/Claude.app",
+            appPath: fakeClaudeURL.path,
             bundleIdentifier: "com.anthropic.claudefordesktop",
             categoryLabel: "AI 桌面"
         )
