@@ -44,7 +44,7 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         "cliLabel": "AGY CLI",
         "apps": [("antigravity", "Antigravity", "Antigravity.app"), ("gemini", "Gemini", "Gemini.app")],
         "markers": (".gemini", ".agy", ".antigravity"),
-        "roots": (".gemini-accounts", ".agy-accounts"),
+        "roots": (".gemini-accounts", ".agy-accounts", ".antigravity-accounts"),
     },
     "codex": {
         "name": "Codex",

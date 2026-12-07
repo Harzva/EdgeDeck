@@ -328,7 +328,8 @@ public extension EdgeDrawerController {
         expandedWidth: CGFloat? = nil,
         waitMilliseconds: Int = 2000,
         initialRailMode: EdgeWorkspaceRailInitialMode = .list,
-        publicAIOnly: Bool = false
+        publicAIOnly: Bool = false,
+        onOpenHub: (@MainActor (EdgeHubSection) -> Void)? = nil
     ) async {
         if let skinStore {
             self.skinStore = skinStore
@@ -387,7 +388,8 @@ public extension EdgeDrawerController {
             preferences: preferences,
             extensionManager: extensionManager,
             onOpenSearch: {},
-            onOpenWorkbench: { _ in }
+            onOpenWorkbench: { _ in },
+            onOpenHub: onOpenHub
         )
 
         let canvasSize = EdgeDrawerSnapshotRenderer.visualCheckCanvasSize(side: side, bodyWidth: bodyWidth)

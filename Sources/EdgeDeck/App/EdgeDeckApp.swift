@@ -1630,7 +1630,8 @@ final class EdgeDeckCoordinator: ObservableObject {
                     expandedWidth: EdgeDeckLaunchArguments.requestedWidth(arguments),
                     waitMilliseconds: waitMs,
                     initialRailMode: railMode,
-                    publicAIOnly: EdgeDeckLaunchArguments.isPublicAIOnly(arguments)
+                    publicAIOnly: EdgeDeckLaunchArguments.isPublicAIOnly(arguments),
+                    onOpenHub: { _ in }
                 )
             } else if wantDrawer {
                 snapshotDrawer.presentForVisualCheck(

@@ -13,13 +13,13 @@ public enum EdgeScreenshotError: Error, Equatable, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .clipboardConcealed:
-            return "Skipped clipboard capture because content is marked concealed or transient"
+            return "已跳过受保护或临时剪贴板内容"
         case .clipboardNoImage:
-            return "Clipboard does not contain an image"
+            return "剪贴板当前没有图片"
         case let .invalidOrIncompleteImage(path):
-            return "File is not a complete readable image: \(path)"
+            return "文件不是完整可读的图片：\(path)"
         case let .tccProtectedWithoutAuthorization(path):
-            return "Directory requires explicit user authorization: \(path)"
+            return "访问该目录需要手动授权：\(path)"
         case let .io(message):
             return message
         }
@@ -368,6 +368,14 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         lastErrorMessage = nil
         lastStatusMessage = "已关联截图目录：\(standardized.lastPathComponent)"
         refreshNow()
+    }
+
+    public func clearErrorMessage() {
+        lastErrorMessage = nil
+    }
+
+    public func clearStatusMessage() {
+        lastStatusMessage = nil
     }
 
     public func clearAuthorizedFolder() {

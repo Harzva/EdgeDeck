@@ -2,23 +2,39 @@
   "schemaVersion": 2,
   "id": "github-repo-radar",
   "name": "GitHub 仓库雷达",
-  "subtitle": "扫描工程 Git 仓库分支、变更状态、最近提交与一键直达 GitHub（零 TCC）",
-  "version": "1.0.0",
+  "subtitle": "借鉴 RepoAtlas：通过 gh CLI 发现 GitHub 云端与本地仓库、漂移状态、上下文标签与实时 Issues/PR",
+  "version": "2.0.0",
   "icon": "chevron.left.forwardslash.chevron.right",
   "order": 14,
   "entry": "workbench/index.html",
   "pinTo": ["drawer"],
   "statusAction": "status",
   "hasWorkbench": true,
-  "quickActionIDs": ["refresh"],
+  "quickActionIDs": ["refresh", "auth_status"],
   "configSchema": [
+    {
+      "key": "ghAccounts",
+      "type": "string",
+      "title": "GitHub 账号列表（留空自动读取当前 gh 登录账号）",
+      "description": "多账号用逗号或换行分隔；留空时自动通过 gh auth status 读取当前已登录账号与仓库",
+      "defaultValue": "",
+      "maxLength": 256
+    },
     {
       "key": "scanDirectories",
       "type": "string",
-      "title": "扫描目录（逗号或换行分隔）",
-      "description": "默认仅扫描安全非受保护开发目录；除非显式填写，否则跳过桌面/文稿/下载",
-      "defaultValue": "~/Projects,~/Developer",
+      "title": "额外本地扫描目录（逗号或换行分隔）",
+      "description": "留空自动探测安全非受保护开发目录（跳过桌面/文稿/下载）；也可指定自定义本地仓库目录",
+      "defaultValue": "",
       "maxLength": 512
+    },
+    {
+      "key": "ghPath",
+      "type": "string",
+      "title": "自定义 gh CLI 路径（可选）",
+      "description": "留空自动探测 PATH、~/.local/bin 与 Homebrew 下的 gh 可执行文件",
+      "defaultValue": "",
+      "maxLength": 256
     },
     {
       "key": "maxDepth",
@@ -34,40 +50,70 @@
       "key": "maxRepos",
       "type": "number",
       "title": "最多展示仓库数",
-      "description": "单次扫描最多返回的 Git 仓库数量上限（5–80）",
-      "defaultValue": 30,
-      "min": 5,
-      "max": 80,
-      "step": 5
+      "description": "单次整合展示的 GitHub 与本地仓库数量上限（10–100）",
+      "defaultValue": 40,
+      "min": 10,
+      "max": 100,
+      "step": 10
     }
   ],
   "actions": [
     {
       "id": "status",
-      "title": "扫描本地 Git 仓库状态",
+      "title": "扫描云端与本地仓库图谱",
       "icon": "chevron.left.forwardslash.chevron.right",
       "path": "repo_radar.py",
       "args": ["status"],
       "readOnly": true,
       "allowURLTrigger": false,
-      "timeoutSeconds": 8
+      "timeoutSeconds": 12
     },
     {
       "id": "refresh",
-      "title": "刷新 Git 仓库雷达",
+      "title": "刷新 GitHub 仓库雷达",
       "icon": "arrow.clockwise",
       "path": "repo_radar.py",
       "args": ["status"],
       "readOnly": true,
       "allowURLTrigger": false,
-      "timeoutSeconds": 8
+      "timeoutSeconds": 12
     },
     {
       "id": "workbench",
-      "title": "加载仓库工作台详情",
+      "title": "加载 RepoAtlas 仓库工作台详情",
       "icon": "list.bullet.rectangle",
       "path": "repo_radar.py",
       "args": ["status", "--mode", "workbench"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 15
+    },
+    {
+      "id": "auth_status",
+      "title": "检查 gh 登录状态",
+      "icon": "person.crop.circle.badge.checkmark",
+      "path": "repo_radar.py",
+      "args": ["auth_status"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 6
+    },
+    {
+      "id": "gh_login",
+      "title": "终端引导登录 gh CLI",
+      "icon": "terminal",
+      "path": "repo_radar.py",
+      "args": ["gh_login"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 8
+    },
+    {
+      "id": "repo_details",
+      "title": "获取仓库 Issues / PR / 发布详情",
+      "icon": "doc.text.magnifyingglass",
+      "path": "repo_radar.py",
+      "args": ["repo_details"],
       "readOnly": true,
       "allowURLTrigger": false,
       "timeoutSeconds": 10

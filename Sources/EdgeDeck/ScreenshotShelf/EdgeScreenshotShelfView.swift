@@ -536,12 +536,17 @@ public struct EdgeScreenshotShelfView: View {
 
             Button {
                 feedbackText = nil
+                store.clearErrorMessage()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(tokens.tertiaryText)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .help("关闭提示")
+            .accessibilityIdentifier("edgedeck.screenshots.feedback.dismiss")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6.5)

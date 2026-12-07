@@ -320,6 +320,7 @@ public struct EdgeWorkspaceDockView: View {
             } else if railMode == .settings {
                 _ = memoryRegistry.refreshSnapshot()
             }
+            refreshMultiHomeCardIfNeeded()
             serviceHealthMonitor.refresh(items: sortedSideItems)
         }
         .onChange(of: railMode) { mode in
@@ -869,29 +870,111 @@ public struct EdgeWorkspaceDockView: View {
         }
     }
 
+    private var showMultiHomeSectionInCurrentTab: Bool {
+        guard extensionManager.item(for: EdgeWorkspaceDockMultiHomeSection.extensionID) != nil else {
+            return false
+        }
+        return selectedTab == .pinned(.all) || selectedTab == .pinned(.apps)
+    }
+
+    @ViewBuilder
+    private var multiHomeDockSectionView: some View {
+        EdgeWorkspaceDockMultiHomeSection(
+            extensionManager: extensionManager,
+            searchQuery: searchText,
+            onInvokeAction: { actionID, params in
+                Task { @MainActor in
+                    do {
+                        let payload: [String: Any] = params
+                        let result = try await extensionManager.invoke(
+                            extensionID: EdgeWorkspaceDockMultiHomeSection.extensionID,
+                            actionID: actionID,
+                            params: payload
+                        )
+                        if let dict = result as? [String: Any],
+                           let msg = dict["message"] as? String, !msg.isEmpty {
+                            flashStatus(msg)
+                        } else if let dict = result as? [String: Any],
+                                  let err = dict["error"] as? String, !err.isEmpty {
+                            flashStatus(err)
+                        }
+                    } catch {
+                        flashStatus("执行失败：\(error.localizedDescription)")
+                    }
+                }
+            },
+            onRefresh: {
+                Task { @MainActor in
+                    await extensionManager.refreshCard(extensionID: EdgeWorkspaceDockMultiHomeSection.extensionID)
+                }
+            },
+            onManageHomes: {
+                if let onOpenHub {
+                    onOpenHub(.marketplace)
+                } else {
+                    EdgeWorkbenchWindowController.shared.show(
+                        extensionManager: extensionManager,
+                        preferences: preferences,
+                        skinStore: skinStore,
+                        selectedExtensionID: EdgeWorkspaceDockMultiHomeSection.extensionID,
+                        section: .marketplace,
+                        marketplaceTab: .installed
+                    )
+                }
+            },
+            onTrustExtension: {
+                extensionManager.trust(EdgeWorkspaceDockMultiHomeSection.extensionID)
+                Task { @MainActor in
+                    await extensionManager.refreshCard(extensionID: EdgeWorkspaceDockMultiHomeSection.extensionID)
+                }
+            }
+        )
+    }
+
+    private func refreshMultiHomeCardIfNeeded() {
+        guard let ext = extensionManager.item(for: EdgeWorkspaceDockMultiHomeSection.extensionID),
+              ext.isTrusted,
+              ext.cardSnapshot == nil,
+              !ext.isRefreshingCard else {
+            return
+        }
+        Task { @MainActor in
+            await extensionManager.refreshCard(extensionID: EdgeWorkspaceDockMultiHomeSection.extensionID)
+        }
+    }
+
     private var pinnedListScrollView: some View {
         let isGridMode = preferences.pinnedLayoutMode == .grid
         return ScrollView(.vertical, showsIndicators: false) {
             if preferences.pinnedGroupedView {
                 let sections = groupedSections
-                if sections.isEmpty {
+                if sections.isEmpty && !showMultiHomeSectionInCurrentTab {
                     emptyRailState
                         .padding(.horizontal, 14)
                         .padding(.vertical, 16)
                 } else {
                     LazyVStack(alignment: .leading, spacing: isGridMode ? 12 : 10) {
-                        ForEach(sections, id: \.group) { section in
-                            VStack(alignment: .leading, spacing: isGridMode ? 6 : 3) {
-                                EdgePinnedGroupHeader(group: section.group, count: section.items.count)
-                                if isGridMode {
-                                    LazyVGrid(columns: Self.gridColumns, spacing: 7) {
-                                        ForEach(section.items) { item in
-                                            pinnedGridTileView(for: item)
+                        if showMultiHomeSectionInCurrentTab {
+                            multiHomeDockSectionView
+                        }
+                        if sections.isEmpty {
+                            emptyRailState
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 6)
+                        } else {
+                            ForEach(sections, id: \.group) { section in
+                                VStack(alignment: .leading, spacing: isGridMode ? 6 : 3) {
+                                    EdgePinnedGroupHeader(group: section.group, count: section.items.count)
+                                    if isGridMode {
+                                        LazyVGrid(columns: Self.gridColumns, spacing: 7) {
+                                            ForEach(section.items) { item in
+                                                pinnedGridTileView(for: item)
+                                            }
                                         }
-                                    }
-                                } else {
-                                    ForEach(section.items) { item in
-                                        pinnedRowView(for: item, isGrouped: true)
+                                    } else {
+                                        ForEach(section.items) { item in
+                                            pinnedRowView(for: item, isGrouped: true)
+                                        }
                                     }
                                 }
                             }
@@ -903,23 +986,44 @@ public struct EdgeWorkspaceDockView: View {
                 }
             } else {
                 let flatItems = filteredFlatItems
-                if flatItems.isEmpty {
+                if flatItems.isEmpty && !showMultiHomeSectionInCurrentTab {
                     emptyRailState
                         .padding(.horizontal, 14)
                         .padding(.vertical, 16)
                 } else if isGridMode {
-                    LazyVGrid(columns: Self.gridColumns, spacing: 7) {
-                        ForEach(flatItems) { item in
-                            pinnedGridTileView(for: item)
+                    VStack(alignment: .leading, spacing: 10) {
+                        if showMultiHomeSectionInCurrentTab {
+                            multiHomeDockSectionView
+                        }
+                        if flatItems.isEmpty {
+                            emptyRailState
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 6)
+                        } else {
+                            LazyVGrid(columns: Self.gridColumns, spacing: 7) {
+                                ForEach(flatItems) { item in
+                                    pinnedGridTileView(for: item)
+                                }
+                            }
                         }
                     }
                     .padding(.horizontal, 10)
                     .padding(.top, 2)
                     .padding(.bottom, 22)
                 } else {
-                    LazyVStack(spacing: 3) {
-                        ForEach(flatItems) { item in
-                            pinnedRowView(for: item, isGrouped: false)
+                    LazyVStack(alignment: .leading, spacing: 3) {
+                        if showMultiHomeSectionInCurrentTab {
+                            multiHomeDockSectionView
+                                .padding(.bottom, 4)
+                        }
+                        if flatItems.isEmpty {
+                            emptyRailState
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 6)
+                        } else {
+                            ForEach(flatItems) { item in
+                                pinnedRowView(for: item, isGrouped: false)
+                            }
                         }
                     }
                     .padding(.horizontal, 10)

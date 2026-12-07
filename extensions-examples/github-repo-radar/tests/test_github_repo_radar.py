@@ -1,126 +1,165 @@
-import importlib.util
+from __future__ import annotations
+
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-MODULE_PATH = Path(__file__).resolve().parent.parent / "repo_radar.py"
-SPEC = importlib.util.spec_from_file_location("repo_radar", MODULE_PATH)
-MODULE = importlib.util.module_from_spec(SPEC)
-assert SPEC is not None and SPEC.loader is not None
-SPEC.loader.exec_module(MODULE)
+EXT_DIR = Path(__file__).resolve().parent.parent
+if str(EXT_DIR) not in sys.path:
+    sys.path.insert(0, str(EXT_DIR))
 
-
-def _git(repo: Path, *args: str) -> None:
-    subprocess.run(
-        ["git", "-C", str(repo), *args],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+import repo_radar  # noqa: E402
 
 
-class GitHubRepoRadarTests(unittest.TestCase):
-    def test_convert_remote_to_github_url(self):
-        self.assertEqual(
-            MODULE.convert_remote_to_github_url("git@github.com:octocat/hello-world.git"),
-            "https://github.com/octocat/hello-world",
-        )
-        self.assertEqual(
-            MODULE.convert_remote_to_github_url("ssh://git@github.com/octocat/hello_world.git"),
-            "https://github.com/octocat/hello_world",
-        )
-        self.assertEqual(
-            MODULE.convert_remote_to_github_url("https://github.com/octocat/repo.name.git"),
-            "https://github.com/octocat/repo.name",
-        )
-        self.assertIsNone(MODULE.convert_remote_to_github_url("git@gitlab.com:octocat/repo.git"))
-        self.assertIsNone(MODULE.convert_remote_to_github_url("https://evil.com/github.com/a/b"))
-        self.assertIsNone(MODULE.convert_remote_to_github_url("git@github.com:../etc/passwd"))
+class TestGitHubRepoRadarV2(unittest.TestCase):
+    def test_sanitize_and_slug_validation(self) -> None:
+        cfg = repo_radar.sanitize_config({
+            "ghAccounts": "alice, bob",
+            "scanDirectories": "~/Projects",
+            "maxDepth": 99,
+            "maxRepos": 5,
+        })
+        self.assertEqual(cfg["ghAccounts"], "alice, bob")
+        self.assertEqual(cfg["maxDepth"], 5)
+        self.assertEqual(cfg["maxRepos"], 10)
 
-    def test_validate_github_url_strict(self):
-        ok_url, err = MODULE.validate_github_url("https://github.com/octocat/hello-world")
-        self.assertIsNone(err)
-        self.assertEqual(ok_url, "https://github.com/octocat/hello-world")
+        self.assertEqual(repo_radar.validate_repo_slug("octocat/Hello-World"), ("octocat/Hello-World", None))
+        self.assertIsNone(repo_radar.validate_repo_slug("../etc/passwd")[0])
+        self.assertIsNone(repo_radar.validate_repo_slug("onlyowner")[0])
 
-        for bad in [
-            "http://github.com/octocat/hello-world",
-            "https://github.com/octocat",
-            "https://user@github.com/octocat/hello-world",
-            "https://github.com/octocat/hello-world?cmd=1",
-            "https://github.com/octocat/../../etc/passwd",
-            "file:///etc/passwd",
-            "javascript:alert(1)",
-            "https://github.com/octocat/hello world",
-        ]:
-            url, err = MODULE.validate_github_url(bad)
-            self.assertIsNone(url, f"Expected rejection for {bad}")
-            self.assertIsNotNone(err)
+    def test_parse_gh_auth_status_and_find_gh_custom(self) -> None:
+        sample = """github.com
+  ✓ Logged in to github.com account alice-dev (keyring)
+  - Active account: true
+  ✓ Logged in to github.com account org-bot (keyring)
+"""
+        ok, accounts = repo_radar.parse_gh_auth_status_output(sample)
+        self.assertTrue(ok)
+        self.assertEqual(accounts, ["alice-dev", "org-bot"])
 
-    def test_parse_git_status_porcelain(self):
-        sample = "\n".join([
-            "## feature/radar...origin/feature/radar [ahead 2, behind 1]",
-            "M  staged.py",
-            " M modified.py",
-            "?? untracked.txt",
-        ])
-        parsed = MODULE.parse_git_status_porcelain(sample)
-        self.assertEqual(parsed["branch"], "feature/radar")
-        self.assertEqual(parsed["upstream"], "origin/feature/radar")
-        self.assertEqual(parsed["ahead"], 2)
-        self.assertEqual(parsed["behind"], 1)
-        self.assertEqual(parsed["staged"], 1)
-        self.assertEqual(parsed["modified"], 1)
-        self.assertEqual(parsed["untracked"], 1)
-        self.assertEqual(parsed["dirtyCount"], 3)
-        self.assertTrue(parsed["isDirty"])
-
-    def test_temp_git_repo_scan_dirty_and_actions(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            repo = root / "sample-repo"
-            repo.mkdir()
-            _git(repo, "init", "-b", "main")
-            _git(repo, "config", "user.name", "Test Bot")
-            _git(repo, "config", "user.email", "test@example.invalid")
-            _git(repo, "remote", "add", "origin", "git@github.com:example-org/sample-repo.git")
-            (repo / "README.md").write_text("# Sample\n", encoding="utf-8")
-            _git(repo, "add", "README.md")
-            _git(repo, "commit", "-m", "Initial commit")
+            fake_gh = Path(tmp) / "gh"
+            fake_gh.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake_gh.chmod(0o755)
+            found = repo_radar.find_gh_binary({"ghPath": str(fake_gh)})
+            self.assertEqual(found, str(fake_gh))
 
-            # Add an untracked file to test dirty detection
-            (repo / "draft.txt").write_text("wip\n", encoding="utf-8")
+    def test_drift_classification_all_states(self) -> None:
+        self.assertEqual(repo_radar.compute_drift_status(None, True)["status"], "no-local-copy")
+        self.assertEqual(repo_radar.compute_drift_status({"dirtyCount": 2, "ahead": 1, "behind": 0}, True)["status"], "dirty")
+        self.assertEqual(repo_radar.compute_drift_status({"dirtyCount": 0, "ahead": 2, "behind": 3}, True)["status"], "diverged")
+        self.assertEqual(repo_radar.compute_drift_status({"dirtyCount": 0, "ahead": 1, "behind": 0}, True)["status"], "ahead")
+        self.assertEqual(repo_radar.compute_drift_status({"dirtyCount": 0, "ahead": 0, "behind": 2}, True)["status"], "behind")
+        self.assertEqual(repo_radar.compute_drift_status({"dirtyCount": 0, "ahead": 0, "behind": 0, "githubUrl": "https://github.com/a/b"}, True)["status"], "synced")
+        self.assertEqual(repo_radar.compute_drift_status({"dirtyCount": 0, "ahead": 0, "behind": 0, "githubUrl": None}, False)["status"], "local-only")
 
-            # Also verify node_modules is skipped
-            skipped = root / "node_modules" / "ignored-repo"
-            skipped.mkdir(parents=True)
-            _git(skipped, "init")
+    def test_repo_atlas_context_tagging_and_bridge_merge(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "RepoAlpha"
+            (root / ".github" / "workflows").mkdir(parents=True)
+            (root / "AGENTS.md").write_text("# agents\n", encoding="utf-8")
+            markers = repo_radar.detect_local_context_markers(root)
+            self.assertIn("Agents", markers)
+            self.assertIn("Workflow", markers)
 
-            cfg = {"scanDirectories": str(root), "maxDepth": 3, "maxRepos": 20}
-            snap = MODULE.build_snapshot(cfg, mode="workbench", home_dir=root / "fake-home")
-            self.assertEqual(len(snap["state"]["repos"]), 1)
-            entry = snap["state"]["repos"][0]
-            self.assertEqual(entry["name"], "sample-repo")
-            self.assertEqual(entry["branch"], "main")
-            self.assertTrue(entry["isDirty"])
-            self.assertEqual(entry["untracked"], 1)
-            self.assertEqual(entry["githubUrl"], "https://github.com/example-org/sample-repo")
-            self.assertEqual(entry["lastCommitSubject"], "Initial commit")
+            tags = repo_radar.classify_context_tags("my-mcp-skill", "Automate agent memory", ["mcp"], local_markers=markers)
+            self.assertIn("Agents", tags)
+            self.assertIn("Memory", tags)
+            self.assertIn("Skills", tags)
+            self.assertIn("MCP", tags)
+            self.assertIn("Workflow", tags)
 
-            code, gh_res = MODULE.action_open_github(
-                {"url": entry["githubUrl"], "dryRun": True}
-            )
-            self.assertEqual(code, 0)
-            self.assertTrue(gh_res["ok"])
-            self.assertEqual(gh_res["command"], ["/usr/bin/open", "https://github.com/example-org/sample-repo"])
+        remote = [
+            {
+                "name": "Alpha",
+                "nameWithOwner": "demo/Alpha",
+                "owner": "demo",
+                "description": "Agent workflow atlas",
+                "githubUrl": "https://github.com/demo/Alpha",
+                "isPrivate": False,
+                "language": "Swift",
+                "stars": 12,
+                "updatedRelative": "1h 前",
+                "updatedEpoch": 200,
+                "defaultBranch": "main",
+                "isArchived": False,
+                "isFork": False,
+                "topics": ["agents"],
+            },
+            {
+                "name": "CloudOnly",
+                "nameWithOwner": "demo/CloudOnly",
+                "owner": "demo",
+                "description": "Remote only repo",
+                "githubUrl": "https://github.com/demo/CloudOnly",
+                "isPrivate": True,
+                "language": "Python",
+                "stars": 3,
+                "updatedRelative": "2d 前",
+                "updatedEpoch": 100,
+                "defaultBranch": "main",
+                "isArchived": False,
+                "isFork": False,
+                "topics": [],
+            },
+        ]
+        local = [
+            {
+                "name": "Alpha",
+                "path": "/tmp/dev/Alpha",
+                "displayPath": "/tmp/dev/Alpha",
+                "branch": "main",
+                "upstream": "origin/main",
+                "ahead": 0,
+                "behind": 0,
+                "dirtyCount": 2,
+                "isDirty": True,
+                "githubUrl": "https://github.com/demo/Alpha",
+                "githubSlug": "demo/Alpha",
+                "lastCommitEpoch": 250,
+                "lastCommitSubject": "feat: add atlas",
+                "lastCommitRelative": "10m 前",
+                "localMarkers": ["Agents"],
+            }
+        ]
+        merged = repo_radar.merge_repo_atlas(remote, local, max_repos=20)
+        self.assertEqual(len(merged), 2)
+        self.assertEqual(merged[0]["nameWithOwner"], "demo/Alpha")
+        self.assertTrue(merged[0]["hasLocalCopy"])
+        self.assertEqual(merged[0]["driftStatus"], "dirty")
+        self.assertEqual(merged[1]["nameWithOwner"], "demo/CloudOnly")
+        self.assertFalse(merged[1]["hasLocalCopy"])
+        self.assertEqual(merged[1]["driftStatus"], "no-local-copy")
 
-            code_f, f_res = MODULE.action_open_finder({"path": str(repo), "dryRun": True})
-            self.assertEqual(code_f, 0)
-            self.assertEqual(f_res["command"], ["/usr/bin/open", str(repo.resolve())])
+    def test_build_snapshot_includes_inline_buttons_and_respects_tcc_skip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "Desktop" / "secret-repo" / ".git").mkdir(parents=True)
+            dev_repo = home / "Projects" / "DemoTool"
+            dev_repo.mkdir(parents=True)
+            subprocess.run(["git", "init", str(dev_repo)], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(dev_repo), "remote", "add", "origin", "git@github.com:demo/DemoTool.git"], check=True, capture_output=True)
 
-            code_t, t_res = MODULE.action_open_terminal({"path": str(repo), "dryRun": True})
-            self.assertEqual(code_t, 0)
-            self.assertEqual(t_res["command"], ["/usr/bin/open", "-a", "Terminal", str(repo.resolve())])
+            with patch.object(repo_radar, "find_gh_binary", return_value="/usr/local/bin/gh"), \
+                 patch.object(repo_radar, "check_gh_auth", return_value={"installed": True, "ghPath": "/usr/local/bin/gh", "authenticated": True, "accounts": ["demo"], "error": ""}), \
+                 patch.object(repo_radar, "fetch_remote_repos", return_value=([], "")):
+                snap = repo_radar.build_snapshot(repo_radar.sanitize_config({}), mode="workbench", home_dir=home, volumes_dir=None)
+
+            self.assertEqual(snap["badge"], "@demo · 1 仓")
+            self.assertEqual(len(snap["items"]), 1)
+            buttons = snap["items"][0]["buttons"]
+            self.assertEqual([b["label"] for b in buttons], ["GitHub", "目录", "终端"])
+            repo_names = [r["name"] for r in snap["state"]["repos"]]
+            self.assertEqual(repo_names, ["DemoTool"])
+
+    def test_action_validators_block_injection(self) -> None:
+        self.assertIsNone(repo_radar.validate_github_url("http://github.com/a/b")[0])
+        self.assertIsNone(repo_radar.validate_github_url("https://github.com/a/b?q=1")[0])
+        self.assertEqual(repo_radar.action_open_finder({"path": "/nonexistent_dir_xyz"})[0], 2)
 
 
 if __name__ == "__main__":

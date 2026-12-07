@@ -929,8 +929,11 @@ public struct EdgeAgentCreatorView: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(tokens.tertiaryText)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .help("关闭提示")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
