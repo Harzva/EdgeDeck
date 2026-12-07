@@ -893,6 +893,13 @@ internal struct EdgeScreenRecorderPanelView: View {
         }
     }
 
+    private nonisolated static func loadVideoDurationSeconds(at url: URL) async throws -> Double? {
+        let asset = AVURLAsset(url: url)
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        guard !tracks.isEmpty else { return nil }
+        return CMTimeGetSeconds(try await asset.load(.duration))
+    }
+
     private func readDurationFromVideo() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
@@ -904,13 +911,10 @@ internal struct EdgeScreenRecorderPanelView: View {
 
         Task { @MainActor in
             do {
-                let asset = AVURLAsset(url: url)
-                let tracks = try await asset.loadTracks(withMediaType: .video)
-                guard !tracks.isEmpty else {
+                guard let rawDuration = try await Self.loadVideoDurationSeconds(at: url) else {
                     onStatusFeedback("选中的文件没有视频画面", "error")
                     return
                 }
-                let rawDuration = CMTimeGetSeconds(try await asset.load(.duration))
                 guard rawDuration.isFinite, rawDuration > 0 else {
                     onStatusFeedback("无法读取视频时长", "error")
                     return

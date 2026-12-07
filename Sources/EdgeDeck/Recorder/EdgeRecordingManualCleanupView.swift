@@ -384,31 +384,15 @@ internal struct EdgeRecordingManualCleanupView: View {
         loading = true
         loadingError = nil
         previewError = nil
-        let asset = AVURLAsset(url: source)
         do {
-            let time = try await asset.load(.duration)
-            let seconds = CMTimeGetSeconds(time)
-            guard seconds.isFinite, seconds > 0 else {
-                throw ManualCleanupPreviewError.duration
-            }
-            let tracks = try await asset.loadTracks(withMediaType: .video)
-            guard let track = tracks.first else { throw ManualCleanupPreviewError.videoTrack }
-            let naturalSize = try await track.load(.naturalSize)
-            let transform = try await track.load(.preferredTransform)
-            let displayBounds = CGRect(origin: .zero, size: naturalSize).applying(transform).standardized
-            let displayWidth = Int(ceil(displayBounds.width))
-            let displayHeight = Int(ceil(displayBounds.height))
-            guard displayWidth > 1, displayHeight > 1 else {
-                throw ManualCleanupPreviewError.videoDimensions
-            }
-
-            duration = seconds
+            let meta = try await Self.loadVideoMetadata(at: source)
+            duration = meta.seconds
             // Crop coordinates are in the full preferred-transform display space. The preview image
             // below is intentionally downsampled, so its CGImage dimensions must never drive crop.
-            frameSize = CGSize(width: displayWidth, height: displayHeight)
+            frameSize = meta.size
             keepStart = 0
-            keepEnd = seconds
-            await updateFrame(at: 0, asset: asset)
+            keepEnd = meta.seconds
+            await updateFrame(at: 0, asset: AVURLAsset(url: source))
             guard !Task.isCancelled else { return }
         } catch {
             if !Task.isCancelled {
@@ -416,6 +400,26 @@ internal struct EdgeRecordingManualCleanupView: View {
             }
         }
         loading = false
+    }
+
+    private nonisolated static func loadVideoMetadata(at url: URL) async throws -> (seconds: Double, size: CGSize) {
+        let asset = AVURLAsset(url: url)
+        let time = try await asset.load(.duration)
+        let seconds = CMTimeGetSeconds(time)
+        guard seconds.isFinite, seconds > 0 else {
+            throw ManualCleanupPreviewError.duration
+        }
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        guard let track = tracks.first else { throw ManualCleanupPreviewError.videoTrack }
+        let naturalSize = try await track.load(.naturalSize)
+        let transform = try await track.load(.preferredTransform)
+        let displayBounds = CGRect(origin: .zero, size: naturalSize).applying(transform).standardized
+        let displayWidth = Int(ceil(displayBounds.width))
+        let displayHeight = Int(ceil(displayBounds.height))
+        guard displayWidth > 1, displayHeight > 1 else {
+            throw ManualCleanupPreviewError.videoDimensions
+        }
+        return (seconds, CGSize(width: displayWidth, height: displayHeight))
     }
 
     private func scheduleFrame(at seconds: Double) {
