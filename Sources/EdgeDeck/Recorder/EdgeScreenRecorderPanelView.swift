@@ -12,6 +12,7 @@ internal struct EdgeScreenRecorderPanelView: View {
     @ObservedObject var preferences: EdgeDeckPreferences
     @ObservedObject var recordingStore: EdgeScreenRecordingStore
     @ObservedObject var recorder: EdgeScreenRecorderEngine
+    @ObservedObject private var permissionManager = EdgePermissionManager.shared
     let onLaunchWindowPicker: @MainActor () -> Void
     let onStatusFeedback: @MainActor (String, String) -> Void
 
@@ -23,7 +24,7 @@ internal struct EdgeScreenRecorderPanelView: View {
     }
 
     private var hasPermission: Bool {
-        EdgeScreenRecorderEngine.hasScreenRecordingPermission()
+        permissionManager.isScreenRecordingGranted
     }
 
     private var isRecordingActive: Bool {
@@ -51,11 +52,13 @@ internal struct EdgeScreenRecorderPanelView: View {
         .onAppear {
             recordingStore.refresh()
             syncCustomDraftFromPreferences()
-            if recorder.availableWindows.isEmpty {
-                Task { @MainActor in
-                    _ = await recorder.refreshRecordableWindows()
-                }
-            }
+            permissionManager.refreshStatuses(preferences: preferences)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            permissionManager.refreshStatuses(preferences: preferences)
+        }
+        .task(id: hasPermission) {
+            _ = await recorder.refreshRecordableWindows()
         }
         .onChange(of: preferences.recordingMaxDurationSeconds) { _ in
             syncCustomDraftFromPreferences()
@@ -75,7 +78,7 @@ internal struct EdgeScreenRecorderPanelView: View {
                 Text("需要「录屏与系统录音」权限")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(tokens.primaryText)
-                Text("仅用于捕获选定的软件或终端窗口（内置原生 ScreenCaptureKit）")
+                Text("打开系统设置，也可拖入 EdgeDeck 重新授权。")
                     .font(.system(size: 10))
                     .foregroundStyle(tokens.secondaryText)
             }
@@ -83,7 +86,7 @@ internal struct EdgeScreenRecorderPanelView: View {
             Spacer(minLength: 4)
 
             Button("一键授权") {
-                EdgeScreenRecorderEngine.requestPermissionAndOpenSettings()
+                permissionManager.authorizeScreenRecording(preferences: preferences)
             }
             .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
         }
@@ -154,6 +157,14 @@ internal struct EdgeScreenRecorderPanelView: View {
             .accessibilityIdentifier("edgedeck.recorder.pickWindow")
 
             Spacer(minLength: 4)
+
+            if hasPermission && !isRecordingActive {
+                Button("重新授权") {
+                    permissionManager.authorizeScreenRecording(preferences: preferences)
+                }
+                .buttonStyle(EdgeTextActionButtonStyle())
+                .help("打开录屏设置并显示可拖入的 EdgeDeck.app")
+            }
 
             Button {
                 Task { @MainActor in

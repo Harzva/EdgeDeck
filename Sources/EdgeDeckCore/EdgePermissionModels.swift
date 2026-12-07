@@ -106,7 +106,7 @@ public enum EdgePermissionKind: String, CaseIterable, Codable, Identifiable, Equ
         case .accessibility:
             return "系统设置已有 EdgeDeck 直接打开开关；若未出现，将下方芯片拖进列表再开启。"
         case .screenRecording:
-            return "打开 EdgeDeck 开关，或将下方芯片拖进列表；若系统提示重启点击即可生效。"
+            return "找到 EdgeDeck 后打开开关。若旧授权失效，选中旧项点「−」移除，再把下方应用拖入上方的「录屏与系统录音」列表并开启。"
         case .screenshotFolder, .zeroTCCCore:
             return nil
         }

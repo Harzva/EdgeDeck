@@ -16,12 +16,14 @@ private final class EdgePermissionFirstMouseButton: NSButton {
 /// directly into macOS System Settings privacy lists without requiring Accessibility permission.
 private final class EdgePermissionDragChipView: NSView, NSDraggingSource {
     var appURL: URL?
-    var onDragEnded: (@MainActor () -> Void)?
+    var onDragEnded: (@MainActor (NSDragOperation) -> Void)?
     var onHoverChanged: (@MainActor (Bool) -> Void)?
 
     private var trackingArea: NSTrackingArea?
     private var mouseDownPoint: NSPoint?
     private var didStartDrag = false
+
+    override var mouseDownCanMoveWindow: Bool { false }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         true
@@ -84,10 +86,7 @@ private final class EdgePermissionDragChipView: NSView, NSDraggingSource {
         guard !didStartDrag else { return }
         didStartDrag = true
 
-        let item = NSPasteboardItem()
-        item.setData(appURL.dataRepresentation, forType: .fileURL)
-
-        let draggingItem = NSDraggingItem(pasteboardWriter: item)
+        let draggingItem = NSDraggingItem(pasteboardWriter: appURL as NSURL)
         let icon = NSWorkspace.shared.icon(forFile: appURL.path)
         icon.size = NSSize(width: 44, height: 44)
         draggingItem.setDraggingFrame(
@@ -117,7 +116,7 @@ private final class EdgePermissionDragChipView: NSView, NSDraggingSource {
         mouseDownPoint = nil
         onHoverChanged?(false)
         NSCursor.arrow.set()
-        onDragEnded?()
+        onDragEnded?(operation)
     }
 }
 
@@ -149,6 +148,9 @@ public final class EdgePermissionDragGuideController: NSObject, NSWindowDelegate
     private var isProgrammaticMove = false
     private var isChipHovered = false
     private var hasShownGrantedToast = false
+    // During repair the existing grant can stay visible to this process until a relaunch.
+    private var waitingForRevocation = false
+    private let permissionCheck: @MainActor (EdgePermissionKind) -> Bool
 
     private var headerIconView: NSImageView?
     private var titleLabel: NSTextField?
@@ -166,7 +168,12 @@ public final class EdgePermissionDragGuideController: NSObject, NSWindowDelegate
         panel?.isVisible == true
     }
 
-    public override init() {
+    public override convenience init() {
+        self.init(permissionCheck: Self.checkCurrentPermissionSilently)
+    }
+
+    init(permissionCheck: @escaping @MainActor (EdgePermissionKind) -> Bool) {
+        self.permissionCheck = permissionCheck
         super.init()
     }
 
@@ -175,6 +182,7 @@ public final class EdgePermissionDragGuideController: NSObject, NSWindowDelegate
     public func show(
         for kind: EdgePermissionKind,
         appURL: URL? = nil,
+        isReauthorizing: Bool = false,
         onGranted: (@MainActor () -> Void)? = nil,
         onOpenSettingsFallback: (@MainActor () -> Void)? = nil
     ) {
@@ -187,6 +195,7 @@ public final class EdgePermissionDragGuideController: NSObject, NSWindowDelegate
         self.onOpenSettingsFallback = onOpenSettingsFallback
         userMovedManually = false
         hasShownGrantedToast = false
+        waitingForRevocation = isReauthorizing
 
         let guidePanel = ensurePanel()
         configureContent(for: kind, appURL: activeAppURL)
@@ -194,12 +203,9 @@ public final class EdgePermissionDragGuideController: NSObject, NSWindowDelegate
         anchorNearSystemSettings(panel: guidePanel)
         guidePanel.orderFrontRegardless()
 
-        if checkCurrentPermissionSilently(for: kind) {
-            handlePermissionGranted()
-            return
+        if !didDetectGrant() {
+            startScopedPollingLoop(for: kind)
         }
-
-        startScopedPollingLoop(for: kind)
     }
 
     /// Immediately closes the floating card and destroys all active polling/dismiss tasks (0.0% idle CPU).
@@ -236,10 +242,7 @@ public final class EdgePermissionDragGuideController: NSObject, NSWindowDelegate
                     break
                 }
 
-                if self.checkCurrentPermissionSilently(for: kind) {
-                    self.handlePermissionGranted()
-                    break
-                }
+                if self.didDetectGrant() { break }
 
                 if !self.userMovedManually, ticksWithoutSettings < 6, let panel = self.panel {
                     if Self.systemSettingsWindowRect() != nil {
@@ -261,7 +264,7 @@ public final class EdgePermissionDragGuideController: NSObject, NSWindowDelegate
     }
 
     /// Strictly silent TCC check — NEVER prompts.
-    private func checkCurrentPermissionSilently(for kind: EdgePermissionKind) -> Bool {
+    private static func checkCurrentPermissionSilently(for kind: EdgePermissionKind) -> Bool {
         switch kind {
         case .accessibility:
             return EdgePushAsideManager.isAccessibilityTrusted()
@@ -270,6 +273,16 @@ public final class EdgePermissionDragGuideController: NSObject, NSWindowDelegate
         case .screenshotFolder, .zeroTCCCore:
             return true
         }
+    }
+
+    private func didDetectGrant() -> Bool {
+        guard permissionCheck(activeKind) else {
+            waitingForRevocation = false
+            return false
+        }
+        guard !waitingForRevocation else { return false }
+        handlePermissionGranted()
+        return true
     }
 
     private func handlePermissionGranted() {
@@ -372,17 +385,14 @@ public final class EdgePermissionDragGuideController: NSObject, NSWindowDelegate
         chip.wantsLayer = true
         chip.layer?.cornerRadius = 11
         chip.layer?.borderWidth = 1.0
-        chip.onDragEnded = { [weak self] in
+        chip.onDragEnded = { [weak self] operation in
             guard let self else { return }
-            if self.checkCurrentPermissionSilently(for: self.activeKind) {
-                self.handlePermissionGranted()
-            } else {
-                self.setStatus(
-                    "拖放完成，请在系统设置列表中打开开关（正在自动检测…）",
-                    color: .secondaryLabelColor,
-                    symbolName: "arrow.triangle.2.circlepath"
-                )
-            }
+            guard !self.didDetectGrant() else { return }
+            self.setStatus(
+                operation.isEmpty ? "可以再次按住 EdgeDeck.app 拖入权限列表" : "请打开 EdgeDeck 开关。若系统提示，请退出并重新打开应用。",
+                color: .secondaryLabelColor,
+                symbolName: "arrow.triangle.2.circlepath"
+            )
         }
         chip.onHoverChanged = { [weak self] hovered in
             guard let self, let panel = self.panel else { return }
@@ -509,7 +519,7 @@ public final class EdgePermissionDragGuideController: NSObject, NSWindowDelegate
             ?? "打开系统设置中的 EdgeDeck 开关，或将下方芯片直接拖入列表。"
 
         setStatus(
-            "仅在本卡片打开期间每秒检测；关闭后 0% 后台占用",
+            kind == .screenRecording ? "开启后如系统提示，请退出并重新打开 EdgeDeck。" : "正在检测授权状态…",
             color: .secondaryLabelColor,
             symbolName: "clock.badge.checkmark"
         )

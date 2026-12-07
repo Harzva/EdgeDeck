@@ -126,11 +126,18 @@ public final class EdgePermissionManager: ObservableObject {
     /// Call ONLY in response to an explicit user click.
     public func authorizeScreenRecording(preferences: EdgeDeckPreferences = .shared) {
         lastNoticeMessage = nil
-        EdgeScreenRecorderEngine.requestPermissionAndOpenSettings()
+        let wasGranted = EdgeScreenRecorderEngine.hasScreenRecordingPermission()
+        if !wasGranted {
+            _ = CGRequestScreenCaptureAccess()
+        }
+        if !openSystemSettingsPane(for: .screenRecording) {
+            lastNoticeMessage = "请打开「系统设置 → 隐私与安全性 → 录屏与系统录音」"
+        }
 
         EdgePermissionDragGuideController.shared.show(
             for: .screenRecording,
             appURL: Self.resolvedAppBundleURL(),
+            isReauthorizing: wasGranted,
             onGranted: { [weak self] in
                 guard let self else { return }
                 self.refreshStatuses(preferences: preferences)

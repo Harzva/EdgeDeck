@@ -385,12 +385,9 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
         CGPreflightScreenCaptureAccess()
     }
 
-    /// Requests Screen Recording registration & opens macOS System Settings pane on explicit click.
+    /// Presents the same repeatable authorization guide used in the permission center.
     public static func requestPermissionAndOpenSettings() {
-        _ = CGRequestScreenCaptureAccess()
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-            NSWorkspace.shared.open(url)
-        }
+        EdgePermissionManager.shared.authorizeScreenRecording()
     }
 
     public func clearError() {
@@ -518,6 +515,11 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
     /// Queries recordable macOS windows ONLY when explicitly invoked by user/hotkey.
     public func refreshRecordableWindows() async -> [EdgeRecordableWindow] {
         guard !isRefreshingWindows else { return availableWindows }
+        guard Self.hasScreenRecordingPermission() else {
+            availableWindows = []
+            pickerWindows = []
+            return []
+        }
         isRefreshingWindows = true
         defer { isRefreshingWindows = false }
 
@@ -613,7 +615,8 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
             return panelSorted
         } catch {
             if !Self.hasScreenRecordingPermission() {
-                lastError = "需要「录屏与系统录音」权限才能列出与录制窗口"
+                availableWindows = []
+                pickerWindows = []
             } else {
                 lastError = "获取可录制窗口失败：\(error.localizedDescription)"
             }
@@ -632,7 +635,7 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
         }
         guard Self.hasScreenRecordingPermission() else {
             state = .idle
-            lastError = "尚未开启「录屏与系统录音」权限，请授权后重试"
+            EdgePermissionManager.shared.authorizeScreenRecording(preferences: preferences)
             return
         }
 
