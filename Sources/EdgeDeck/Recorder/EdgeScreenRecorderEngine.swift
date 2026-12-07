@@ -511,6 +511,7 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
     @Published public private(set) var state: EdgeRecordingState = .idle
     @Published public private(set) var elapsedSeconds: Int = 0
     @Published public private(set) var availableWindows: [EdgeRecordableWindow] = []
+    private(set) var windowPreviews = EdgeWindowPreviewSource(windows: [:])
     /// Front-to-back Z-ordered window list for interactive hover hit-testing (index 0 = frontmost).
     @Published public private(set) var pickerWindows: [EdgeRecordableWindow] = []
     @Published public private(set) var isRefreshingWindows: Bool = false
@@ -518,6 +519,7 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
     @Published public var lastNotice: String?
     @Published public private(set) var playerDurationNotice: String?
 
+    var revealRecorderOnShelfAppearance = false
     public var onRecordingFinished: (@MainActor (EdgeRecordingItem) -> Void)?
 
     private var activeStream: SCStream?
@@ -541,12 +543,9 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
         CGPreflightScreenCaptureAccess()
     }
 
-    /// Requests Screen Recording registration & opens macOS System Settings pane on explicit click.
+    /// Presents the same repeatable authorization guide used in the permission center.
     public static func requestPermissionAndOpenSettings() {
-        _ = CGRequestScreenCaptureAccess()
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-            NSWorkspace.shared.open(url)
-        }
+        EdgePermissionManager.shared.authorizeScreenRecording()
     }
 
     public func clearError() {
@@ -676,11 +675,17 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
     /// Queries recordable macOS windows ONLY when explicitly invoked by user/hotkey.
     public func refreshRecordableWindows() async -> [EdgeRecordableWindow] {
         guard !isRefreshingWindows else { return availableWindows }
+        guard Self.hasScreenRecordingPermission() else {
+            windowPreviews = EdgeWindowPreviewSource(windows: [:])
+            availableWindows = []
+            pickerWindows = []
+            return []
+        }
         isRefreshingWindows = true
         defer { isRefreshingWindows = false }
 
         do {
-            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
             let zOrderMap = Self.currentWindowZOrderMap()
             let displayFrames: [CGRect] = {
                 let scFrames = content.displays.map(\.frame).filter { $0.width > 0 && $0.height > 0 }
@@ -698,6 +703,7 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
             )
 
             var results: [EdgeRecordableWindow] = []
+            var previewWindows: [CGWindowID: SCWindow] = [:]
             for scWindow in content.windows {
                 guard let app = scWindow.owningApplication else { continue }
                 let pid = app.processID
@@ -706,7 +712,9 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
                 guard !appName.isEmpty, !ignoredNames.contains(appName) else { continue }
                 let frame = scWindow.frame
                 guard frame.width >= 120, frame.height >= 80 else { continue }
-                guard scWindow.windowLayer == 0 else { continue }
+                guard scWindow.windowLayer == 0, scWindow.isOnScreen,
+                      Self.isOnCurrentDesktop(frame: frame, displayFrames: displayFrames),
+                      zOrderMap == nil || zOrderMap?[scWindow.windowID] != nil else { continue }
 
                 let title = (scWindow.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 if Self.isFinderDesktopBackgroundWindow(
@@ -721,7 +729,8 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
 
                 let running = runningAppsByPID[pid]
                 let appPath = running?.bundleURL?.path
-                let zIndex = zOrderMap[scWindow.windowID] ?? Int.max
+                let zIndex = zOrderMap?[scWindow.windowID] ?? Int.max
+                previewWindows[scWindow.windowID] = scWindow
 
                 results.append(
                     EdgeRecordableWindow(
@@ -767,11 +776,14 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
                 return lhs.displayTitle.localizedStandardCompare(rhs.displayTitle) == .orderedAscending
             }
 
+            windowPreviews = EdgeWindowPreviewSource(windows: previewWindows)
             availableWindows = panelSorted
             return panelSorted
         } catch {
             if !Self.hasScreenRecordingPermission() {
-                lastError = "需要「录屏与系统录音」权限才能列出与录制窗口"
+                windowPreviews = EdgeWindowPreviewSource(windows: [:])
+                availableWindows = []
+                pickerWindows = []
             } else {
                 lastError = "获取可录制窗口失败：\(error.localizedDescription)"
             }
@@ -804,7 +816,11 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
         }
         guard Self.hasScreenRecordingPermission() else {
             state = .idle
-            return reportStartFailure("尚未开启「录屏与系统录音」权限，请授权后重试", agentOptions: agentOptions)
+            if let agentOptions {
+                return reportStartFailure("尚未开启「录屏与系统录音」权限，请授权后重试", agentOptions: agentOptions)
+            }
+            EdgePermissionManager.shared.authorizeScreenRecording(preferences: preferences)
+            return false
         }
 
         isStartingRecording = true
@@ -1125,6 +1141,7 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
 
                 self.elapsedSeconds = 0
                 self.state = .idle
+                _ = NSSound(named: "Glass")?.play()
                 self.onRecordingFinished?(item)
                 agentOptions?.onFinish(.saved(item))
             } catch {
@@ -1198,16 +1215,21 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
         elapsedSeconds = 0
     }
 
-    private static func currentWindowZOrderMap() -> [CGWindowID: Int] {
+    nonisolated static func isOnCurrentDesktop(frame: CGRect, displayFrames: [CGRect]) -> Bool {
+        displayFrames.contains { !frame.intersection($0).isEmpty }
+    }
+
+    private static func currentWindowZOrderMap() -> [CGWindowID: Int]? {
         guard let infoList = CGWindowListCopyWindowInfo(
             [.optionOnScreenOnly, .excludeDesktopElements],
             kCGNullWindowID
         ) as? [[String: Any]] else {
-            return [:]
+            return nil
         }
         var rankMap: [CGWindowID: Int] = [:]
         rankMap.reserveCapacity(infoList.count)
         for (idx, info) in infoList.enumerated() {
+            guard (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue != 0 else { continue }
             if let num = info[kCGWindowNumber as String] as? NSNumber {
                 let wid = CGWindowID(num.uint32Value)
                 if rankMap[wid] == nil {

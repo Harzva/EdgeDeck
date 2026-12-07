@@ -24,6 +24,19 @@ public final class EdgePermissionManager: ObservableObject {
     @Published public private(set) var lastNoticeMessage: String?
     @Published public private(set) var lastRefreshedAt: Date?
 
+    // System Settings can terminate the app before the authorization call returns.
+    private static let resumeRecorderKey = "EdgeDeck.resumeRecorderAfterScreenAuthorization"
+
+    static func takeRecentRecorderAuthorization(defaults: UserDefaults = .standard, now: Date = Date()) -> Bool {
+        defer { defaults.removeObject(forKey: resumeRecorderKey) }
+        guard let start = defaults.object(forKey: resumeRecorderKey) as? Date else { return false }
+        return (0...900).contains(now.timeIntervalSince(start))
+    }
+
+    static func markRecorderAuthorization(defaults: UserDefaults = .standard, now: Date = Date()) {
+        defaults.set(now, forKey: resumeRecorderKey)
+    }
+
     private let paths: EdgeAppPaths
     private let screencaptureDefaults: UserDefaults?
 
@@ -126,14 +139,23 @@ public final class EdgePermissionManager: ObservableObject {
     /// Call ONLY in response to an explicit user click.
     public func authorizeScreenRecording(preferences: EdgeDeckPreferences = .shared) {
         lastNoticeMessage = nil
-        EdgeScreenRecorderEngine.requestPermissionAndOpenSettings()
+        Self.markRecorderAuthorization()
+        let wasGranted = EdgeScreenRecorderEngine.hasScreenRecordingPermission()
+        if !wasGranted {
+            _ = CGRequestScreenCaptureAccess()
+        }
+        if !openSystemSettingsPane(for: .screenRecording) {
+            lastNoticeMessage = "请打开「系统设置 → 隐私与安全性 → 录屏与系统录音」"
+        }
 
         EdgePermissionDragGuideController.shared.show(
             for: .screenRecording,
             appURL: Self.resolvedAppBundleURL(),
+            isReauthorizing: wasGranted,
             onGranted: { [weak self] in
                 guard let self else { return }
                 self.refreshStatuses(preferences: preferences)
+                UserDefaults.standard.removeObject(forKey: Self.resumeRecorderKey)
                 self.lastNoticeMessage = "录屏与系统录音已授权，窗口录屏已就绪"
             },
             onOpenSettingsFallback: { [weak self] in

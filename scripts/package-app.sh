@@ -4,7 +4,7 @@
 # ZIP/DMG packaging, and Sparkle EdDSA appcast generation.
 #
 # Usage:
-#   ./scripts/package-app.sh                                     # Local ad-hoc build -> dist/EdgeDeck.app
+#   ./scripts/package-app.sh                                     # Local build -> dist/EdgeDeck.app
 #   ./scripts/package-app.sh --version 0.8.0 --build 42 --create-zip --create-dmg
 #   ./scripts/package-app.sh --version 0.8.0 --build 42 \
 #       --sign-identity "Developer ID Application: Example Corp (TEAMID)" \
@@ -33,7 +33,7 @@ fi
 # Defaults (override via CLI flags or environment variables)
 VERSION="${EDGEDECK_VERSION:-}"
 BUILD_NUMBER="${EDGEDECK_BUILD:-}"
-SIGN_IDENTITY="${APPLE_SIGN_IDENTITY:--}"
+SIGN_IDENTITY="${APPLE_SIGN_IDENTITY:-}"
 ENTITLEMENTS_PATH="$REPO_ROOT/packaging/EdgeDeck.entitlements"
 INFO_PLIST_TEMPLATE="$REPO_ROOT/packaging/Info.plist.template"
 SU_FEED_URL="${SU_FEED_URL:-https://github.com/Harzva/EdgeDeck/releases/latest/download/appcast.xml}"
@@ -58,7 +58,7 @@ Usage: ./scripts/package-app.sh [OPTIONS]
 Options:
   --version <X.Y.Z>             App short version (CFBundleShortVersionString)
   --build <N>                   Build number (CFBundleVersion)
-  --sign-identity <ID>          Code signing identity (default: "-" for ad-hoc)
+  --sign-identity <ID>          Signing identity (auto: unique Developer ID Application, else ad-hoc; "-" forces ad-hoc)
   --entitlements <PATH>         Entitlements plist (default: packaging/EdgeDeck.entitlements)
   --su-feed-url <URL>           Sparkle SUFeedURL (default: Harzva/EdgeDeck latest appcast)
   --su-public-ed-key <KEY>      Sparkle SUPublicEDKey (base64 Ed25519 public key)
@@ -118,6 +118,20 @@ while [ $# -gt 0 ]; do
       exit 2 ;;
   esac
 done
+
+# Reuse a stable identity across local builds so macOS can recognize previous privacy grants.
+if [ -z "$SIGN_IDENTITY" ]; then
+  identities="$(security find-identity -v -p codesigning 2>/dev/null)" || identities=""
+  SIGN_IDENTITY="$(printf '%s\n' "$identities" | awk '
+    /^[[:space:]]*[0-9]+\)[[:space:]]+[[:xdigit:]]+[[:space:]]+"Developer ID Application: / &&
+      length($2) == 40 && !seen[$2]++ { identity = $2; count++ }
+    END { if (count == 1) print identity }
+  ')"
+  if [ -z "$SIGN_IDENTITY" ]; then
+    echo "[package-app] No unique Developer ID Application identity; using ad-hoc signing. Set --sign-identity to reuse a specific identity." >&2
+    SIGN_IDENTITY="-"
+  fi
+fi
 
 # Derive default version & build number cleanly from git when omitted.
 if [ -z "$VERSION" ]; then

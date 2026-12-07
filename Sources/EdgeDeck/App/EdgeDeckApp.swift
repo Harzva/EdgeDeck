@@ -2048,6 +2048,10 @@ final class EdgeDeckAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         EdgeDeckCoordinator.shared.startRuntime()
+        if EdgePermissionManager.takeRecentRecorderAuthorization() {
+            EdgeScreenRecorderEngine.shared.revealRecorderOnShelfAppearance = true
+            EdgeDeckCoordinator.shared.openScreenshotShelf()
+        }
         EdgePermissionOnboardingWindowController.shared.showIfNeeded(
             hasCompletedOnboarding: EdgeDeckPreferences.shared.hasCompletedPermissionOnboarding,
             preferences: EdgeDeckPreferences.shared,

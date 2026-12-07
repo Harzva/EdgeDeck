@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Foundation
 import XCTest
 @testable import EdgeDeckCore
@@ -229,8 +230,12 @@ final class EdgeMediaMaterialsTests: XCTestCase {
             .path
 
         XCTAssertTrue(args.contains("--no-playlist"))
+        XCTAssertTrue(args.contains("--no-simulate"))
         XCTAssertEqual(args.firstIndex(of: "--merge-output-format").map { args[$0 + 1] }, "mp4")
-        XCTAssertEqual(args.firstIndex(of: "-f").map { args[$0 + 1] }, "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/best")
+        XCTAssertEqual(
+            args.firstIndex(of: "-f").map { args[$0 + 1] },
+            "bv[ext=mp4][vcodec^=avc]+ba[ext=m4a]/b[ext=mp4][vcodec^=avc]/bv*+ba/b"
+        )
         XCTAssertEqual(args.firstIndex(of: "-o").map { args[$0 + 1] }, expectedTemplate)
         XCTAssertEqual(args.firstIndex(of: "--ffmpeg-location").map { args[$0 + 1] }, "/opt/homebrew/bin")
         XCTAssertEqual(args.firstIndex(of: "--print").map { args[$0 + 1] }, "after_move:filepath")
@@ -246,6 +251,10 @@ final class EdgeMediaMaterialsTests: XCTestCase {
             ffmpegPath: nil
         )
         XCTAssertFalse(argsWithoutFFmpeg.contains("--ffmpeg-location"))
+        XCTAssertEqual(
+            argsWithoutFFmpeg.firstIndex(of: "-f").map { argsWithoutFFmpeg[$0 + 1] },
+            "b[ext=mp4][vcodec^=avc]/b[ext=mp4]"
+        )
         XCTAssertEqual(argsWithoutFFmpeg.suffix(2), ["--", targetURL])
     }
 
@@ -277,17 +286,61 @@ final class EdgeMediaMaterialsTests: XCTestCase {
     }
 
     @MainActor
-    func testDownloaderRunsProcessOffMainThreadAndCompletes() async throws {
+    func testDownloaderSavesVerifiedVideoWithoutReplacingOlderFile() async throws {
+        let fixture = tempRoot.appendingPathComponent("video-fixture.mp4")
+        try await writeVideoFixture(to: fixture)
         let outDir = tempRoot.appendingPathComponent("Out", isDirectory: true)
         try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
-        let fakeVideo = outDir.appendingPathComponent("Demo [BV1xx411c7mD].mp4")
+        let legacyFile = outDir.appendingPathComponent("Demo [BV1xx411c7mD].mp4")
+        let legacyData = Data("older file".utf8)
+        try legacyData.write(to: legacyFile)
 
+        let state = try await runFixtureDownload(fixture: fixture, outputDirectory: outDir)
+        let newVideo = outDir.appendingPathComponent("Demo [BV1xx411c7mD] (2).mp4")
+        XCTAssertEqual(state, .completed(filePath: newVideo.path))
+        XCTAssertEqual(try Data(contentsOf: newVideo), try Data(contentsOf: fixture))
+        XCTAssertEqual(try Data(contentsOf: legacyFile), legacyData)
+    }
+
+    @MainActor
+    func testDownloaderRejectsAudioOnlyMP4EvenWhenProcessSucceeds() async throws {
+        let fixture = tempRoot.appendingPathComponent("audio-fixture.m4a")
+        try writeAudioFixture(to: fixture)
+        let outDir = tempRoot.appendingPathComponent("Out", isDirectory: true)
+
+        let state = try await runFixtureDownload(fixture: fixture, outputDirectory: outDir)
+        XCTAssertEqual(state, .failed(message: "下载结果缺少视频轨道，请重试"))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: outDir.path), [])
+    }
+
+    private func writeAudioFixture(to fixture: URL) throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+        let audio = try AVAudioFile(forWriting: fixture, settings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: format.sampleRate,
+            AVNumberOfChannelsKey: format.channelCount,
+        ])
+        let silence = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_410))
+        silence.frameLength = silence.frameCapacity
+        silence.floatChannelData?[0].initialize(repeating: 0, count: Int(silence.frameLength))
+        try audio.write(from: silence)
+    }
+
+    @MainActor
+    private func runFixtureDownload(
+        fixture: URL,
+        outputDirectory: URL
+    ) async throws -> EdgeMediaDownloader.DownloadState {
         let fakeScript = tempRoot.appendingPathComponent("fake-yt-dlp.sh")
         let scriptBody = """
         #!/bin/sh
+        set -eu
+        while [ "$1" != "-o" ]; do shift; done
+        output_dir=$(dirname "$2")
+        output="$output_dir/Demo [BV1xx411c7mD].mp4"
         echo "[download]  50.0% of 10.00MiB"
-        printf "fake-mp4" > "\(fakeVideo.path)"
-        echo "\(fakeVideo.path)"
+        cp "\(fixture.path)" "$output"
+        echo "$output"
         """
         try Data(scriptBody.utf8).write(to: fakeScript)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeScript.path)
@@ -300,17 +353,51 @@ final class EdgeMediaMaterialsTests: XCTestCase {
         downloader.download(
             itemID: itemID,
             urlString: "https://www.bilibili.com/video/BV1xx411c7mD",
-            outputDirectory: outDir
+            outputDirectory: outputDirectory
         )
 
         let deadline = Date().addingTimeInterval(5.0)
         while Date() < deadline {
-            if case .completed = downloader.state(for: itemID) {
+            if case .downloading = downloader.state(for: itemID) {
+                try await Task.sleep(for: .milliseconds(30))
+            } else {
                 break
             }
-            try await Task.sleep(for: .milliseconds(30))
         }
 
-        XCTAssertEqual(downloader.state(for: itemID), .completed(filePath: fakeVideo.path))
+        return downloader.state(for: itemID)
+    }
+
+    @MainActor
+    private func writeVideoFixture(to url: URL) async throws {
+        let side = 32
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: side,
+            AVVideoHeightKey: side,
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: side,
+            kCVPixelBufferHeightKey as String: side,
+        ])
+        writer.add(input)
+        XCTAssertTrue(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        let pool = try XCTUnwrap(adaptor.pixelBufferPool)
+        var pixelBuffer: CVPixelBuffer?
+        XCTAssertEqual(CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pixelBuffer), kCVReturnSuccess)
+        let frame = try XCTUnwrap(pixelBuffer)
+        CVPixelBufferLockBaseAddress(frame, [])
+        if let base = CVPixelBufferGetBaseAddress(frame) {
+            memset(base, 0x80, CVPixelBufferGetDataSize(frame))
+        }
+        CVPixelBufferUnlockBaseAddress(frame, [])
+        XCTAssertTrue(adaptor.append(frame, withPresentationTime: .zero))
+        XCTAssertTrue(adaptor.append(frame, withPresentationTime: CMTime(value: 1, timescale: 30)))
+        input.markAsFinished()
+        await writer.finishWriting()
+        XCTAssertEqual(writer.status, .completed)
     }
 }

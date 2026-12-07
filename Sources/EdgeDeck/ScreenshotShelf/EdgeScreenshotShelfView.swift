@@ -285,6 +285,10 @@ public struct EdgeScreenshotShelfView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear {
+            if recorder.revealRecorderOnShelfAppearance {
+                recorder.revealRecorderOnShelfAppearance = false
+                selectedFilter = .recordings
+            }
             store.cancelScheduledPurge()
             store.refreshNow()
             recordingStore.refresh()
