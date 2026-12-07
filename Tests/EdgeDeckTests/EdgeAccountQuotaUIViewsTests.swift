@@ -338,6 +338,7 @@ final class EdgeAccountQuotaUIViewsTests: XCTestCase {
         XCTAssertFalse(defaultCollapsed.contains(codexDefault.id))
         XCTAssertFalse(defaultCollapsed.contains(googleDefault.id))
 
+        let dropCoordinator = EdgeAppDropTargetCoordinator()
         let qaHarness = { (mode: EdgeAppearanceMode, scheme: ColorScheme) in
             let tokens = EdgeChromePalette.tokens(for: mode, activeSkin: nil, colorScheme: scheme)
             return VStack(alignment: .leading, spacing: 6) {
@@ -349,6 +350,7 @@ final class EdgeAccountQuotaUIViewsTests: XCTestCase {
                         side: .left,
                         runningAppsMonitor: runningMonitor,
                         extensionManager: extManager,
+                        appDropCoordinator: dropCoordinator,
                         expandedAccountIDs: .constant(expandedIDs),
                         quotaStore: quotaStore,
                         onStatusNotice: { _ in }
