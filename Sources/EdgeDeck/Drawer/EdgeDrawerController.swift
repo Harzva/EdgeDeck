@@ -14,7 +14,7 @@ public final class EdgeDrawerController: NSObject {
     )
 
     public let fixedSide: EdgeDockSide?
-    public internal(set) var isVisible: Bool = false
+    @Published public internal(set) var isVisible: Bool = false
     public internal(set) var currentDockSide: EdgeDockSide
     public internal(set) var currentBodyWidth: CGFloat
     public internal(set) var activeWorkbenchItemID: UUID?
@@ -1034,6 +1034,9 @@ public final class EdgeDrawerController: NSObject {
                 publicAIOnly: isVisualCheckMode ? visualCheckPublicAIOnly : false,
                 dropNotice: lastDropNotice,
                 dropNonce: dropNonce,
+                visibilityUpdates: isVisualCheckMode
+                    ? Just(false).eraseToAnyPublisher()
+                    : $isVisible.eraseToAnyPublisher(),
                 onSelectWorkbench: { [weak self] item in
                     self?.expandWorkbench(item)
                 },

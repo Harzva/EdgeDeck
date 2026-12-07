@@ -360,18 +360,8 @@ internal struct EdgeScreenRecorderPanelView: View {
         let first = wins[0]
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 7) {
-                if let appPath = first.appPath {
-                    Image(nsImage: EdgePinnedIconCache.shared.fileIcon(forPath: appPath))
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: 22, height: 22)
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                } else {
-                    Image(systemName: "macwindow")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(tokens.accent)
-                        .frame(width: 22, height: 22)
-                }
+                EdgeRecordableWindowAppIcon(window: first, size: 22)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 Text("\(first.appName) · \(wins.count) 个独立窗口")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(tokens.primaryText)

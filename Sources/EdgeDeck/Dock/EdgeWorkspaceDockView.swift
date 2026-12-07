@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import EdgeDeckCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -96,6 +97,7 @@ public struct EdgeWorkspaceDockView: View {
     public let publicAIOnly: Bool
     public let dropNotice: String?
     public let dropNonce: Int
+    private let visibilityUpdates: AnyPublisher<Bool, Never>?
 
     public let onSelectWorkbench: @MainActor (EdgePinnedItem) -> Void
     public let onCollapseWorkbench: @MainActor () -> Void
@@ -114,6 +116,7 @@ public struct EdgeWorkspaceDockView: View {
     @State private var reloadNonce: Int = 0
     @State private var statusBanner: String?
     @State private var isLocalSwiftUIDropTargeted: Bool = false
+    @State private var isPanelVisible: Bool
 
     @State private var dockApps: [EdgeDiscoveredDockApp] = []
     @State private var discoveredServices: [EdgeDiscoveredWebService] = []
@@ -121,6 +124,9 @@ public struct EdgeWorkspaceDockView: View {
     @State private var hasLoadedDockApps: Bool = false
     @State private var hasAutoScannedServices: Bool = false
     @State private var multiHomeProviders: [EdgeMultiHomeProviderGroup] = []
+    @State private var multiHomeRuntime = EdgeMultiHomeRuntimeSnapshot()
+    @StateObject private var accountQuotaStore = EdgeAccountQuotaStore()
+    @State private var expandedAccountIDs: Set<String> = []
 
     public init(
         side: EdgeDockSide,
@@ -138,6 +144,7 @@ public struct EdgeWorkspaceDockView: View {
         publicAIOnly: Bool = false,
         dropNotice: String? = nil,
         dropNonce: Int = 0,
+        visibilityUpdates: AnyPublisher<Bool, Never>? = nil,
         onSelectWorkbench: @escaping @MainActor (EdgePinnedItem) -> Void,
         onCollapseWorkbench: @escaping @MainActor () -> Void,
         onLiveResizeWidth: @escaping @MainActor (CGFloat) -> Void,
@@ -164,6 +171,8 @@ public struct EdgeWorkspaceDockView: View {
         self.publicAIOnly = publicAIOnly
         self.dropNotice = dropNotice
         self.dropNonce = dropNonce
+        self.visibilityUpdates = visibilityUpdates
+        self._isPanelVisible = State(initialValue: visibilityUpdates == nil)
         self._railMode = State(initialValue: RailPanelMode(initial: initialRailMode))
         let resolvedInitialTab: DockFilterTab = {
             switch initialRailMode {
@@ -376,6 +385,12 @@ public struct EdgeWorkspaceDockView: View {
         }
         .onChange(of: preferences.multiHomeExtraDirectories) { _ in
             refreshMultiHomeCardIfNeeded()
+        }
+        .onReceive(visibilityUpdates ?? Empty().eraseToAnyPublisher()) { visible in
+            isPanelVisible = visible
+            if !visible {
+                multiHomeRuntime = EdgeMultiHomeRuntimeSnapshot()
+            }
         }
         .onChange(of: screenshotStore.highlightedScreenshotID) { highlightedID in
             if highlightedID != nil && preferences.autoRevealDrawerOnNewScreenshot {
@@ -1108,18 +1123,41 @@ public struct EdgeWorkspaceDockView: View {
 
     @ViewBuilder
     private var fusedMultiHomeProviderCardsView: some View {
+        let accountIDs = multiHomeProviders.filter(\.isMultiAccount).flatMap { $0.accounts.map(\.id) }
+        let accountHues = EdgeAccountColorBar.hues(for: accountIDs)
+        let monitoredProviders = isPanelVisible ? multiHomeProviders : []
         VStack(alignment: .leading, spacing: 5) {
             ForEach(filteredMultiHomeProviders) { provider in
                 EdgeFusedAIAgentProviderCard(
                     provider: provider,
+                    accountHues: accountHues,
+                    runtimeStatus: multiHomeRuntime,
                     side: side,
                     runningAppsMonitor: runningAppsMonitor,
                     extensionManager: extensionManager,
+                    expandedAccountIDs: $expandedAccountIDs,
+                    quotaStore: accountQuotaStore,
                     onStatusNotice: { notice in
                         flashStatus(notice)
                     }
                 )
             }
+        }
+        .task(id: monitoredProviders) {
+            await trackMultiHomeRuntime(monitoredProviders)
+        }
+    }
+
+    @MainActor
+    private func trackMultiHomeRuntime(_ providers: [EdgeMultiHomeProviderGroup]) async {
+        guard !providers.isEmpty else { return }
+        while !Task.isCancelled {
+            let snapshot = await EdgeMultiHomeRuntimeProbe.snapshot(providers: providers)
+            guard !Task.isCancelled, isPanelVisible else { return }
+            if snapshot != multiHomeRuntime {
+                multiHomeRuntime = snapshot
+            }
+            try? await Task.sleep(for: .seconds(3))
         }
     }
 

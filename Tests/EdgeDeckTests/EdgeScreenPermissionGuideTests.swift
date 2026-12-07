@@ -5,6 +5,12 @@ import XCTest
 
 final class EdgeScreenPermissionGuideTests: XCTestCase {
     @MainActor
+    private final class StateBox<T>: @unchecked Sendable {
+        var value: T
+        init(_ value: T) { self.value = value }
+    }
+
+    @MainActor
     func testSystemRelaunchResumesOnlyRecentAuthorizationOnce() throws {
         let suite = "EdgeDeck.grant-test." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -20,10 +26,10 @@ final class EdgeScreenPermissionGuideTests: XCTestCase {
     @MainActor
     func testReopeningAfterRemovalShowsTheGuideAgain() {
         _ = NSApplication.shared
-        var permissionGranted = true
+        let permissionGranted = StateBox(true)
         let guide = EdgePermissionDragGuideController { kind in
             XCTAssertEqual(kind, .screenRecording)
-            return permissionGranted
+            return permissionGranted.value
         }
         defer { guide.dismiss() }
 
@@ -34,7 +40,7 @@ final class EdgeScreenPermissionGuideTests: XCTestCase {
         guide.dismiss()
         XCTAssertFalse(guide.isVisible)
 
-        permissionGranted = false
+        permissionGranted.value = false
         guide.show(for: .screenRecording, onGranted: {
             XCTFail("Removing the old entry must not count as a new grant.")
         })
@@ -44,25 +50,25 @@ final class EdgeScreenPermissionGuideTests: XCTestCase {
     @MainActor
     func testReauthorizationCompletesAfterRevocationThenGrant() async throws {
         _ = NSApplication.shared
-        var observations: [Bool] = []
+        let observations = StateBox<[Bool]>([])
         let guide = EdgePermissionDragGuideController { _ in
             // Existing grant on open, followed by removal and reapproval on successive checks.
-            let granted = observations.count != 1
-            observations.append(granted)
+            let granted = observations.value.count != 1
+            observations.value.append(granted)
             return granted
         }
         defer { guide.dismiss() }
 
-        var grantCount = 0
-        guide.show(for: .screenRecording, isReauthorizing: true, onGranted: { grantCount += 1 })
-        XCTAssertEqual(grantCount, 0)
+        let grantCount = StateBox(0)
+        guide.show(for: .screenRecording, isReauthorizing: true, onGranted: { grantCount.value += 1 })
+        XCTAssertEqual(grantCount.value, 0)
         XCTAssertTrue(guide.isVisible)
 
         let deadline = ContinuousClock.now + .seconds(8)
-        while grantCount == 0, ContinuousClock.now < deadline {
+        while grantCount.value == 0, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(50))
         }
-        XCTAssertEqual(observations, [true, false, true])
-        XCTAssertEqual(grantCount, 1)
+        XCTAssertEqual(observations.value, [true, false, true])
+        XCTAssertEqual(grantCount.value, 1)
     }
 }

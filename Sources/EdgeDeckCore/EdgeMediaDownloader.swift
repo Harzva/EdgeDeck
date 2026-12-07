@@ -1,3 +1,4 @@
+import AVFoundation
 import Combine
 import Foundation
 
@@ -16,7 +17,6 @@ public final class EdgeMediaDownloader: ObservableObject {
     @Published public private(set) var statesByItemID: [UUID: DownloadState] = [:]
 
     private var activeBoxes: [UUID: DownloadProcessBox] = [:]
-    private var activeGenerations: [UUID: UInt64] = [:]
 
     private let ytdlpLocator: @Sendable () -> String?
     private let ffmpegLocator: @Sendable () -> String?
@@ -103,22 +103,25 @@ public final class EdgeMediaDownloader: ObservableObject {
             .appendingPathComponent("%(title).60s [%(id)s].%(ext)s", isDirectory: false)
             .path
 
-        var args: [String] = [
-            "--no-playlist",
-            "--merge-output-format", "mp4",
-            "-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/best",
-            "-o", outputTemplate,
-        ]
-
-        if let ffmpegPath {
-            let trimmedFFmpeg = ffmpegPath.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmedFFmpeg.isEmpty {
-                let ffmpegDir = URL(fileURLWithPath: trimmedFFmpeg)
-                    .standardizedFileURL
-                    .deletingLastPathComponent()
-                    .path
-                args.append(contentsOf: ["--ffmpeg-location", ffmpegDir])
-            }
+        let ffmpegPath = ffmpegPath?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let compatibleMP4 = "b[ext=mp4][vcodec^=avc]"
+        var args = ["--no-playlist", "--no-simulate", "-o", outputTemplate]
+        if let ffmpegPath, !ffmpegPath.isEmpty {
+            let ffmpegDir = URL(fileURLWithPath: ffmpegPath)
+                .standardizedFileURL
+                .deletingLastPathComponent()
+                .path
+            // AVPlayer on some Macs can only play the audio from an AV1 MP4.
+            let compatibleStreams = "bv[ext=mp4][vcodec^=avc]+ba[ext=m4a]"
+            args.append(contentsOf: [
+                "-f", "\(compatibleStreams)/\(compatibleMP4)/bv*+ba/b",
+                "-S", "vcodec:h264,acodec:aac",
+                "--merge-output-format", "mp4",
+                "--remux-video", "mp4",
+                "--ffmpeg-location", ffmpegDir,
+            ])
+        } else {
+            args.append(contentsOf: ["-f", "\(compatibleMP4)/b[ext=mp4]"])
         }
 
         args.append(contentsOf: [
@@ -160,23 +163,18 @@ public final class EdgeMediaDownloader: ObservableObject {
     /// Resolves the final downloaded media file path from `yt-dlp --print after_move:filepath` stdout lines.
     nonisolated public static func resolveCompletedFilePath(
         fromStdoutLines lines: [String],
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        outputDirectory: URL? = nil
     ) -> String? {
-        let candidates = lines
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && !$0.hasPrefix("[") }
-
-        for candidate in candidates.reversed() {
-            var isDir: ObjCBool = false
-            if fileManager.fileExists(atPath: candidate, isDirectory: &isDir), !isDir.boolValue {
-                return candidate
-            }
-        }
-
-        for candidate in candidates.reversed() {
-            if candidate.hasPrefix("/") {
-                return candidate
-            }
+        let outputDirectoryPath = outputDirectory?.resolvingSymlinksInPath().path
+        for line in lines.reversed() {
+            let candidate = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard candidate.hasPrefix("/") else { continue }
+            let url = URL(fileURLWithPath: candidate).resolvingSymlinksInPath()
+            if let outputDirectoryPath, url.deletingLastPathComponent().path != outputDirectoryPath { continue }
+            guard fileManager.fileExists(atPath: url.path),
+                  (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            return url.path
         }
         return nil
     }
@@ -187,6 +185,7 @@ public final class EdgeMediaDownloader: ObservableObject {
         urlString: String,
         outputDirectory: URL? = nil
     ) {
+        cancel(itemID: itemID)
         let trimmedURL = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let parsedURL = URL(string: trimmedURL),
               EdgePinInputResolver.isAllowedWebURL(parsedURL) else {
@@ -200,17 +199,14 @@ public final class EdgeMediaDownloader: ObservableObject {
         }
 
         let targetDir = (outputDirectory ?? EdgeAppPaths.shared.mediaDownloadsDirectory).standardizedFileURL
+        // Keep partial files and outdated downloads out of yt-dlp's output cache.
+        let stagingDir = targetDir.appendingPathComponent(".edgedeck-\(UUID().uuidString)", isDirectory: true)
         do {
-            try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
         } catch {
             statesByItemID[itemID] = .failed(message: "无法创建下载目录：\(error.localizedDescription)")
             return
         }
-
-        // Cancel any previous download for the same item.
-        let generation = (activeGenerations[itemID] ?? 0) &+ 1
-        activeGenerations[itemID] = generation
-        activeBoxes.removeValue(forKey: itemID)?.cancel()
 
         let box = DownloadProcessBox()
         activeBoxes[itemID] = box
@@ -219,7 +215,7 @@ public final class EdgeMediaDownloader: ObservableObject {
         let ffmpegPath = ffmpegLocator()
         let arguments = Self.buildYTDLPArguments(
             urlString: trimmedURL,
-            outputDirectory: targetDir,
+            outputDirectory: stagingDir,
             ffmpegPath: ffmpegPath
         )
 
@@ -231,10 +227,7 @@ public final class EdgeMediaDownloader: ObservableObject {
         let onProgress: @Sendable (String) -> Void = { [weak self] progressText in
             guard let strongSelf = self else { return }
             Task { @MainActor in
-                guard strongSelf.activeGenerations[itemID] == generation,
-                      !box.isCancelled else {
-                    return
-                }
+                guard strongSelf.activeBoxes[itemID] === box else { return }
                 strongSelf.statesByItemID[itemID] = .downloading(progressText: progressText)
             }
         }
@@ -243,33 +236,77 @@ public final class EdgeMediaDownloader: ObservableObject {
             let outcome = Self.runYTDLPProcess(
                 executablePath: ytdlpPath,
                 arguments: arguments,
+                outputDirectory: stagingDir,
                 homeLocalBin: homeLocalBin,
                 box: box,
                 onProgress: onProgress
             )
 
-            guard let strongSelf = self else { return }
-            Task { @MainActor in
-                guard strongSelf.activeGenerations[itemID] == generation else {
-                    return
-                }
-                strongSelf.activeBoxes.removeValue(forKey: itemID)
-                if box.isCancelled {
-                    strongSelf.statesByItemID[itemID] = .idle
+            Task { @MainActor [weak self] in
+                defer { try? FileManager.default.removeItem(at: stagingDir) }
+                guard let self, self.activeBoxes[itemID] === box else { return }
+                if case let .completed(filePath) = outcome {
+                    self.statesByItemID[itemID] = .downloading(progressText: "正在校验视频…")
+                    let url = URL(fileURLWithPath: filePath)
+                    let validationError = await Self.previewValidationError(for: url)
+                    guard self.activeBoxes[itemID] === box else { return }
+                    if let validationError {
+                        self.statesByItemID[itemID] = .failed(message: validationError)
+                    } else {
+                        self.statesByItemID[itemID] = Self.saveVerifiedVideo(at: url, to: targetDir)
+                    }
                 } else {
-                    strongSelf.statesByItemID[itemID] = outcome
+                    self.statesByItemID[itemID] = outcome
                 }
+                self.activeBoxes.removeValue(forKey: itemID)
             }
         }
     }
 
     public func cancel(itemID: UUID) {
-        activeGenerations[itemID] = (activeGenerations[itemID] ?? 0) &+ 1
         if let box = activeBoxes.removeValue(forKey: itemID) {
             box.cancel()
         }
         if case .downloading = statesByItemID[itemID] {
             statesByItemID[itemID] = .idle
+        }
+    }
+
+    nonisolated private static func previewValidationError(for url: URL) async -> String? {
+        let asset = AVURLAsset(url: url)
+        do {
+            guard !(try await asset.loadTracks(withMediaType: .video)).isEmpty else {
+                return "下载结果缺少视频轨道，请重试"
+            }
+            guard try await asset.load(.isPlayable) else {
+                return "下载的视频编码无法在当前 Mac 上预览"
+            }
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.maximumSize = CGSize(width: 320, height: 320)
+            _ = try await generator.image(at: .zero)
+            return nil
+        } catch {
+            return "无法读取下载文件的视频画面，请重试"
+        }
+    }
+
+    nonisolated private static func saveVerifiedVideo(at source: URL, to directory: URL) -> DownloadState {
+        let baseName = source.deletingPathExtension().lastPathComponent
+        let fileExtension = source.pathExtension
+        var destination = directory.appendingPathComponent(source.lastPathComponent)
+        var suffix = 2
+        while true {
+            do {
+                try FileManager.default.moveItem(at: source, to: destination)
+                return .completed(filePath: destination.path)
+            } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                // Keep previously downloaded files intact, including incompatible copies.
+                destination = directory.appendingPathComponent("\(baseName) (\(suffix))")
+                    .appendingPathExtension(fileExtension)
+                suffix += 1
+            } catch {
+                return .failed(message: "无法保存下载的视频：\(error.localizedDescription)")
+            }
         }
     }
 
@@ -283,6 +320,7 @@ public final class EdgeMediaDownloader: ObservableObject {
     nonisolated private static func runYTDLPProcess(
         executablePath: String,
         arguments: [String],
+        outputDirectory: URL,
         homeLocalBin: String,
         box: DownloadProcessBox,
         onProgress: @escaping @Sendable (String) -> Void
@@ -307,12 +345,8 @@ public final class EdgeMediaDownloader: ObservableObject {
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
 
-        guard box.attach(process) else {
-            return .idle
-        }
-
         do {
-            try process.run()
+            guard try box.launch(process) else { return .idle }
         } catch {
             return .failed(message: "启动 yt-dlp 失败：\(error.localizedDescription)")
         }
@@ -346,7 +380,7 @@ public final class EdgeMediaDownloader: ObservableObject {
         }
 
         if process.terminationStatus == 0,
-           let completedPath = Self.resolveCompletedFilePath(fromStdoutLines: stdoutLines) {
+           let completedPath = Self.resolveCompletedFilePath(fromStdoutLines: stdoutLines, outputDirectory: outputDirectory) {
             return .completed(filePath: completedPath)
         }
 
@@ -422,12 +456,13 @@ private final class DownloadProcessBox: @unchecked Sendable {
     private var process: Process?
     private var cancelled = false
 
-    func attach(_ process: Process) -> Bool {
+    func launch(_ process: Process) throws -> Bool {
         lock.lock()
         defer { lock.unlock() }
         if cancelled {
             return false
         }
+        try process.run()
         self.process = process
         return true
     }
