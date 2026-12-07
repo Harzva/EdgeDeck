@@ -292,7 +292,7 @@ internal struct EdgeScreenRecorderPanelView: View {
                 Image(systemName: "macwindow.on.rectangle")
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(tokens.accent)
-                Text("可录制的软件与终端窗口")
+                Text("当前桌面的可录窗口")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(tokens.secondaryText)
                 Text("\(recorder.availableWindows.count)")
@@ -311,7 +311,7 @@ internal struct EdgeScreenRecorderPanelView: View {
                     .padding(.vertical, 4)
             } else {
                 LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(groupedWindows.prefix(12), id: \.key) { group in
+                    ForEach(groupedWindows, id: \.key) { group in
                         if group.windows.count > 1 {
                             multiWindowGroup(group.windows)
                         } else if let win = group.windows.first {
@@ -382,14 +382,18 @@ internal struct EdgeScreenRecorderPanelView: View {
             }
             ForEach(wins) { win in
                 HStack(spacing: 6) {
-                    Text("└")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(tokens.tertiaryText)
-                    Text("\(win.displayTitle) · \(win.formattedDimensions)")
-                        .font(.system(size: 10))
-                        .foregroundStyle(tokens.secondaryText)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    EdgeRecordableWindowPreview(window: win, source: recorder.windowPreviews)
+                        .id(win.windowID)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(win.displayTitle)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(tokens.primaryText)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text(win.formattedDimensions)
+                            .font(.system(size: 10).monospacedDigit())
+                            .foregroundStyle(tokens.secondaryText)
+                    }
                     Spacer(minLength: 4)
                     Button {
                         Task { @MainActor in
@@ -407,7 +411,7 @@ internal struct EdgeScreenRecorderPanelView: View {
                     .disabled(isRecordingActive)
                     .help("仅录制此独立窗口")
                 }
-                .padding(.leading, 26)
+                .padding(.leading, 8)
             }
         }
         .padding(.horizontal, 8)
@@ -420,18 +424,8 @@ internal struct EdgeScreenRecorderPanelView: View {
 
     private func windowRow(_ win: EdgeRecordableWindow) -> some View {
         HStack(spacing: 7) {
-            if let appPath = win.appPath {
-                Image(nsImage: EdgePinnedIconCache.shared.fileIcon(forPath: appPath))
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 22, height: 22)
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-            } else {
-                Image(systemName: "macwindow")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(tokens.accent)
-                    .frame(width: 22, height: 22)
-            }
+            EdgeRecordableWindowPreview(window: win, source: recorder.windowPreviews)
+                .id(win.windowID)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(win.appName)
