@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Pin AI-agent deliverables to the EdgeDeck dock store (stdlib only)."""
-import argparse, json, os, re, stat, sys, tempfile, uuid
+import argparse, json, os, re, shlex, stat, sys, tempfile, uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
@@ -138,22 +138,85 @@ def cmd_unpin(a):
     print(f"unpinned {removed} item(s)")
 
 
+def launcher(skill):
+    script = shlex.quote(str(skill / "scripts/edgedeck-handoff.py"))
+    return f'#!/bin/sh\nexec python3 -B {script} "$@"\n'
+
+
+def legacy_launcher(skill):
+    return f'#!/bin/sh\nexec python3 -B "{skill / "scripts/edgedeck-handoff.py"}" "$@"\n'
+
+
+def link_destination(link):
+    return Path(os.path.abspath(link.parent / os.readlink(link)))
+
+
+def update_link(link, destination):
+    link.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=link.parent, prefix=".edgedeck-install-") as temp:
+        staged = Path(temp) / "skill"
+        staged.symlink_to(destination, target_is_directory=True)
+        os.replace(staged, link)
+
+
+def write_launcher(wrapper, contents):
+    wrapper.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=wrapper.parent, prefix=".edgedeck-install-") as temp:
+        staged = Path(temp) / "edgedeck-pin"
+        staged.write_text(contents, encoding="utf-8")
+        staged.chmod(0o755)
+        os.replace(staged, wrapper)
+
+
 def cmd_install(a):
-    home = Path(a.home).expanduser() if a.home else Path.home()
-    for name, rel in SKILL_HOMES:
-        if a.target in ("all", name):
-            link = home / rel / "edgedeck"
-            link.parent.mkdir(parents=True, exist_ok=True)
-            if link.is_symlink():
-                link.unlink()
-            link.symlink_to(SKILL_DIR)
-            print(f"linked {link}")
-    bin_dir = Path(a.bin_dir).expanduser() if a.bin_dir else home / ".local/bin"
-    bin_dir.mkdir(parents=True, exist_ok=True)
+    home = (Path(a.home).expanduser() if a.home else Path.home()).resolve()
+    managed_root = home / "Library/Application Support/EdgeDeck/AgentSkills"
+    marker = managed_root / "enabled"
+    managed = a.managed or marker.is_file()
+    skill = managed_root / "current" if managed else SKILL_DIR
+    if a.skill_dir:
+        links = [Path(a.skill_dir).expanduser().absolute() / "edgedeck"]
+    else:
+        links = [home / rel / "edgedeck" for name, rel in SKILL_HOMES if a.target in ("all", name)]
+    bin_dir = Path(a.bin_dir).expanduser().absolute() if a.bin_dir else home / ".local/bin"
     wrapper = bin_dir / "edgedeck-pin"
-    wrapper.write_text(f'#!/bin/sh\nexec python3 -B "{SKILL_DIR / "scripts/edgedeck-handoff.py"}" "$@"\n')
-    wrapper.chmod(0o755)
-    print(f"wrote {wrapper}")
+    contents = launcher(skill)
+
+    for link in links:
+        if link.is_symlink():
+            if link_destination(link) not in (skill, SKILL_DIR):
+                sys.exit(f"error: preserved existing skill link at {link}")
+        elif link.exists():
+            sys.exit(f"error: preserved existing skill at {link}")
+
+    if wrapper.is_symlink():
+        sys.exit(f"error: preserved existing CLI at {wrapper}")
+    prior = None
+    if wrapper.exists():
+        if not wrapper.is_file() or wrapper.stat().st_size > 4096:
+            sys.exit(f"error: preserved existing CLI at {wrapper}")
+        with wrapper.open("rb") as file:
+            prior = file.read(4097)
+        if prior not in (contents.encode(), launcher(SKILL_DIR).encode(), legacy_launcher(SKILL_DIR).encode()):
+            sys.exit(f"error: preserved existing CLI at {wrapper}")
+
+    if managed:
+        if managed_root.is_symlink() or (managed_root.exists() and not managed_root.is_dir()):
+            sys.exit(f"error: preserved existing managed path at {managed_root}")
+        if marker.is_symlink() or (marker.exists() and not marker.is_file()):
+            sys.exit(f"error: preserved existing activation path at {marker}")
+        managed_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        marker.touch(mode=0o600, exist_ok=True)
+
+    for link in links:
+        if not link.is_symlink() or link_destination(link) != skill:
+            update_link(link, skill)
+            print(f"linked {link}")
+    if prior != contents.encode() or not os.access(wrapper, os.X_OK):
+        write_launcher(wrapper, contents)
+        print(f"wrote {wrapper}")
+    if managed and not (skill / "SKILL.md").is_file():
+        print("Managed skill enabled. Launch or restart the bundled EdgeDeck app to publish it.")
 
 
 def build_parser():
@@ -181,7 +244,10 @@ def build_parser():
     s.add_argument("--side", choices=["left", "right", "top"])
     s.set_defaults(fn=cmd_unpin)
     s = sub.add_parser("install-skill")
-    s.add_argument("--target", default="all", choices=["all", "agents", "gemini", "codex", "claude"])
+    locations = s.add_mutually_exclusive_group()
+    locations.add_argument("--target", default="all", choices=["all", "agents", "gemini", "codex", "claude"])
+    locations.add_argument("--skill-dir", help="install to a custom host's skills directory")
+    s.add_argument("--managed", action="store_true", help="enable upgrades from the installed EdgeDeck app")
     s.add_argument("--home")
     s.add_argument("--bin-dir")
     s.set_defaults(fn=cmd_install)

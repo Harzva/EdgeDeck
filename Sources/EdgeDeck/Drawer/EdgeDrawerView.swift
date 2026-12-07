@@ -784,6 +784,13 @@ public struct EdgeDrawerView: View {
                     isExpanded: isExpanded,
                     userNickname: preferences.userNickname,
                     assistantName: preferences.assistantName,
+                    onOpenStarterBundle: {
+                        EdgeDeckCoordinator.shared.openHub(
+                            section: .marketplace,
+                            marketplaceTab: .curated,
+                            presentStarterSheet: true
+                        )
+                    },
                     onDismiss: {
                         withAnimation(.easeOut(duration: 0.16)) {
                             preferences.setWidgetVisible(.starterGuide, visible: false)
@@ -1000,6 +1007,13 @@ public struct EdgeDrawerView: View {
                 compact: compact,
                 userNickname: preferences.userNickname,
                 assistantName: preferences.assistantName,
+                onOpenStarterBundle: {
+                    EdgeDeckCoordinator.shared.openHub(
+                        section: .marketplace,
+                        marketplaceTab: .curated,
+                        presentStarterSheet: true
+                    )
+                },
                 onDismiss: {
                     withAnimation(.easeOut(duration: 0.16)) {
                         preferences.setWidgetVisible(.starterGuide, visible: false)

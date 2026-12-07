@@ -215,7 +215,7 @@
               <span class="deck-card-title">官方扩展市场</span>
             </span>
             <div class="deck-card-meta">
-              <span class="deck-pill-badge tone-ok">7 款就绪</span>
+              <span class="deck-pill-badge tone-ok">16 款就绪</span>
               <button type="button" class="focus-pin-btn" data-toggle-pin="extensions" title="切换固定 / 悬停聚焦">悬停</button>
             </div>
           </div>
@@ -290,7 +290,7 @@
         </h1>
 
         <p class="hero-lead">
-          EdgeDeck 静静贴合 Mac 的左、右与顶部边缘：悬停触发 Venom 液态磁吸，在 12+ 卡片与极简三线框皮肤间自由切换；左侧收拢全部 AI 应用、网页工作台与截图架，右侧按悬停聚焦展开 7 款官方与免编译自建小组件。
+          EdgeDeck 静静贴合 Mac 的左、右与顶部边缘：悬停触发 Venom 液态磁吸，在 12+ 卡片与极简三线框皮肤间自由切换；左侧收拢全部 AI 应用、网页工作台与截图架，右侧按悬停聚焦展开 16 款官方与免编译自建小组件。
         </p>
 
         <div class="hero-cta-row">
@@ -303,6 +303,10 @@
             <span>试着把右侧甲板甩到顶部</span>
             <span class="micro-arrow" aria-hidden="true">↗</span>
           </button>
+          <a href="#plugins" class="micro-trigger-btn">
+            <span>16 款官方插件交互手册</span>
+            <span class="micro-arrow" aria-hidden="true">↓</span>
+          </a>
           <a href="#showcase" class="micro-trigger-btn">
             <span>浏览 9 张实机 Retina 截图</span>
             <span class="micro-arrow" aria-hidden="true">↓</span>
@@ -313,7 +317,7 @@
           <li>17 MB 静止占用 · 0.0% Idle CPU</li>
           <li>零辅助功能与录屏权限</li>
           <li>12+ 卡片 / 三线框双表面皮肤</li>
-          <li>7 款官方免编译组件 · Agent 直创</li>
+          <li>16 款官方免编译组件 · Agent 直创</li>
         </ul>
 
         <!-- Inline control bar shown neatly on compact/mobile viewports -->
@@ -577,18 +581,18 @@
         <article class="showcase-studio-card">
           <div class="studio-card-info">
             <span class="showcase-kicker">04 · ZERO-COMPILE WIDGET MARKET</span>
-            <h3 class="showcase-card-title">免编译插件市场 · 7 款官方小组件一键装卸与参数微调</h3>
+            <h3 class="showcase-card-title">免编译插件市场 · 16 款官方小组件展示即手册与参数微调</h3>
             <p class="showcase-card-desc">
-              内置 <strong>任务管理器</strong>（应用内存聚合 + 后台异常红线预警）、<strong>HTML 工作台雷达</strong>、<strong>系统快捷控制</strong>、<strong>Colab GPU 监控</strong>、<strong>SSH 算力服务器</strong>、<strong>Taskline 任务桥</strong> 与 <strong>Hello Widget</strong>。代码与用户配置物理分离，支持在界面内实时调节 <code>configSchema</code> 阈值而不破坏 SHA-256 指纹。
+              首启默认推荐 5 款零权限必备组件（系统快捷控制、剪贴板历史、进程体检、空间窗口与专注热力图），完整收录 16 款官方扩展。每一款均配有可交互曲面舞台与 3 条场景化用法，代码与用户配置物理分离，支持实时微调 <code>configSchema</code> 而不破坏 SHA-256 指纹。
             </p>
             <div class="studio-tags">
-              <span>7 款官方套件</span>
-              <span>一键安装 / 卸载</span>
+              <span>16 款官方套件</span>
+              <span>5 款零权限推荐套装</span>
               <span>configSchema 实时微调</span>
               <span>SHA-256 + 防字节码污染</span>
             </div>
           </div>
-          <button type="button" class="showcase-figure-btn showcase-figure-wide" data-lightbox-src="./assets/showcase-widget-market.png" data-lightbox-title="免编译插件市场与参数微调（7 款官方小组件）" data-lightbox-desc="任务管理器、HTML 工作台雷达、系统快捷控制、Colab GPU 监控、SSH 算力服务器、Taskline 任务桥与 Hello Widget">
+          <button type="button" class="showcase-figure-btn showcase-figure-wide" data-lightbox-src="./assets/showcase-widget-market.png" data-lightbox-title="免编译插件市场与参数微调（16 款官方小组件）" data-lightbox-desc="展示即使用手册 · 5 款零权限新手推荐套装 · SHA-256 指纹保护与 configSchema 实时微调">
             <img src="./assets/showcase-widget-market.png" alt="EdgeDeck 免编译插件市场实机截图" loading="lazy">
             <span class="showcase-zoom-pill">点击放大检视</span>
           </button>
@@ -835,6 +839,40 @@
       </div>
     </section>
 
+    <!-- 3.5 OFFICIAL 16-PLUGIN SHOWCASE = USER MANUAL + 5-STARTER BUNDLE -->
+    <section id="plugins" class="centered-section plugins-manual-section" aria-label="官方插件市场与交互式使用手册">
+      <div class="section-header-centered plugins-manual-header">
+        <span class="section-pill">展示即使用手册 · 16 款官方组件</span>
+        <h2 class="section-title">每一款插件，看一眼就懂怎么用。</h2>
+        <p class="section-lead">
+          告别枯燥的技术清单。点击任意渐变舞台即可在无隙贴边曲面上切换真实交互状态；新用户还可一键打开「5 款零权限推荐套装」，默认勾选、开箱即用。
+        </p>
+        <div class="plugins-starter-cta-row">
+          <button type="button" id="open-starter-bundle-btn" class="btn-primary btn-sm" data-open-starter-bundle>
+            打开 5 款零权限新手推荐套装
+          </button>
+          <span class="plugins-starter-hint">0 TCC 隐私弹窗 · 0.0% 静止 CPU · SHA-256 指纹保护</span>
+        </div>
+      </div>
+
+      <div class="plugins-filter-bar" role="tablist" aria-label="筛选官方插件分类">
+        <button type="button" class="plugin-filter-pill is-active" role="tab" aria-selected="true" data-plugin-filter="starter">推荐必装 5</button>
+        <button type="button" class="plugin-filter-pill" role="tab" aria-selected="false" data-plugin-filter="all">全部 16</button>
+        <button type="button" class="plugin-filter-pill" role="tab" aria-selected="false" data-plugin-filter="system">系统与监控 4</button>
+        <button type="button" class="plugin-filter-pill" role="tab" aria-selected="false" data-plugin-filter="workspace">工作台 6</button>
+        <button type="button" class="plugin-filter-pill" role="tab" aria-selected="false" data-plugin-filter="ai">AI 与算力 2</button>
+        <button type="button" class="plugin-filter-pill" role="tab" aria-selected="false" data-plugin-filter="connector">效率连接器 4</button>
+      </div>
+
+      <div id="plugin-manual-stream" class="plugin-manual-stream" aria-live="polite"></div>
+
+      <div class="plugins-expand-footer">
+        <button type="button" id="plugin-manual-expand-btn" class="btn-secondary">
+          展开全部 16 款官方插件手册
+        </button>
+      </div>
+    </section>
+
     <!-- 4. FEATURE 3: ECOSYSTEM SYNERGY -->
     <section id="ecosystem" class="centered-section">
       <div class="section-header-centered">
@@ -1037,7 +1075,8 @@
           </div>
           <div class="footer-col">
             <h4>官方生态</h4>
-            <a href="#showcase">7 款官方免编译组件</a>
+            <a href="#plugins">16 款官方插件手册</a>
+            <button type="button" class="footer-link-btn" data-open-starter-bundle>5 款零权限推荐套装</button>
             <a href="#showcase">12+ 卡片与三线框皮肤</a>
             <a href="#ecosystem">Tendedero 顶边礼让</a>
             <a href="https://github.com/Harzva/EdgeDeck/blob/main/skills/microshell-rs-arch/SKILL.md" target="_blank" rel="noopener noreferrer">MicroShell-RS 架构指南</a>
@@ -1116,6 +1155,43 @@
       <div class="info-dialog-actions">
         <button type="button" id="info-copy-btn" class="btn-primary btn-sm">复制内容</button>
         <button type="button" id="info-done-btn" class="btn-secondary btn-sm">完成</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 5 Zero-TCC Starter Bundle Recommendation Dialog -->
+  <dialog id="starter-bundle-dialog" class="starter-bundle-dialog" aria-labelledby="starter-dialog-title">
+    <div class="starter-dialog-shell">
+      <div class="starter-dialog-head">
+        <div>
+          <div class="starter-dialog-title-row">
+            <h3 id="starter-dialog-title">新手推荐套装 · 5 款零权限必备组件</h3>
+            <span class="starter-zero-pill">0 TCC 弹窗 · 0.0% 静止 CPU</span>
+          </div>
+          <p class="starter-dialog-sub">默认勾选 5 款纯本地运行、无需任何系统隐私授权的官方组件。点击左侧任一条目可在右侧实时体验交互与用法手册。</p>
+        </div>
+        <button type="button" id="starter-dialog-close" class="info-close-btn" aria-label="关闭推荐套装弹窗">✕</button>
+      </div>
+
+      <div class="starter-dialog-grid">
+        <div class="starter-checklist-col">
+          <div class="starter-checklist-bar">
+            <span>推荐安装清单（5）</span>
+            <button type="button" id="starter-toggle-all-btn" class="starter-link-btn">取消全选</button>
+          </div>
+          <div id="starter-checklist-items" class="starter-checklist-items"></div>
+        </div>
+
+        <div id="starter-preview-col" class="starter-preview-col"></div>
+      </div>
+
+      <div class="starter-dialog-footer">
+        <span class="starter-trust-note">官方内置组件自动记录 SHA-256 目录树指纹，后续脚本变动自动触发重审保护</span>
+        <div class="starter-dialog-actions">
+          <button type="button" id="starter-browse-all-btn" class="btn-secondary btn-sm">先逛全部 16 款手册</button>
+          <a href="https://github.com/Harzva/EdgeDeck/releases/latest" target="_blank" rel="noopener noreferrer" class="btn-secondary btn-sm">下载 macOS 版 EdgeDeck</a>
+          <button type="button" id="starter-copy-guide-btn" class="btn-primary btn-sm">复制已选套装启用指引（5 款）</button>
+        </div>
       </div>
     </div>
   </dialog>

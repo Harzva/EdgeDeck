@@ -338,7 +338,43 @@ extension EdgePluginMarketplaceView {
             .lineLimit(1)
     }
 
-    // MARK: - Actions: Install / Import / Export / Manual Feed Refresh
+    var uninstalledRecommendedStarterItems: [EdgeMarketplaceItem] {
+        EdgeMarketplaceCatalog.recommendedStarterItems.filter {
+            extensionManager.item(for: $0.id) == nil
+        }
+    }
+
+    // MARK: - Actions: Install / Starter Bundle / Import / Export / Manual Feed Refresh
+
+    func installAndEnableStarterBundle(_ items: [EdgeMarketplaceItem]) {
+        lastExportedArchiveURL = nil
+        pendingTrustPrompt = nil
+        do {
+            let installedDescriptors = try EdgeMarketplaceCatalog.installAndTrustOfficialStarterItems(
+                items,
+                fromSearchRoots: bundledTemplateSearchRoots,
+                into: extensionManager.catalog.directoryURL,
+                trustStore: extensionManager.trustStore
+            )
+            preferences.hasDismissedStarterBundlePrompt = true
+            isShowingStarterSheet = false
+            EdgeExtensionLogoCache.shared.invalidate()
+            extensionManager.reload()
+            updateCoordinator.recomputeAvailableUpdates(extensionManager: extensionManager)
+            if let last = installedDescriptors.last {
+                selectedInstalledID = last.id
+            }
+            Task { @MainActor in
+                await extensionManager.refreshAllCards()
+            }
+            if !installedDescriptors.isEmpty {
+                let names = installedDescriptors.map { $0.manifest.name }.joined(separator: "、")
+                showStatus("已安装并记录 SHA-256 信任启用 \(installedDescriptors.count) 款推荐组件：\(names)", tone: "ok")
+            }
+        } catch {
+            showStatus("推荐套装安装失败：\(localizedMarketplaceError(error))", tone: "error")
+        }
+    }
 
     func installBundledItem(_ item: EdgeMarketplaceItem, templateName: String) {
         lastExportedArchiveURL = nil
@@ -399,52 +435,36 @@ extension EdgePluginMarketplaceView {
         }
     }
 
-    func installRemoteArchiveItem(_ item: EdgeMarketplaceItem, downloadURL: URL) async {
+    func installRemoteArchiveItem(_ item: EdgeMarketplaceItem) async {
         lastExportedArchiveURL = nil
-        guard downloadURL.scheme?.lowercased() == "https" else {
-            showStatus("仅允许从 https:// 地址下载扩展包", tone: "error")
-            return
-        }
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 15
-        config.timeoutIntervalForResource = 20
-        let session = URLSession(configuration: config)
-        defer { session.invalidateAndCancel() }
-
         do {
-            let (data, response) = try await session.data(from: downloadURL)
-            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                showStatus("下载失败：HTTP \(http.statusCode)", tone: "error")
-                return
-            }
-            guard UInt64(data.count) <= EdgeMarketplaceCatalog.maxArchiveBytes else {
-                showStatus("下载的扩展包超过 10 MB 安全上限，已拒绝", tone: "error")
-                return
-            }
-            let tempArchive = FileManager.default.temporaryDirectory
-                .appendingPathComponent("edgedeck-download-\(UUID().uuidString).edgedeckext")
-            try data.write(to: tempArchive, options: .atomic)
-            defer { try? FileManager.default.removeItem(at: tempArchive) }
-
-            let descriptor = try EdgeMarketplaceCatalog.importExtensionArchive(
-                from: tempArchive,
-                into: extensionManager.catalog.directoryURL,
-                overwriteExisting: false,
-                expectedSHA256: item.sha256,
-                expectedExtensionID: item.id
+            let result = try await updateCoordinator.installOrUpgradeRemoteItem(
+                item,
+                extensionManager: extensionManager,
+                extensionConfigsDirectory: paths.extensionConfigsDirectory,
+                allowAutoTrustOfficial: false
             )
-            EdgeExtensionLogoCache.shared.invalidate()
-            extensionManager.reload()
-            updateCoordinator.recomputeAvailableUpdates(extensionManager: extensionManager)
-            selectedInstalledID = descriptor.id
-            let fingerprint = (try? extensionManager.trustStore.fingerprint(for: descriptor).shortSummary) ?? "sha256"
+            selectedInstalledID = result.descriptor.id
+            let originLabel = Self.formattedOriginLabel(for: result, isOfficial: item.isOfficial)
             pendingTrustPrompt = PendingTrustPrompt(
-                extensionID: descriptor.id,
-                displayName: descriptor.manifest.name,
-                fingerprintSummary: fingerprint,
-                originLabel: "远程扩展包"
+                extensionID: result.descriptor.id,
+                displayName: result.descriptor.manifest.name,
+                fingerprintSummary: result.treeFingerprint.shortSummary,
+                originLabel: originLabel
             )
-            showStatus("已安全导入「\(descriptor.manifest.name)」（默认未信任）", tone: "warn")
+            let configNote = result.preservedConfig ? "，用户配置已保留" : ""
+            if result.signatureVerified {
+                let sigTag = item.isOfficial ? "官方已验签" : "第三方已验签"
+                showStatus(
+                    "已安全导入「\(result.descriptor.manifest.name)」（\(sigTag)\(configNote)，请核验 SHA-256 后启用）",
+                    tone: "warn"
+                )
+            } else {
+                showStatus(
+                    "已安全导入「\(result.descriptor.manifest.name)」（默认未信任\(configNote)，请核验 SHA-256）",
+                    tone: "warn"
+                )
+            }
         } catch {
             showStatus("下载或导入失败：\(localizedMarketplaceError(error))", tone: "error")
         }
@@ -560,6 +580,9 @@ extension EdgePluginMarketplaceView {
         if let etag = updateCoordinator.lastETag, !etag.isEmpty {
             parts.append("ETag 已缓存")
         }
+        if updateCoordinator.officialRegistryPublicKey != nil {
+            parts.append("官方公钥已就绪")
+        }
         return parts.joined(separator: " · ")
     }
 
@@ -574,21 +597,35 @@ extension EdgePluginMarketplaceView {
         switch result {
         case let .success(descriptor):
             selectedInstalledID = descriptor.id
+            let upgradeResult = updateCoordinator.lastUpgradeResultsByID[descriptor.id]
+            let isSigVerified = upgradeResult?.signatureVerified == true
+            let isOfficialItem = update.catalogItem.isOfficial
             if update.isOfficialVerified {
+                let verifyTag = (isSigVerified && isOfficialItem) ? "官方已验签 · 配置已保留" : "官方 SHA-256 已校验，配置已保留"
                 showStatus(
-                    "已更新「\(update.name)」至 v\(descriptor.manifest.version)（官方 SHA-256 已校验，配置已保留）",
+                    "已更新「\(update.name)」至 v\(descriptor.manifest.version)（\(verifyTag)）",
                     tone: "ok"
                 )
             } else {
-                let fingerprint = (try? extensionManager.trustStore.fingerprint(for: descriptor).shortSummary) ?? "sha256"
+                let fingerprint = upgradeResult?.treeFingerprint.shortSummary
+                    ?? (try? extensionManager.trustStore.fingerprint(for: descriptor).shortSummary)
+                    ?? "sha256"
+                let originLabel: String = {
+                    if let upgradeResult {
+                        return Self.formattedOriginLabel(for: upgradeResult, isOfficial: isOfficialItem)
+                    }
+                    return "第三方更新包 v\(descriptor.manifest.version)"
+                }()
                 pendingTrustPrompt = PendingTrustPrompt(
                     extensionID: descriptor.id,
                     displayName: descriptor.manifest.name,
                     fingerprintSummary: fingerprint,
-                    originLabel: "第三方更新包 v\(descriptor.manifest.version)"
+                    originLabel: originLabel
                 )
+                let sigNote = isSigVerified ? (isOfficialItem ? "官方已验签，" : "第三方已验签，") : ""
+                let configNote = upgradeResult?.preservedConfig == true ? "用户配置已保留，" : ""
                 showStatus(
-                    "已更新「\(update.name)」至 v\(descriptor.manifest.version)，请核验 SHA-256 后启用",
+                    "已更新「\(update.name)」至 v\(descriptor.manifest.version)（\(sigNote)\(configNote)请核验 SHA-256 后启用）",
                     tone: "warn"
                 )
             }
@@ -605,17 +642,23 @@ extension EdgePluginMarketplaceView {
             bundledTemplateSearchRoots: bundledTemplateSearchRoots,
             autoTrustOfficialVerified: true
         )
+        let officialSigCount = report.signatureVerifiedIDs.filter {
+            updateCoordinator.isOfficialSignatureVerified(for: $0)
+        }.count
+        let sigSummary = officialSigCount == 0
+            ? ""
+            : "（其中 \(officialSigCount) 项官方已验签）"
         if report.failed.isEmpty && report.needsManualTrustIDs.isEmpty {
-            showStatus("已全部更新 \(report.succeededIDs.count) 项插件并保留个人配置", tone: "ok")
+            showStatus("已全部更新 \(report.succeededIDs.count) 项插件\(sigSummary)并保留个人配置", tone: "ok")
         } else if report.failed.isEmpty {
             showStatus(
-                "已更新 \(report.succeededIDs.count) 项插件，其中 \(report.needsManualTrustIDs.count) 项第三方插件待手动核验信任",
+                "已更新 \(report.succeededIDs.count) 项插件\(sigSummary)，其中 \(report.needsManualTrustIDs.count) 项第三方插件待手动核验信任",
                 tone: "warn"
             )
         } else {
             let failedNames = report.failed.map(\.name).joined(separator: "、")
             showStatus(
-                "完成更新 \(report.succeededIDs.count)/\(report.totalAttempted) 项；失败（已保留旧版）：\(failedNames)",
+                "完成更新 \(report.succeededIDs.count)/\(report.totalAttempted) 项\(sigSummary)；失败（已保留旧版）：\(failedNames)",
                 tone: report.succeededIDs.isEmpty ? "error" : "warn"
             )
         }
@@ -665,10 +708,78 @@ extension EdgePluginMarketplaceView {
     }
 
     func localizedMarketplaceError(_ error: Error) -> String {
+        Self.localizedErrorMessage(error)
+    }
+
+    public static func compatibilityWarningBadgeText(
+        for status: EdgeRegistryCompatibilityStatus
+    ) -> String? {
+        switch status {
+        case .compatible:
+            return nil
+        case let .incompatibleHost(required, _):
+            return "需 EdgeDeck v\(required)+"
+        case .unsupportedPlatform:
+            return "不支持当前平台"
+        }
+    }
+
+    public static func compatibilityDetailMessage(
+        for status: EdgeRegistryCompatibilityStatus,
+        availableVersion: String? = nil
+    ) -> String? {
+        switch status {
+        case .compatible:
+            return nil
+        case let .incompatibleHost(required, current):
+            if let availableVersion, !availableVersion.isEmpty {
+                return "v\(availableVersion) 需要 EdgeDeck v\(required)+（当前主机 v\(current)），请先升级 EdgeDeck。"
+            }
+            return "该插件需要 EdgeDeck v\(required)+（当前主机 v\(current)）。"
+        case let .unsupportedPlatform(current, available):
+            let availableText = available.isEmpty ? "其他架构" : available.joined(separator: " / ")
+            if let availableVersion, !availableVersion.isEmpty {
+                return "v\(availableVersion) 暂不支持当前架构（\(current)），可用平台：\(availableText)。"
+            }
+            return "该插件暂不支持当前架构（\(current)），可用平台：\(availableText)。"
+        }
+    }
+
+    public static func formattedOriginLabel(
+        for result: EdgeRegistryUpgradeResult,
+        isOfficial: Bool = true
+    ) -> String {
+        if result.wasUpgrade {
+            let previous = result.previousVersion ?? "?"
+            let transition = "v\(previous) → v\(result.newVersion)"
+            if result.signatureVerified {
+                return isOfficial
+                    ? "官方已验签 · 原子升级 (\(transition))"
+                    : "第三方已验签 · 原子升级 (\(transition))"
+            }
+            return "SHA-256 已校验 · 原子升级 (\(transition))"
+        }
+        if result.signatureVerified {
+            return isOfficial ? "官方已验签 · 远程安装" : "第三方已验签 · 远程安装"
+        }
+        return "SHA-256 已校验 · 远程安装"
+    }
+
+    public static func localizedErrorMessage(_ error: Error) -> String {
         guard let marketError = error as? EdgeMarketplaceError else {
             return error.localizedDescription
         }
         switch marketError {
+        case let .insecureFeedURL(url):
+            return "安全拦截：订阅源与下载地址仅支持 https://（已拒绝 \(url)）"
+        case let .feedResponseTooLarge(size):
+            return "安全拦截：插件索引响应超过 512 KB 上限（\(size) 字节）"
+        case let .feedFetchFailed(message):
+            return "拉取插件索引失败：\(message)"
+        case let .invalidFeedFormat(message):
+            return "插件索引 JSON 格式无效：\(message)"
+        case let .invalidArchive(message):
+            return "扩展包格式无效：\(message)"
         case let .archivePathTraversal(entry):
             return "安全拦截（Zip-Slip 路径穿越）：压缩包包含非法路径「\(entry)」，已拒绝导入"
         case let .archiveSymlinkRejected(entry):
@@ -678,14 +789,28 @@ extension EdgePluginMarketplaceView {
             return "安全拦截（体积超限）：解压体积 \(mb) MB 超过 10 MB 上限"
         case let .archiveTooManyFiles(count):
             return "安全拦截（文件数超限）：压缩包包含 \(count) 个文件，超过 128 上限"
+        case let .manifestMissingOrInvalid(message):
+            return "扩展 manifest.json 校验失败：\(message)"
         case let .checksumMismatch(expected, actual):
             return "安全拦截（SHA-256 校验不匹配）：期望 \(expected.prefix(12))…，实际 \(actual.prefix(12))…，已拒绝替换"
-        case let .insecureFeedURL(url):
-            return "安全拦截：订阅源仅支持 https://（已拒绝 \(url)）"
         case let .templateNotFound(name):
             return "未在本地模板目录找到内置模板「\(name)」"
-        default:
-            return marketError.localizedDescription
+        case let .io(message):
+            return message
+        case let .unsupportedProtocolVersion(version):
+            return "不支持的插件源协议版本（v\(version)），当前 EdgeDeck 仅支持 Registry v1"
+        case let .treeChecksumMismatch(expected, actual):
+            return "安全拦截（目录树 SHA-256 不匹配）：期望 \(expected.prefix(12))…，实际 \(actual.prefix(12))…，已拒绝替换"
+        case let .signatureVerificationFailed(message):
+            return "安全拦截（Ed25519 签名验证失败）：\(message)"
+        case let .incompatibleHostVersion(required, current):
+            return "宿主版本不兼容：该插件需要 EdgeDeck v\(required)+（当前为 v\(current)）"
+        case let .unsupportedPlatform(platform):
+            return "当前架构不受支持：该插件暂无适用于 \(platform) 的安装包"
+        case let .atomicSwapFailed(message):
+            return "原子更新失败（已自动回滚至旧版本，个人配置完好）：\(message)"
+        case let .downloadFailed(message):
+            return "下载扩展包失败（主源与镜像均不可用）：\(message)"
         }
     }
 

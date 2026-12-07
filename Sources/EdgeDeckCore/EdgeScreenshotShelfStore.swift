@@ -459,7 +459,7 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
     /// Validates dropped image files for completeness and imports them into `effectiveImportedDirectory`.
     /// Multiple dropped images (2+) are grouped in a batch subfolder so they render as a layered stack.
     @discardableResult
-    public func stageDroppedImageURLs(_ urls: [URL]) throws -> [EdgeScreenshotItem] {
+    public func stageDroppedImageURLs(_ urls: [URL], applyAutoCopy: Bool = true) throws -> [EdgeScreenshotItem] {
         try paths.ensureCoreDirectories()
         let importRoot = effectiveImportedDirectory
         try FileManager.default.createDirectory(at: importRoot, withIntermediateDirectories: true)
@@ -520,7 +520,7 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         }
 
         if !staged.isEmpty {
-            switch preferences.importedImageAutoCopyMode {
+            switch applyAutoCopy ? preferences.importedImageAutoCopyMode : .none {
             case .none:
                 break
             case .image:

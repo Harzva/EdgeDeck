@@ -1,0 +1,92 @@
+{
+  "$schema": "https://edgedeck.io/schemas/edgedeck-registry.v1.schema.json",
+  "protocolVersion": 1,
+  "registryId": "io.edgedeck.official",
+  "name": "EdgeDeck Official",
+  "generatedAt": "2026-04-01T00:00:00Z",
+  "publicKey": "ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+  "items": [
+    {
+      "id": "context-press",
+      "name": "ContextPress 选题工坊",
+      "version": "1.0.0",
+      "subtitle": "从本地 AI 工程会话提炼脱敏 StoryPack、公众号与小红书草稿",
+      "author": "EdgeDeck Official",
+      "category": "ai",
+      "icon": "doc.text.magnifyingglass",
+      "tags": [
+        "storypack",
+        "ai-sessions",
+        "drafts"
+      ],
+      "isOfficial": true,
+      "minHostVersion": "0.3.0",
+      "channel": "stable",
+      "releaseNotes": "Initial Registry v1 universal macOS release with mirror failover and treeSha256 verification.",
+      "updatedAt": "2026-04-01T00:00:00Z",
+      "repository": "https://github.com/Harzva/EdgeDeck",
+      "license": "MIT",
+      "downloadURL": "https://github.com/Harzva/EdgeDeck/releases/download/ext%2Fcontext-press%401.0.0/context-press-1.0.0.edgedeckext",
+      "mirrors": [
+        "https://cdn.example.com/edgedeck/ext/context-press-1.0.0.edgedeckext"
+      ],
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "treeSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "sizeBytes": 1536000,
+      "platforms": [
+        "darwin-universal"
+      ],
+      "artifacts": {
+        "darwin-universal": {
+          "url": "https://github.com/Harzva/EdgeDeck/releases/download/ext%2Fcontext-press%401.0.0/context-press-1.0.0.edgedeckext",
+          "mirrors": [
+            "https://cdn.example.com/edgedeck/ext/context-press-1.0.0.edgedeckext"
+          ],
+          "format": "zip",
+          "sizeBytes": 1536000,
+          "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "treeSha256": "2222222222222222222222222222222222222222222222222222222222222222"
+        }
+      }
+    },
+    {
+      "id": "system-controls",
+      "name": "系统快捷控制",
+      "version": "1.0.0",
+      "subtitle": "零 TCC 隐私安全控制中心：防休眠、隐藏文件、网络代理探测与系统设置直达",
+      "author": "EdgeDeck Official",
+      "category": "system",
+      "icon": "slider.horizontal.3",
+      "tags": [
+        "zero-tcc",
+        "caffeinate",
+        "finder",
+        "settings"
+      ],
+      "isOfficial": true,
+      "isRecommendedDefault": true,
+      "minHostVersion": "0.3.0",
+      "channel": "stable",
+      "releaseNotes": "Zero-TCC system quick controls packaged as platform-agnostic Registry v1 archive.",
+      "updatedAt": "2026-04-01T00:00:00Z",
+      "repository": "https://github.com/Harzva/EdgeDeck",
+      "license": "MIT",
+      "downloadURL": "https://github.com/Harzva/EdgeDeck/releases/download/ext%2Fsystem-controls%401.0.0/system-controls-1.0.0.edgedeckext",
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "treeSha256": "4444444444444444444444444444444444444444444444444444444444444444",
+      "sizeBytes": 24576,
+      "platforms": [
+        "any"
+      ],
+      "artifacts": {
+        "any": {
+          "url": "https://github.com/Harzva/EdgeDeck/releases/download/ext%2Fsystem-controls%401.0.0/system-controls-1.0.0.edgedeckext",
+          "format": "zip",
+          "sizeBytes": 24576,
+          "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+          "treeSha256": "4444444444444444444444444444444444444444444444444444444444444444"
+        }
+      }
+    }
+  ]
+}

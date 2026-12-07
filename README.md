@@ -125,6 +125,8 @@ EdgeDeck 采用**代码与用户配置物理分离**的免编译架构：扩展�
 
 EdgeDeck 不在壳内塞入臃肿的聊天框，而是直接面向本机与云端 Coding Agent 提供标准契约：
 
+- **DeckAI 与 AG Set**：本机 Agent 可发现、读取和修改已开放的 EdgeDeck 设置，并查询生效回执。Bot Studio 可作为对话入口。一次启用后，EdgeDeck 随 App 升级同步受管技能。[技能与 Bot 接入](skills/edgedeck/SKILL.md)
+
 - **极简任务包（`< 800 tokens`）**：在「让 Agent 创造 / 微调」工坊中输入一句话需求，自动生成约 `276 tokens` 的精准任务简报（指向本地 `Schemas/AGENT-GUIDE.md` 与 `extension-manifest.v2.schema.json`）。
 - **直发本机 CLI Agent + 自动热重载**：支持一键派发给本机已安装的 `agy`、`codex`、`claude`、`kimi` 等 CLI Agent（精确可执行路径 + `argv` 数组，零 Shell 拼接）；扩展目录落盘后由 `FSEventStream` 自动热发现。
 - **URL Scheme & 全局快搜**：支持 `edgedeck://drawer/toggle|open|close?side=left|right|top`、`edgedeck://workbench/pin?url=...`、`edgedeck://dock/pin?path=...`、`edgedeck://search/toggle` 与 `edgedeck://ext/<id>/<action>`。

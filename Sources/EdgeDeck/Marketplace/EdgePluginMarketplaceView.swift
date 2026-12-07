@@ -2,7 +2,7 @@ import AppKit
 import EdgeDeckCore
 import SwiftUI
 
-// MARK: - Marketplace Tabs
+// MARK: - Marketplace Tabs & View Modes
 
 public enum EdgeMarketplaceTab: String, CaseIterable, Identifiable, Sendable {
     case curated
@@ -28,8 +28,30 @@ public enum EdgeMarketplaceTab: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+public enum EdgeMarketplaceViewMode: String, CaseIterable, Identifiable, Sendable {
+    case showcase
+    case grid
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .showcase: return "手册画廊"
+        case .grid: return "紧凑网格"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .showcase: return "rectangle.split.2x1.fill"
+        case .grid: return "square.grid.2x2"
+        }
+    }
+}
+
 // MARK: - Plugin Marketplace & Parameter Tweaker Studio
 
+@MainActor
 public struct EdgePluginMarketplaceView: View {
     struct PendingTrustPrompt: Equatable, Sendable {
         let extensionID: String
@@ -48,6 +70,7 @@ public struct EdgePluginMarketplaceView: View {
     public let configStore: EdgeExtensionConfigStore
     public let paths: EdgeAppPaths
     public let bundledTemplateSearchRoots: [URL]
+    public let renderStarterSheetInlineForSnapshot: Bool
     public let onConfigSaved: (@MainActor (String) -> Void)?
     public let onAskAgentToTweak: (@MainActor (String) -> Void)?
     public let onAskAgentToCreate: (@MainActor () -> Void)?
@@ -55,6 +78,7 @@ public struct EdgePluginMarketplaceView: View {
 
     @State var selectedTab: EdgeMarketplaceTab
     @State var selectedCategory: EdgeMarketplaceCategory
+    @State var viewMode: EdgeMarketplaceViewMode
     @State var searchQuery: String = ""
     @State var selectedInstalledID: String?
     @State var isRefreshingFeeds: Bool = false
@@ -66,6 +90,8 @@ public struct EdgePluginMarketplaceView: View {
     @State var pendingUninstallID: String?
     @State var pendingUninstallRemoveConfig: Bool = false
     @State var isConfirmingBatchUpdate: Bool = false
+    @State var isShowingStarterSheet: Bool
+    @State var expandedGridManualIDs: Set<String> = []
 
     public init(
         extensionManager: EdgeExtensionManager = .shared,
@@ -75,7 +101,10 @@ public struct EdgePluginMarketplaceView: View {
         paths: EdgeAppPaths = .shared,
         initialTab: EdgeMarketplaceTab = .curated,
         initialCategory: EdgeMarketplaceCategory = .all,
+        initialViewMode: EdgeMarketplaceViewMode = .showcase,
         initialSelectedExtensionID: String? = nil,
+        initialPresentStarterSheet: Bool = false,
+        renderStarterSheetInlineForSnapshot: Bool = false,
         bundledTemplateSearchRoots: [URL]? = nil,
         onConfigSaved: (@MainActor (String) -> Void)? = nil,
         onAskAgentToTweak: (@MainActor (String) -> Void)? = nil,
@@ -87,6 +116,7 @@ public struct EdgePluginMarketplaceView: View {
         self.updateCoordinator = updateCoordinator
         self.configStore = configStore
         self.paths = paths
+        self.renderStarterSheetInlineForSnapshot = renderStarterSheetInlineForSnapshot
         self.bundledTemplateSearchRoots = bundledTemplateSearchRoots ?? Self.defaultBundledTemplateSearchRoots()
         self.onConfigSaved = onConfigSaved
         self.onAskAgentToTweak = onAskAgentToTweak
@@ -94,7 +124,9 @@ public struct EdgePluginMarketplaceView: View {
         self.onOpenWorkbench = onOpenWorkbench
         self._selectedTab = State(initialValue: initialTab)
         self._selectedCategory = State(initialValue: initialCategory)
+        self._viewMode = State(initialValue: initialViewMode)
         self._selectedInstalledID = State(initialValue: initialSelectedExtensionID)
+        self._isShowingStarterSheet = State(initialValue: initialPresentStarterSheet)
     }
 
     public static func defaultBundledTemplateSearchRoots() -> [URL] {
@@ -136,10 +168,7 @@ public struct EdgePluginMarketplaceView: View {
     }
 
     var combinedCatalogItems: [EdgeMarketplaceItem] {
-        EdgeMarketplaceCatalogMerger.merge(
-            curated: EdgeMarketplaceCatalog.curatedItems,
-            remote: updateCoordinator.remoteItems
-        )
+        updateCoordinator.mergedCatalogItems
     }
 
     var filteredCatalogItems: [EdgeMarketplaceItem] {
@@ -153,6 +182,16 @@ public struct EdgePluginMarketplaceView: View {
                 || item.author.lowercased().contains(query)
                 || categoryLabel(for: resolvedCategory(for: item)).lowercased().contains(query) {
                 return true
+            }
+            if let showcase = item.showcase {
+                if showcase.headline.lowercased().contains(query)
+                    || showcase.story.lowercased().contains(query)
+                    || showcase.badge.lowercased().contains(query)
+                    || showcase.highlights.contains(where: {
+                        $0.title.lowercased().contains(query) || $0.detail.lowercased().contains(query)
+                    }) {
+                    return true
+                }
             }
             return item.tags.contains { $0.lowercased().contains(query) }
         }
@@ -177,41 +216,74 @@ public struct EdgePluginMarketplaceView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            marketplaceTopCommandBar
+        ZStack {
+            VStack(alignment: .leading, spacing: 11) {
+                marketplaceTopCommandBar
 
-            if let progressText = updateCoordinator.batchProgressText, !progressText.isEmpty {
-                batchUpdateProgressBanner(progressText)
-            }
-
-            if isConfirmingBatchUpdate, !updateCoordinator.availableUpdates.isEmpty {
-                batchUpdateConfirmationBanner(updateCoordinator.availableUpdates)
-            }
-
-            if let prompt = pendingTrustPrompt {
-                pendingTrustConfirmationBanner(prompt)
-            }
-
-            if let banner = statusBannerText, !banner.isEmpty {
-                statusBanner(text: banner, tone: statusBannerTone)
-            }
-
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 10) {
-                    switch selectedTab {
-                    case .curated:
-                        curatedCatalogSection
-                    case .installed:
-                        installedTweakerSection
-                    case .feeds:
-                        remoteFeedsSection
-                    }
+                if let progressText = updateCoordinator.batchProgressText, !progressText.isEmpty {
+                    batchUpdateProgressBanner(progressText)
                 }
-                .padding(.bottom, 18)
+
+                if isConfirmingBatchUpdate, !updateCoordinator.availableUpdates.isEmpty {
+                    batchUpdateConfirmationBanner(updateCoordinator.availableUpdates)
+                }
+
+                if let prompt = pendingTrustPrompt {
+                    pendingTrustConfirmationBanner(prompt)
+                }
+
+                if let banner = statusBannerText, !banner.isEmpty {
+                    statusBanner(text: banner, tone: statusBannerTone)
+                }
+
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        switch selectedTab {
+                        case .curated:
+                            curatedCatalogSection
+                        case .installed:
+                            HStack {
+                                Spacer(minLength: 0)
+                                EdgeMarketplaceProfileShareLink(items: extensionManager.items, configStore: configStore) { copied in
+                                    showStatus(copied ? "已复制 Profile" : "无法复制 Profile", tone: copied ? "ok" : "error")
+                                }
+                            }
+                            installedTweakerSection
+                        case .feeds:
+                            remoteFeedsSection
+                        }
+                    }
+                    .padding(.bottom, 18)
+                }
+                .edgeScrollBottomFade(height: 14)
             }
-            .edgeScrollBottomFade(height: 14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+            if renderStarterSheetInlineForSnapshot && isShowingStarterSheet {
+                Color.black.opacity(0.45)
+                    .ignoresSafeArea()
+                starterBundleModalContent
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(tokens.hairline, lineWidth: 1)
+                    )
+                    .shadow(color: Color.black.opacity(0.38), radius: 24, x: 0, y: 12)
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .sheet(
+            isPresented: Binding(
+                get: { !renderStarterSheetInlineForSnapshot && isShowingStarterSheet },
+                set: { next in
+                    if !next {
+                        preferences.hasDismissedStarterBundlePrompt = true
+                    }
+                    isShowingStarterSheet = next
+                }
+            )
+        ) {
+            starterBundleModalContent
+        }
         .onAppear {
             if extensionManager.items.isEmpty {
                 extensionManager.reload()
@@ -221,6 +293,9 @@ public struct EdgePluginMarketplaceView: View {
             let isSnapshot = EdgeDeckLaunchArguments.isSnapshotMode(ProcessInfo.processInfo.arguments)
             let isXCTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
             if !isSnapshot && !isXCTest {
+                if extensionManager.items.isEmpty && !preferences.hasDismissedStarterBundlePrompt {
+                    isShowingStarterSheet = true
+                }
                 Task { @MainActor in
                     await updateCoordinator.checkForUpdates(
                         extensionManager: extensionManager,
@@ -242,7 +317,20 @@ public struct EdgePluginMarketplaceView: View {
         }
     }
 
-    // MARK: - Top Search & Download Command Bar (Zero Accordions, Zero Nested Bordered Banners)
+    private var starterBundleModalContent: some View {
+        EdgeStarterBundleSheetView(
+            extensionManager: extensionManager,
+            onInstallSelected: { selectedItems in
+                installAndEnableStarterBundle(selectedItems)
+            },
+            onSkip: {
+                preferences.hasDismissedStarterBundlePrompt = true
+                isShowingStarterSheet = false
+            }
+        )
+    }
+
+    // MARK: - Top Search & Download Command Bar
 
     private var marketplaceTopCommandBar: some View {
         HStack(alignment: .center, spacing: 8) {
@@ -302,7 +390,7 @@ public struct EdgePluginMarketplaceView: View {
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(tokens.tertiaryText)
 
-                TextField("搜索插件、功能或标签…", text: $searchQuery)
+                TextField("搜索插件、手册用法或标签…", text: $searchQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 11))
                     .foregroundStyle(tokens.primaryText)
@@ -445,9 +533,17 @@ public struct EdgePluginMarketplaceView: View {
 
                         Spacer(minLength: 4)
 
+                        let hasDeclaredSig = updateCoordinator.hasDeclaredSignature(for: update.catalogItem)
+                        let hasOfficialSig = updateCoordinator.hasOfficialDeclaredSignature(for: update.catalogItem)
+                        let badgeText: String = {
+                            if hasOfficialSig { return "官方 Ed25519 签名" }
+                            if update.isOfficialVerified { return "官方 SHA-256" }
+                            if hasDeclaredSig { return "第三方 Ed25519 签名" }
+                            return "第三方·待核验"
+                        }()
                         pillBadge(
-                            text: update.isOfficialVerified ? "官方 SHA-256" : "第三方·待核验",
-                            color: update.isOfficialVerified ? okColor : warnColor
+                            text: badgeText,
+                            color: (hasOfficialSig || update.isOfficialVerified) ? okColor : warnColor
                         )
                     }
                 }
@@ -589,10 +685,15 @@ public struct EdgePluginMarketplaceView: View {
         )
     }
 
-    // MARK: - Tab 1: Categorized Visual Widget Market (2-Column Card Grid)
+    // MARK: - Tab 1: Swivora Showcase Manual Gallery + Compact 2-Column Grid
 
     private var curatedCatalogSection: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        let missingStarters = uninstalledRecommendedStarterItems
+        return VStack(alignment: .leading, spacing: 11) {
+            if !missingStarters.isEmpty {
+                starterBundleTopBanner(missingCount: missingStarters.count)
+            }
+
             categoryFilterStrip
 
             if filteredCatalogItems.isEmpty {
@@ -627,6 +728,12 @@ public struct EdgePluginMarketplaceView: View {
                             Text("重置筛选")
                         }
                         .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
+                    }
+                }
+            } else if viewMode == .showcase {
+                LazyVStack(spacing: 14) {
+                    ForEach(Array(filteredCatalogItems.enumerated()), id: \.element.id) { index, item in
+                        showcaseCatalogItemCard(item, index: index)
                     }
                 }
             } else {
@@ -669,6 +776,46 @@ public struct EdgePluginMarketplaceView: View {
                         .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
                     }
                 }
+            }
+        }
+    }
+
+    private func starterBundleTopBanner(missingCount: Int) -> some View {
+        let okColor = EdgeChromePalette.toneColor("ok", for: effectiveColorScheme)
+        return EdgeGlassCard(cornerRadius: 13, padding: 11) {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(okColor.opacity(tokens.isDark ? 0.20 : 0.12))
+                        .frame(width: 34, height: 34)
+                    Image(systemName: "sparkles.rectangle.stack.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(okColor)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("新手推荐 · 5 款零权限必备套装")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(tokens.primaryText)
+                        pillBadge(text: "剩余 \(missingCount) 款可装", color: okColor)
+                    }
+                    Text("系统控制、剪贴板历史、进程体检、空间窗口与专注热力图——默认勾选、0 TCC 弹窗、一键启用。")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(tokens.secondaryText)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                Button {
+                    isShowingStarterSheet = true
+                } label: {
+                    Label("打开推荐套装", systemImage: "checkmark.circle.fill")
+                }
+                .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityIdentifier("edgedeck.marketplace.openStarterBanner")
             }
         }
     }
@@ -716,6 +863,40 @@ public struct EdgePluginMarketplaceView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
+            HStack(spacing: 3) {
+                ForEach(EdgeMarketplaceViewMode.allCases) { mode in
+                    let isSelected = viewMode == mode
+                    Button {
+                        withAnimation(.spring(response: 0.22, dampingFraction: 0.92)) {
+                            viewMode = mode
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: mode.symbolName)
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(mode.displayName)
+                                .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(isSelected ? tokens.activePillText : tokens.secondaryText)
+                        .padding(.horizontal, 8.5)
+                        .padding(.vertical, 4.5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isSelected ? tokens.activePillFill : .clear)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("edgedeck.marketplace.viewMode.\(mode.rawValue)")
+                }
+            }
+            .padding(2)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(tokens.inactivePillFill)
+            )
+            .fixedSize(horizontal: true, vertical: false)
+
             if !updateCoordinator.availableUpdates.isEmpty {
                 Button {
                     withAnimation(.spring(response: 0.22, dampingFraction: 0.92)) {
@@ -750,16 +931,145 @@ public struct EdgePluginMarketplaceView: View {
         }
     }
 
+    // MARK: - Swivora Showcase Split Manual Card
+
+    private func showcaseCatalogItemCard(_ item: EdgeMarketplaceItem, index: Int) -> some View {
+        let installed = extensionManager.item(for: item.id)
+        let trust = installed.map(resolvedTrustStatus(for:))
+        let badge = catalogStatusBadge(installed: installed != nil, trust: trust)
+        let displayedVersion = installed?.descriptor.manifest.version ?? item.version
+        let category = resolvedCategory(for: item)
+        let catColor = categoryAccentColor(for: category)
+        let okColor = EdgeChromePalette.toneColor("ok", for: effectiveColorScheme)
+        let stageOnLeft = index.isMultiple(of: 2)
+
+        let stageView = EdgePluginShowcaseStageView(
+            item: item,
+            installedRootURL: installed?.descriptor.rootURL,
+            logoFileName: installed?.descriptor.manifest.logo,
+            stageHeight: 234
+        )
+        .frame(minWidth: 320, idealWidth: 376, maxWidth: 410)
+
+        let manualColumn = VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                if item.isRecommendedDefault {
+                    pillBadge(text: "新手必装", color: okColor)
+                }
+                pillBadge(
+                    text: item.showcase?.badge ?? categoryLabel(for: category),
+                    color: catColor
+                )
+
+                Spacer(minLength: 4)
+
+                statusPillBadge(
+                    text: badge.label,
+                    color: badge.color,
+                    showDot: installed != nil
+                )
+            }
+
+            HStack(alignment: .center, spacing: 9) {
+                EdgeExtensionLogoView(
+                    extensionID: item.id,
+                    bundledTemplateName: item.bundledTemplateName,
+                    rootURL: installed?.descriptor.rootURL,
+                    logoFileName: installed?.descriptor.manifest.logo,
+                    fallbackSymbol: item.icon,
+                    accentColor: catColor,
+                    size: 30,
+                    framed: true
+                )
+
+                Text(item.name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(tokens.secondaryText)
+                    .lineLimit(1)
+
+                Text("v\(displayedVersion)")
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(tokens.tertiaryText)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule(style: .continuous).fill(tokens.subtleSurface))
+            }
+
+            Text(item.showcase?.headline ?? item.name)
+                .font(.system(size: 17.5, weight: .bold))
+                .tracking(-0.2)
+                .foregroundStyle(tokens.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Text(item.showcase?.story ?? item.subtitle)
+                .font(.system(size: 11.5))
+                .foregroundStyle(tokens.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let highlights = item.showcase?.highlights, !highlights.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(highlights.enumerated()), id: \.offset) { _, point in
+                        HStack(alignment: .top, spacing: 7) {
+                            Circle()
+                                .fill(catColor)
+                                .frame(width: 5, height: 5)
+                                .padding(.top, 5)
+
+                            (
+                                Text(point.title + "。")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(tokens.primaryText)
+                                +
+                                Text(" " + point.detail)
+                                    .font(.system(size: 11))
+                                    .foregroundColor(tokens.secondaryText)
+                            )
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .padding(.top, 1)
+            }
+
+            Spacer(minLength: 2)
+
+            Divider()
+                .overlay(tokens.hairline.opacity(0.75))
+
+            catalogCardActionBar(item: item, installed: installed, trust: trust)
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+
+        return EdgeGlassCard(cornerRadius: 18, padding: 16) {
+            HStack(alignment: .center, spacing: 18) {
+                if stageOnLeft {
+                    stageView
+                    manualColumn
+                } else {
+                    manualColumn
+                    stageView
+                }
+            }
+        }
+        .accessibilityIdentifier("edgedeck.marketplace.showcaseCard.\(item.id)")
+    }
+
+    // MARK: - Compact 2-Column Grid Card
+
     private func catalogItemCard(_ item: EdgeMarketplaceItem) -> some View {
         let installed = extensionManager.item(for: item.id)
         let trust = installed.map(resolvedTrustStatus(for:))
         let badge = catalogStatusBadge(installed: installed != nil, trust: trust)
         let pendingUpdate = updateCoordinator.availableUpdate(for: item.id)
-        let isUpdatingThis = updateCoordinator.activeUpdatingIDs.contains(item.id)
+        let compatibility = updateCoordinator.compatibilityStatus(for: item)
+        let compatibilityBadge = Self.compatibilityWarningBadgeText(for: compatibility)
+        let isOfficialSignatureVerified = updateCoordinator.isOfficialSignatureVerified(for: item.id)
+        let isThirdPartySignatureVerified = !isOfficialSignatureVerified && updateCoordinator.isSignatureVerified(for: item.id)
         let displayedVersion = installed?.descriptor.manifest.version ?? item.version
         let category = resolvedCategory(for: item)
         let catColor = categoryAccentColor(for: category)
-        let isConfirmingUninstall = pendingUninstallID == item.id
+        let okColor = EdgeChromePalette.toneColor("ok", for: effectiveColorScheme)
+        let isManualExpanded = expandedGridManualIDs.contains(item.id)
 
         return EdgeGlassCard(cornerRadius: 14, padding: 13, fillHeight: true) {
             VStack(alignment: .leading, spacing: 9) {
@@ -803,13 +1113,37 @@ public struct EdgePluginMarketplaceView: View {
                         }
 
                         HStack(spacing: 5) {
+                            if item.isRecommendedDefault {
+                                pillBadge(text: "推荐", color: okColor)
+                            }
                             pillBadge(text: categoryLabel(for: category), color: catColor)
 
-                            if let pendingUpdate {
+                            if let compatibilityBadge {
+                                pillBadge(
+                                    text: compatibilityBadge,
+                                    color: EdgeChromePalette.toneColor("warn", for: effectiveColorScheme)
+                                )
+                                .help(Self.compatibilityDetailMessage(for: compatibility, availableVersion: item.version) ?? "")
+                                .accessibilityIdentifier("edgedeck.marketplace.incompatible.\(item.id)")
+                            } else if let pendingUpdate {
                                 pillBadge(
                                     text: "可更新 v\(pendingUpdate.availableVersion)",
                                     color: tokens.accent
                                 )
+                            }
+
+                            if isOfficialSignatureVerified {
+                                pillBadge(
+                                    text: "官方已验签",
+                                    color: okColor
+                                )
+                                .accessibilityIdentifier("edgedeck.marketplace.verifiedSignature.\(item.id)")
+                            } else if isThirdPartySignatureVerified {
+                                pillBadge(
+                                    text: "第三方已验签",
+                                    color: EdgeChromePalette.toneColor("warn", for: effectiveColorScheme)
+                                )
+                                .accessibilityIdentifier("edgedeck.marketplace.verifiedThirdPartySignature.\(item.id)")
                             }
 
                             if !item.isOfficial {
@@ -824,22 +1158,83 @@ public struct EdgePluginMarketplaceView: View {
                     }
                 }
 
-                Text(item.subtitle)
-                    .font(.system(size: 11))
-                    .foregroundStyle(tokens.secondaryText)
+                Text(item.showcase?.headline ?? item.subtitle)
+                    .font(.system(size: 11.5, weight: item.showcase != nil ? .semibold : .regular))
+                    .foregroundStyle(item.showcase != nil ? tokens.primaryText : tokens.secondaryText)
                     .lineLimit(2)
-                    .frame(maxWidth: .infinity, minHeight: 30, alignment: .topLeading)
+                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .topLeading)
 
-                if !item.tags.isEmpty {
-                    EdgeFlowWrapLayout(spacing: 5, rowSpacing: 4) {
-                        ForEach(item.tags.prefix(5), id: \.self) { tag in
-                            Text("#\(tag)")
-                                .font(.system(size: 9.5, weight: .medium))
-                                .foregroundStyle(tokens.tertiaryText)
-                                .padding(.horizontal, 6.5)
-                                .padding(.vertical, 2)
-                                .background(Capsule(style: .continuous).fill(tokens.subtleSurface))
+                if isManualExpanded, let highlights = item.showcase?.highlights, !highlights.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(Array(highlights.enumerated()), id: \.offset) { _, point in
+                            (
+                                Text("• " + point.title + "：")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundColor(tokens.primaryText)
+                                +
+                                Text(point.detail)
+                                    .font(.system(size: 10.5))
+                                    .foregroundColor(tokens.secondaryText)
+                            )
+                            .fixedSize(horizontal: false, vertical: true)
                         }
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(tokens.subtleSurface)
+                    )
+                }
+
+                if let pendingUpdate,
+                   let note = pendingUpdate.changelog?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !note.isEmpty {
+                    HStack(spacing: 4.5) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(tokens.accent)
+                        Text("v\(pendingUpdate.availableVersion)：\(note)")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(tokens.secondaryText)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .help(note)
+                }
+
+                HStack(spacing: 6) {
+                    if !item.tags.isEmpty {
+                        EdgeFlowWrapLayout(spacing: 5, rowSpacing: 4) {
+                            ForEach(item.tags.prefix(4), id: \.self) { tag in
+                                Text("#\(tag)")
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundStyle(tokens.tertiaryText)
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule(style: .continuous).fill(tokens.subtleSurface))
+                            }
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if let highlights = item.showcase?.highlights, !highlights.isEmpty {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                if expandedGridManualIDs.contains(item.id) {
+                                    expandedGridManualIDs.remove(item.id)
+                                } else {
+                                    expandedGridManualIDs.insert(item.id)
+                                }
+                            }
+                        } label: {
+                            Text(isManualExpanded ? "收起用法" : "查看用法")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(tokens.accent)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("edgedeck.marketplace.toggleManual.\(item.id)")
                     }
                 }
 
@@ -848,120 +1243,172 @@ public struct EdgePluginMarketplaceView: View {
                 Divider()
                     .overlay(tokens.hairline.opacity(0.75))
 
-                if isConfirmingUninstall, let installed {
-                    inlineUninstallConfirmation(
-                        extensionID: installed.id,
-                        displayName: item.name,
-                        compact: true
-                    )
-                } else {
-                    HStack(spacing: 6) {
-                        if let installed {
-                            if let pendingUpdate {
-                                Button {
-                                    Task { @MainActor in
-                                        await performSingleUpdate(pendingUpdate)
-                                    }
-                                } label: {
-                                    if isUpdatingThis {
-                                        HStack(spacing: 4) {
-                                            ProgressView()
-                                                .controlSize(.mini)
-                                            Text("更新中")
-                                        }
-                                    } else {
-                                        Label("更新", systemImage: "arrow.triangle.2.circlepath")
-                                    }
+                catalogCardActionBar(item: item, installed: installed, trust: trust)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func catalogCardActionBar(
+        item: EdgeMarketplaceItem,
+        installed: EdgeExtensionItem?,
+        trust: EdgeExtensionTrustStatus?
+    ) -> some View {
+        let pendingUpdate = updateCoordinator.availableUpdate(for: item.id)
+        let compatibility = updateCoordinator.compatibilityStatus(for: item)
+        let isCompatible = (compatibility == .compatible)
+        let hasNewerCatalogVersion: Bool = {
+            guard let installed else { return false }
+            return EdgePluginVersion(item.version) > EdgePluginVersion(installed.descriptor.manifest.version)
+        }()
+        let hasRemoteArtifact = item.resolvedArtifact(for: updateCoordinator.platform) != nil
+        let isUpdatingThis = updateCoordinator.activeUpdatingIDs.contains(item.id)
+        let isConfirmingUninstall = pendingUninstallID == item.id
+
+        if isConfirmingUninstall, let installed {
+            inlineUninstallConfirmation(
+                extensionID: installed.id,
+                displayName: item.name,
+                compact: true
+            )
+        } else {
+            HStack(spacing: 6) {
+                if let installed {
+                    if let pendingUpdate {
+                        Button {
+                            Task { @MainActor in
+                                await performSingleUpdate(pendingUpdate)
+                            }
+                        } label: {
+                            if isUpdatingThis {
+                                HStack(spacing: 4) {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                    Text("更新中")
                                 }
-                                .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
-                                .disabled(isUpdatingThis || updateCoordinator.isUpdating)
-                                .help("原子更新至 v\(pendingUpdate.availableVersion)（完整保留用户参数配置）")
-                                .accessibilityIdentifier("edgedeck.marketplace.update.\(item.id)")
+                            } else {
+                                Label("更新", systemImage: "arrow.triangle.2.circlepath")
                             }
+                        }
+                        .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
+                        .disabled(isUpdatingThis || updateCoordinator.isUpdating)
+                        .help("原子更新至 v\(pendingUpdate.availableVersion)（完整保留用户参数配置）")
+                        .accessibilityIdentifier("edgedeck.marketplace.update.\(item.id)")
+                    } else if !isCompatible && hasNewerCatalogVersion {
+                        Button {} label: {
+                            Label("更新", systemImage: "exclamationmark.triangle")
+                        }
+                        .buttonStyle(EdgeTextActionButtonStyle())
+                        .disabled(true)
+                        .opacity(0.55)
+                        .help(Self.compatibilityDetailMessage(for: compatibility, availableVersion: item.version) ?? "")
+                        .accessibilityIdentifier("edgedeck.marketplace.updateDisabled.\(item.id)")
+                    }
 
-                            if let trust, !trust.isTrusted {
-                                Button {
-                                    extensionManager.trust(installed.id)
-                                    showStatus("已确认 SHA-256 并启用「\(item.name)」", tone: "ok")
-                                } label: {
-                                    Label(
-                                        trust == .untrusted ? "信任" : "重审",
-                                        systemImage: "checkmark.shield"
-                                    )
-                                }
-                                .buttonStyle(EdgeTextActionButtonStyle(prominent: pendingUpdate == nil))
+                    if let trust, !trust.isTrusted {
+                        Button {
+                            extensionManager.trust(installed.id)
+                            showStatus("已确认 SHA-256 并启用「\(item.name)」", tone: "ok")
+                        } label: {
+                            Label(
+                                trust == .untrusted ? "信任" : "重审",
+                                systemImage: "checkmark.shield"
+                            )
+                        }
+                        .buttonStyle(EdgeTextActionButtonStyle(prominent: pendingUpdate == nil))
+                    }
+
+                    Button {
+                        selectedInstalledID = installed.id
+                        pendingUninstallID = nil
+                        pendingUninstallRemoveConfig = false
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.92)) {
+                            selectedTab = .installed
+                        }
+                    } label: {
+                        Label("微调", systemImage: "slider.horizontal.3")
+                    }
+                    .buttonStyle(EdgeTextActionButtonStyle(prominent: trust?.isTrusted == true && pendingUpdate == nil))
+                    .accessibilityIdentifier("edgedeck.marketplace.tweak.\(item.id)")
+
+                    if let onOpenWorkbench, installed.descriptor.manifest.hasWorkbench, trust?.isTrusted == true {
+                        Button {
+                            onOpenWorkbench(installed.id)
+                        } label: {
+                            Label("工作台", systemImage: "macwindow")
+                        }
+                        .buttonStyle(EdgeTextActionButtonStyle())
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Button {
+                        withAnimation(.spring(response: 0.22, dampingFraction: 0.92)) {
+                            pendingUninstallID = installed.id
+                            pendingUninstallRemoveConfig = false
+                        }
+                    } label: {
+                        Label("一键卸载", systemImage: "trash")
+                    }
+                    .buttonStyle(EdgeTextActionButtonStyle(destructive: true))
+                    .accessibilityIdentifier("edgedeck.marketplace.cardUninstall.\(item.id)")
+                } else if !isCompatible {
+                    Button {} label: {
+                        Label("暂不可安装", systemImage: "exclamationmark.triangle")
+                    }
+                    .buttonStyle(EdgeTextActionButtonStyle())
+                    .disabled(true)
+                    .opacity(0.55)
+                    .help(Self.compatibilityDetailMessage(for: compatibility, availableVersion: item.version) ?? "")
+                    .accessibilityIdentifier("edgedeck.marketplace.installDisabled.\(item.id)")
+
+                    Spacer(minLength: 4)
+
+                    Text(item.author)
+                        .font(.system(size: 10))
+                        .foregroundStyle(tokens.tertiaryText)
+                        .lineLimit(1)
+                } else if hasRemoteArtifact {
+                    Button {
+                        Task { @MainActor in
+                            await installRemoteArchiveItem(item)
+                        }
+                    } label: {
+                        if isUpdatingThis {
+                            HStack(spacing: 4) {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                Text("安装中")
                             }
-
-                            Button {
-                                selectedInstalledID = installed.id
-                                pendingUninstallID = nil
-                                pendingUninstallRemoveConfig = false
-                                withAnimation(.spring(response: 0.24, dampingFraction: 0.92)) {
-                                    selectedTab = .installed
-                                }
-                            } label: {
-                                Label("微调", systemImage: "slider.horizontal.3")
-                            }
-                            .buttonStyle(EdgeTextActionButtonStyle(prominent: trust?.isTrusted == true && pendingUpdate == nil))
-                            .accessibilityIdentifier("edgedeck.marketplace.tweak.\(item.id)")
-
-                            if let onOpenWorkbench, installed.descriptor.manifest.hasWorkbench, trust?.isTrusted == true {
-                                Button {
-                                    onOpenWorkbench(installed.id)
-                                } label: {
-                                    Label("工作台", systemImage: "macwindow")
-                                }
-                                .buttonStyle(EdgeTextActionButtonStyle())
-                            }
-
-                            Spacer(minLength: 4)
-
-                            Button {
-                                withAnimation(.spring(response: 0.22, dampingFraction: 0.92)) {
-                                    pendingUninstallID = installed.id
-                                    pendingUninstallRemoveConfig = false
-                                }
-                            } label: {
-                                Label("一键卸载", systemImage: "trash")
-                            }
-                            .buttonStyle(EdgeTextActionButtonStyle(destructive: true))
-                            .accessibilityIdentifier("edgedeck.marketplace.cardUninstall.\(item.id)")
-                        } else if let rawDownload = item.downloadURL,
-                                  !rawDownload.isEmpty,
-                                  let downloadURL = URL(string: rawDownload) {
-                            Button {
-                                Task { @MainActor in
-                                    await installRemoteArchiveItem(item, downloadURL: downloadURL)
-                                }
-                            } label: {
-                                Label("下载安装", systemImage: "arrow.down.circle.fill")
-                            }
-                            .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
-                            .accessibilityIdentifier("edgedeck.marketplace.install.\(item.id)")
-
-                            Spacer(minLength: 4)
-
-                            Text(item.author)
-                                .font(.system(size: 10))
-                                .foregroundStyle(tokens.tertiaryText)
-                                .lineLimit(1)
-                        } else if let templateName = item.bundledTemplateName {
-                            Button {
-                                installBundledItem(item, templateName: templateName)
-                            } label: {
-                                Label("下载安装", systemImage: "arrow.down.circle.fill")
-                            }
-                            .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
-                            .accessibilityIdentifier("edgedeck.marketplace.install.\(item.id)")
-
-                            Spacer(minLength: 4)
-
-                            Text(item.author)
-                                .font(.system(size: 10))
-                                .foregroundStyle(tokens.tertiaryText)
-                                .lineLimit(1)
+                        } else {
+                            Label("下载安装", systemImage: "arrow.down.circle.fill")
                         }
                     }
+                    .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
+                    .disabled(isUpdatingThis || updateCoordinator.isUpdating)
+                    .accessibilityIdentifier("edgedeck.marketplace.install.\(item.id)")
+
+                    Spacer(minLength: 4)
+
+                    Text(item.author)
+                        .font(.system(size: 10))
+                        .foregroundStyle(tokens.tertiaryText)
+                        .lineLimit(1)
+                } else if let templateName = item.bundledTemplateName {
+                    Button {
+                        installBundledItem(item, templateName: templateName)
+                    } label: {
+                        Label("下载安装", systemImage: "arrow.down.circle.fill")
+                    }
+                    .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
+                    .accessibilityIdentifier("edgedeck.marketplace.install.\(item.id)")
+
+                    Spacer(minLength: 4)
+
+                    Text(item.author)
+                        .font(.system(size: 10))
+                        .foregroundStyle(tokens.tertiaryText)
+                        .lineLimit(1)
                 }
             }
         }
@@ -1037,16 +1484,25 @@ public struct EdgePluginMarketplaceView: View {
                     Text("尚未安装任何扩展")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(tokens.primaryText)
-                    Text("可前往「精选市场」一键安装官方零权限插件（如系统快捷控制），或点击右上角「导入 .edgedeckext」。")
+                    Text("可一键启用 5 款零权限推荐套装（系统控制、剪贴板历史、进程体检等），或前往「精选市场」按手册挑选。")
                         .font(.system(size: 11))
                         .foregroundStyle(tokens.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button {
-                        selectedTab = .curated
-                    } label: {
-                        Label("浏览精选市场", systemImage: "square.grid.2x2")
+                    HStack(spacing: 8) {
+                        Button {
+                            isShowingStarterSheet = true
+                        } label: {
+                            Label("查看 5 款推荐套装", systemImage: "sparkles.rectangle.stack.fill")
+                        }
+                        .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
+
+                        Button {
+                            selectedTab = .curated
+                        } label: {
+                            Label("浏览精选市场", systemImage: "square.grid.2x2")
+                        }
+                        .buttonStyle(EdgeTextActionButtonStyle())
                     }
-                    .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
                 }
             }
         } else if filteredInstalledItems.isEmpty {
@@ -1125,6 +1581,10 @@ public struct EdgePluginMarketplaceView: View {
     private func installedExtensionDetailCard(_ item: EdgeExtensionItem) -> some View {
         let trustStatus = resolvedTrustStatus(for: item)
         let manifest = item.descriptor.manifest
+        let catalogItem = combinedCatalogItems.first(where: { $0.id == item.id })
+        let compatibility = catalogItem.map { updateCoordinator.compatibilityStatus(for: $0) } ?? .compatible
+        let isOfficialSignatureVerified = updateCoordinator.isOfficialSignatureVerified(for: item.id)
+        let isThirdPartySignatureVerified = !isOfficialSignatureVerified && updateCoordinator.isSignatureVerified(for: item.id)
 
         return EdgeGlassCard(cornerRadius: 14, padding: 14) {
             VStack(alignment: .leading, spacing: 11) {
@@ -1152,6 +1612,18 @@ public struct EdgePluginMarketplaceView: View {
 
                             Spacer(minLength: 4)
 
+                            if isOfficialSignatureVerified {
+                                pillBadge(
+                                    text: "官方已验签",
+                                    color: EdgeChromePalette.toneColor("ok", for: effectiveColorScheme)
+                                )
+                            } else if isThirdPartySignatureVerified {
+                                pillBadge(
+                                    text: "第三方已验签",
+                                    color: EdgeChromePalette.toneColor("warn", for: effectiveColorScheme)
+                                )
+                            }
+
                             trustStatusPill(trustStatus)
                         }
 
@@ -1174,6 +1646,14 @@ public struct EdgePluginMarketplaceView: View {
                     let isUpdatingThis = updateCoordinator.activeUpdatingIDs.contains(item.id)
                     let okColor = EdgeChromePalette.toneColor("ok", for: effectiveColorScheme)
                     let warnColor = EdgeChromePalette.toneColor("warn", for: effectiveColorScheme)
+                    let hasDeclaredSig = updateCoordinator.hasDeclaredSignature(for: pendingUpdate.catalogItem)
+                    let hasOfficialSig = updateCoordinator.hasOfficialDeclaredSignature(for: pendingUpdate.catalogItem)
+                    let verifyBadgeText: String = {
+                        if hasOfficialSig { return "官方 Ed25519 签名" }
+                        if pendingUpdate.isOfficialVerified { return "官方 SHA-256 已校验" }
+                        if hasDeclaredSig { return "第三方 Ed25519 签名·需手动核验" }
+                        return "第三方源·需手动核验"
+                    }()
                     HStack(alignment: .center, spacing: 9) {
                         Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
                             .font(.system(size: 14, weight: .semibold))
@@ -1186,8 +1666,8 @@ public struct EdgePluginMarketplaceView: View {
                                     .foregroundStyle(tokens.primaryText)
 
                                 pillBadge(
-                                    text: pendingUpdate.isOfficialVerified ? "官方 SHA-256 已校验" : "第三方源·需手动核验",
-                                    color: pendingUpdate.isOfficialVerified ? okColor : warnColor
+                                    text: verifyBadgeText,
+                                    color: (hasOfficialSig || pendingUpdate.isOfficialVerified) ? okColor : warnColor
                                 )
                             }
 
@@ -1227,6 +1707,47 @@ public struct EdgePluginMarketplaceView: View {
                         RoundedRectangle(cornerRadius: 11, style: .continuous)
                             .fill(tokens.accent.opacity(tokens.isDark ? 0.16 : 0.09))
                     )
+                } else if let catalogItem,
+                          compatibility != .compatible,
+                          EdgePluginVersion(catalogItem.version) > EdgePluginVersion(manifest.version) {
+                    let warnColor = EdgeChromePalette.toneColor("warn", for: effectiveColorScheme)
+                    let badgeText = Self.compatibilityWarningBadgeText(for: compatibility) ?? "暂不兼容"
+                    let detailText = Self.compatibilityDetailMessage(for: compatibility, availableVersion: catalogItem.version) ?? ""
+                    HStack(alignment: .center, spacing: 9) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(warnColor)
+
+                        VStack(alignment: .leading, spacing: 2.5) {
+                            HStack(spacing: 6) {
+                                Text("发现新版本 v\(catalogItem.version)")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(tokens.primaryText)
+
+                                pillBadge(text: badgeText, color: warnColor)
+                            }
+
+                            Text(detailText)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(tokens.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        Spacer(minLength: 6)
+
+                        Button {} label: {
+                            Label("暂不可更新", systemImage: "xmark.circle")
+                        }
+                        .buttonStyle(EdgeTextActionButtonStyle())
+                        .disabled(true)
+                        .opacity(0.6)
+                        .accessibilityIdentifier("edgedeck.marketplace.installedUpdateDisabled.\(item.id)")
+                    }
+                    .padding(10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(warnColor.opacity(tokens.isDark ? 0.14 : 0.09))
+                    )
                 }
 
                 if case let .pendingReTrust(previousHash, currentHash) = trustStatus {
@@ -1242,7 +1763,7 @@ public struct EdgePluginMarketplaceView: View {
                                 Text("代码已变更·待重审（PendingReTrust）")
                                     .font(.system(size: 11.5, weight: .semibold))
                                     .foregroundStyle(tokens.primaryText)
-                                Text("检测到 Extensions/\(item.id)/ 内容发生变动，已自动熔断执行。原指纹 \(previousHash.prefix(8)) → 当前 \(currentHash.prefix(8))。")
+                                Text("检测到 Extensions/\(item.id)/ 内容发生变动，已自动熔断执行。原指纹 \(String(previousHash.prefix(8))) → 当前 \(String(currentHash.prefix(8)))。")
                                     .font(.system(size: 10.5))
                                     .foregroundStyle(tokens.secondaryText)
                                     .fixedSize(horizontal: false, vertical: true)

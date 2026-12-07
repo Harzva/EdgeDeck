@@ -175,6 +175,7 @@ private enum EdgeSafeCLILauncher {
 
 // MARK: - Agent-Native 「让 Agent 创造 / 微调」 Studio
 
+@MainActor
 public struct EdgeAgentCreatorView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.edgeAppearanceMode) private var appearanceMode
@@ -200,18 +201,18 @@ public struct EdgeAgentCreatorView: View {
     @State private var liveDiscoveryMessage: String?
 
     public init(
-        extensionManager: EdgeExtensionManager = .shared,
-        skinStore: EdgeSkinStore = .shared,
-        fileWatchCoordinator: EdgeFileWatchCoordinator = .shared,
+        extensionManager: EdgeExtensionManager? = nil,
+        skinStore: EdgeSkinStore? = nil,
+        fileWatchCoordinator: EdgeFileWatchCoordinator? = nil,
         paths: EdgeAppPaths = .shared,
         initialMode: EdgeAgentTaskMode = .createExtension,
         initialTargetExtensionID: String? = nil,
         initialGoal: String = "",
         onReloadRequested: (@MainActor () -> Void)? = nil
     ) {
-        self.extensionManager = extensionManager
-        self.skinStore = skinStore
-        self.fileWatchCoordinator = fileWatchCoordinator
+        self.extensionManager = extensionManager ?? .shared
+        self.skinStore = skinStore ?? .shared
+        self.fileWatchCoordinator = fileWatchCoordinator ?? .shared
         self.paths = paths
         self.onReloadRequested = onReloadRequested
         self._mode = State(initialValue: initialMode)

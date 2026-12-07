@@ -311,6 +311,13 @@ public final class EdgeDeckPreferences: ObservableObject {
         static let surfaceStyleOverride = "EdgeDeck.surfaceStyleOverride"
         static let widgetFocusPreferences = "EdgeDeck.widgetFocusPreferences"
         static let venomEdgeEnabled = "EdgeDeck.venomEdgeEnabled"
+        static let perimeterVenomEnabled = "EdgeDeck.perimeterVenomEnabled"
+        static let perimeterVenomPreset = "EdgeDeck.perimeterVenomPreset"
+        static let perimeterVenomMaxProtrusion = "EdgeDeck.perimeterVenomMaxProtrusion"
+        static let perimeterVenomDampingRatio = "EdgeDeck.perimeterVenomDampingRatio"
+        static let perimeterVenomGlowIntensity = "EdgeDeck.perimeterVenomGlowIntensity"
+        static let dynamicIslandEnabled = "EdgeDeck.dynamicIslandEnabled"
+        static let dynamicIslandAutoHideOnNonNotch = "EdgeDeck.dynamicIslandAutoHideOnNonNotch"
         static let screenshotAuthorizedFolderPath = "EdgeDeck.screenshotAuthorizedFolderPath"
         static let screenshotAuthorizedFolderBookmark = "EdgeDeck.screenshotAuthorizedFolderBookmark"
         static let customImportedImagesFolderPath = "edgedeck.importedImages.folderPath"
@@ -343,6 +350,7 @@ public final class EdgeDeckPreferences: ObservableObject {
     private var isSyncingLegacySideProperties = false
     private var isSyncingSkinProperties = false
     private var isSyncingAutoCopyMode = false
+    private var isSyncingPerimeterVenomTuning = false
 
     @Published public var assistantName: String {
         didSet {
@@ -521,6 +529,109 @@ public final class EdgeDeckPreferences: ObservableObject {
 
     @Published public var venomEdgeEnabled: Bool {
         didSet { persistIfReady { defaults.set(venomEdgeEnabled, forKey: Keys.venomEdgeEnabled) } }
+    }
+
+    @Published public var perimeterVenomEnabled: Bool {
+        didSet { persistIfReady { defaults.set(perimeterVenomEnabled, forKey: Keys.perimeterVenomEnabled) } }
+    }
+
+    @Published public var perimeterVenomPreset: EdgePerimeterVenomPreset {
+        didSet {
+            persistIfReady {
+                defaults.set(perimeterVenomPreset.rawValue, forKey: Keys.perimeterVenomPreset)
+                guard !isSyncingPerimeterVenomTuning, perimeterVenomPreset != .custom else { return }
+                isSyncingPerimeterVenomTuning = true
+                let presetTuning = perimeterVenomPreset.defaultTuning
+                perimeterVenomMaxProtrusion = presetTuning.maxProtrusionPt
+                perimeterVenomDampingRatio = presetTuning.dampingRatio
+                perimeterVenomGlowIntensity = presetTuning.glowIntensity
+                isSyncingPerimeterVenomTuning = false
+            }
+        }
+    }
+
+    @Published public var perimeterVenomMaxProtrusion: Double {
+        didSet {
+            let clamped = min(max(perimeterVenomMaxProtrusion.isFinite ? perimeterVenomMaxProtrusion : 21.0, EdgePerimeterVenomTuning.protrusionRange.lowerBound), EdgePerimeterVenomTuning.protrusionRange.upperBound)
+            if abs(clamped - perimeterVenomMaxProtrusion) > 1e-6 {
+                perimeterVenomMaxProtrusion = clamped
+                return
+            }
+            persistIfReady {
+                defaults.set(clamped, forKey: Keys.perimeterVenomMaxProtrusion)
+                syncPerimeterPresetFromSliders()
+            }
+        }
+    }
+
+    @Published public var perimeterVenomDampingRatio: Double {
+        didSet {
+            let clamped = min(max(perimeterVenomDampingRatio.isFinite ? perimeterVenomDampingRatio : 1.0, EdgePerimeterVenomTuning.dampingRange.lowerBound), EdgePerimeterVenomTuning.dampingRange.upperBound)
+            if abs(clamped - perimeterVenomDampingRatio) > 1e-6 {
+                perimeterVenomDampingRatio = clamped
+                return
+            }
+            persistIfReady {
+                defaults.set(clamped, forKey: Keys.perimeterVenomDampingRatio)
+                syncPerimeterPresetFromSliders()
+            }
+        }
+    }
+
+    @Published public var perimeterVenomGlowIntensity: Double {
+        didSet {
+            let clamped = min(max(perimeterVenomGlowIntensity.isFinite ? perimeterVenomGlowIntensity : 1.0, EdgePerimeterVenomTuning.glowRange.lowerBound), EdgePerimeterVenomTuning.glowRange.upperBound)
+            if abs(clamped - perimeterVenomGlowIntensity) > 1e-6 {
+                perimeterVenomGlowIntensity = clamped
+                return
+            }
+            persistIfReady {
+                defaults.set(clamped, forKey: Keys.perimeterVenomGlowIntensity)
+                syncPerimeterPresetFromSliders()
+            }
+        }
+    }
+
+    public var perimeterVenomTuning: EdgePerimeterVenomTuning {
+        EdgePerimeterVenomTuning(
+            maxProtrusionPt: perimeterVenomMaxProtrusion,
+            dampingRatio: perimeterVenomDampingRatio,
+            glowIntensity: perimeterVenomGlowIntensity
+        )
+    }
+
+    public func applyPerimeterVenomPreset(_ preset: EdgePerimeterVenomPreset) {
+        guard preset != .custom else { return }
+        isSyncingPerimeterVenomTuning = true
+        let target = preset.defaultTuning
+        perimeterVenomPreset = preset
+        perimeterVenomMaxProtrusion = target.maxProtrusionPt
+        perimeterVenomDampingRatio = target.dampingRatio
+        perimeterVenomGlowIntensity = target.glowIntensity
+        defaults.set(preset.rawValue, forKey: Keys.perimeterVenomPreset)
+        defaults.set(target.maxProtrusionPt, forKey: Keys.perimeterVenomMaxProtrusion)
+        defaults.set(target.dampingRatio, forKey: Keys.perimeterVenomDampingRatio)
+        defaults.set(target.glowIntensity, forKey: Keys.perimeterVenomGlowIntensity)
+        isSyncingPerimeterVenomTuning = false
+    }
+
+    private func syncPerimeterPresetFromSliders() {
+        guard !isSyncingPerimeterVenomTuning else { return }
+        isSyncingPerimeterVenomTuning = true
+        let matched = perimeterVenomTuning.matchedPreset
+        if perimeterVenomPreset != matched {
+            perimeterVenomPreset = matched
+            defaults.set(matched.rawValue, forKey: Keys.perimeterVenomPreset)
+        }
+        isSyncingPerimeterVenomTuning = false
+    }
+
+    @Published public var dynamicIslandEnabled: Bool {
+        didSet { persistIfReady { defaults.set(dynamicIslandEnabled, forKey: Keys.dynamicIslandEnabled) } }
+    }
+
+    @Published public var dynamicIslandAutoHideOnNonNotch: Bool {
+        didSet { persistIfReady { defaults.set(dynamicIslandAutoHideOnNonNotch, forKey: Keys.dynamicIslandAutoHideOnNonNotch) } }
     }
 
     @Published public var screenshotAuthorizedFolderPath: String? {
@@ -907,6 +1018,24 @@ public final class EdgeDeckPreferences: ObservableObject {
             return Self.defaultWidgetFocusPreferences()
         }()
         let storedVenomEdgeEnabled = defaults.object(forKey: Keys.venomEdgeEnabled) as? Bool ?? true
+        let storedPerimeterVenomEnabled = defaults.object(forKey: Keys.perimeterVenomEnabled) as? Bool ?? true
+        let storedPerimeterPreset = defaults.string(forKey: Keys.perimeterVenomPreset)
+            .flatMap(EdgePerimeterVenomPreset.init(rawValue:))
+        let fallbackPerimeterTuning = (storedPerimeterPreset ?? .balanced).defaultTuning
+        let storedPerimeterMaxProtrusion = (defaults.object(forKey: Keys.perimeterVenomMaxProtrusion) as? Double)
+            ?? fallbackPerimeterTuning.maxProtrusionPt
+        let storedPerimeterDamping = (defaults.object(forKey: Keys.perimeterVenomDampingRatio) as? Double)
+            ?? fallbackPerimeterTuning.dampingRatio
+        let storedPerimeterGlow = (defaults.object(forKey: Keys.perimeterVenomGlowIntensity) as? Double)
+            ?? fallbackPerimeterTuning.glowIntensity
+        let initialPerimeterTuning = EdgePerimeterVenomTuning(
+            maxProtrusionPt: storedPerimeterMaxProtrusion,
+            dampingRatio: storedPerimeterDamping,
+            glowIntensity: storedPerimeterGlow
+        )
+        let resolvedPerimeterPreset = storedPerimeterPreset ?? initialPerimeterTuning.matchedPreset
+        let storedDynamicIslandEnabled = defaults.object(forKey: Keys.dynamicIslandEnabled) as? Bool ?? true
+        let storedDynamicIslandAutoHide = defaults.object(forKey: Keys.dynamicIslandAutoHideOnNonNotch) as? Bool ?? false
         let storedScreenshotFolderPath = defaults.string(forKey: Keys.screenshotAuthorizedFolderPath)
         let storedScreenshotFolderBookmark = defaults.data(forKey: Keys.screenshotAuthorizedFolderBookmark)
         let storedImportedFolderPath = defaults.string(forKey: Keys.customImportedImagesFolderPath)
@@ -983,6 +1112,13 @@ public final class EdgeDeckPreferences: ObservableObject {
         self.surfaceStyleOverride = storedSurfaceStyleOverride
         self.widgetFocusPreferences = storedWidgetFocusPreferences
         self.venomEdgeEnabled = storedVenomEdgeEnabled
+        self.perimeterVenomEnabled = storedPerimeterVenomEnabled
+        self.perimeterVenomPreset = resolvedPerimeterPreset
+        self.perimeterVenomMaxProtrusion = initialPerimeterTuning.maxProtrusionPt
+        self.perimeterVenomDampingRatio = initialPerimeterTuning.dampingRatio
+        self.perimeterVenomGlowIntensity = initialPerimeterTuning.glowIntensity
+        self.dynamicIslandEnabled = storedDynamicIslandEnabled
+        self.dynamicIslandAutoHideOnNonNotch = storedDynamicIslandAutoHide
         self.screenshotAuthorizedFolderPath = storedScreenshotFolderPath
         self.screenshotAuthorizedFolderBookmark = storedScreenshotFolderBookmark
         self.customImportedImagesFolderPath = storedImportedFolderPath

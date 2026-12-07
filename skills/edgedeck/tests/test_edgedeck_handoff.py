@@ -88,6 +88,57 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(wrapper.stat().st_mode & 0o777, 0o755)
         self.assertIn("python3 -B", wrapper.read_text())
 
+    def test_managed_install_migrates_legacy_checkout_link_and_launcher(self):
+        home = self.root / "home"
+        link = home / ".codex/skills/edgedeck"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(h.SKILL_DIR)
+        wrapper = home / ".local/bin/edgedeck-pin"
+        wrapper.parent.mkdir(parents=True)
+        wrapper.write_text(h.legacy_launcher(h.SKILL_DIR))
+        managed = home / "Library/Application Support/EdgeDeck/AgentSkills"
+
+        result = run("install-skill", "--home", home, "--target", "codex", "--managed")
+        self.assertIn("Launch or restart", result)
+        self.assertEqual(Path(os.readlink(link)), managed / "current")
+        self.assertIn(str(managed / "current/scripts/edgedeck-handoff.py"), wrapper.read_text())
+        self.assertTrue((managed / "enabled").is_file())
+        self.assertFalse((home / ".claude/skills/edgedeck").exists())
+
+        custom = self.root / "Bot Runtime/skills"
+        run("install-skill", "--home", home, "--skill-dir", custom)
+        self.assertEqual(Path(os.readlink(custom / "edgedeck")), managed / "current")
+
+    def test_managed_install_preserves_an_independent_skill_or_launcher(self):
+        home = self.root / "home"
+        foreign = self.root / "foreign"
+        foreign.mkdir()
+        link = home / ".codex/skills/edgedeck"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(foreign)
+        args = ("install-skill", "--home", home, "--target", "codex", "--managed")
+        with self.assertRaisesRegex(SystemExit, "preserved existing skill link"):
+            run(*args)
+        self.assertEqual(link.resolve(), foreign)
+        self.assertFalse((home / "Library/Application Support/EdgeDeck/AgentSkills/enabled").exists())
+
+        link.unlink()
+        link.mkdir()
+        (link / "SKILL.md").write_text("owner's skill")
+        with self.assertRaisesRegex(SystemExit, "preserved existing skill"):
+            run(*args)
+        self.assertEqual((link / "SKILL.md").read_text(), "owner's skill")
+
+        (link / "SKILL.md").unlink()
+        link.rmdir()
+        wrapper = home / ".local/bin/edgedeck-pin"
+        wrapper.parent.mkdir(parents=True)
+        wrapper.write_text("owner's launcher")
+        with self.assertRaisesRegex(SystemExit, "preserved existing CLI"):
+            run(*args)
+        self.assertEqual(wrapper.read_text(), "owner's launcher")
+        self.assertFalse(link.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

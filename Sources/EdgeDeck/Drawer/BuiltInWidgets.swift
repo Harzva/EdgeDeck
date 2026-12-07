@@ -1035,6 +1035,7 @@ public struct StarterGuideWidget: View {
     public let isExpanded: Bool
     public let userNickname: String
     public let assistantName: String
+    public let onOpenStarterBundle: (@MainActor () -> Void)?
     public let onDismiss: @MainActor () -> Void
 
     @State private var feedbackText: String?
@@ -1047,6 +1048,7 @@ public struct StarterGuideWidget: View {
         isExpanded: Bool = true,
         userNickname: String = "",
         assistantName: String = EdgeDeckPreferences.defaultAssistantName,
+        onOpenStarterBundle: (@MainActor () -> Void)? = nil,
         onDismiss: @escaping @MainActor () -> Void
     ) {
         self.extensionManager = extensionManager
@@ -1055,6 +1057,7 @@ public struct StarterGuideWidget: View {
         self.isExpanded = isExpanded
         self.userNickname = userNickname
         self.assistantName = assistantName
+        self.onOpenStarterBundle = onOpenStarterBundle
         self.onDismiss = onDismiss
     }
 
@@ -1096,6 +1099,16 @@ public struct StarterGuideWidget: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             VStack(spacing: 2) {
+                if let onOpenStarterBundle {
+                    GuideActionRow(
+                        symbol: "sparkles.rectangle.stack.fill",
+                        title: "查看 5 款零权限推荐插件",
+                        detail: "默认勾选 · 交互式手册预览一键启用"
+                    ) {
+                        onOpenStarterBundle()
+                    }
+                }
+
                 GuideActionRow(
                     symbol: "plus.rectangle.on.folder",
                     title: "新建示例扩展",

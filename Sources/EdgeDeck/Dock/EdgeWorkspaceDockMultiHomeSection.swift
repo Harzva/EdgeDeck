@@ -150,6 +150,7 @@ internal struct EdgeFusedAIAgentProviderCard: View {
     let side: EdgeDockSide
     @ObservedObject var runningAppsMonitor: EdgeRunningAppsMonitor
     @ObservedObject var extensionManager: EdgeExtensionManager
+    @ObservedObject var appDropCoordinator: EdgeAppDropTargetCoordinator
     let onStatusNotice: @MainActor (String) -> Void
 
     @State private var isExpanded: Bool = true
@@ -177,6 +178,28 @@ internal struct EdgeFusedAIAgentProviderCard: View {
             side: side,
             groupTag: "ai-agent"
         )
+    }
+
+    private var dropTargetDescriptor: EdgeAppDropTargetDescriptor? {
+        if let firstInstalled = provider.appTargets.first(where: { $0.isInstalled && $0.bundlePath != nil }),
+           let appPath = firstInstalled.bundlePath {
+            return EdgeAppDropTargetDescriptor(
+                id: "fused-agent-\(provider.providerKey)",
+                appName: provider.displayName,
+                appPath: appPath,
+                bundleIdentifier: firstInstalled.bundleIdentifier
+            )
+        }
+        if let appPath = provider.primaryInstalledAppPath {
+            let bid = Bundle(url: URL(fileURLWithPath: appPath))?.bundleIdentifier
+            return EdgeAppDropTargetDescriptor(
+                id: "fused-agent-\(provider.providerKey)",
+                appName: provider.displayName,
+                appPath: appPath,
+                bundleIdentifier: bid
+            )
+        }
+        return nil
     }
 
     private var isAnyAppRunning: Bool {
@@ -270,6 +293,12 @@ internal struct EdgeFusedAIAgentProviderCard: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(isHovered ? tokens.hoverSurface : tokens.subtleSurface.opacity(0.58))
         )
+        .edgeAppDropTarget(
+            dropTargetDescriptor,
+            coordinator: appDropCoordinator,
+            style: .listRow,
+            cornerRadius: 10
+        )
         .onHover { isHovered = $0 }
         .accessibilityIdentifier("edgedeck.dock.fusedagent.\(provider.providerKey)")
     }
@@ -336,6 +365,12 @@ internal struct EdgeFusedAIAgentProviderCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .edgeAppDropTarget(
+                dropTargetDescriptor,
+                coordinator: appDropCoordinator,
+                style: .listRow,
+                cornerRadius: 10
+            )
             .onHover { isHovered = $0 }
             .accessibilityIdentifier("edgedeck.dock.fusedagent.\(provider.providerKey)")
 

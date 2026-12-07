@@ -1440,6 +1440,7 @@ internal struct EdgeWorkspaceExpandedWorkbenchView: View {
     @ObservedObject var pinnedStore: EdgePinnedDockStore
     @ObservedObject var activeWebState: EdgePinnedWebWorkbenchState
     @ObservedObject var runningAppsMonitor: EdgeRunningAppsMonitor
+    @ObservedObject var appDropCoordinator: EdgeAppDropTargetCoordinator
     @Binding var reloadNonce: Int
 
     let onActivateItem: (EdgePinnedItem) -> Void
@@ -1547,6 +1548,13 @@ internal struct EdgeWorkspaceExpandedWorkbenchView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .edgeAppDropTarget(
+                            isAvailable ? EdgeAppDropTargetDescriptor(pinnedItem: item) : nil,
+                            coordinator: appDropCoordinator,
+                            style: .compactRailIcon,
+                            cornerRadius: 11,
+                            clipsToScrollViewport: false
+                        )
                         .help("\(item.title)（\(item.kind.shortBadge)）")
                         .contextMenu {
                             contextMenuForItem(item)

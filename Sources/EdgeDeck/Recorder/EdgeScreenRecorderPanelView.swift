@@ -1,6 +1,8 @@
 import AppKit
+import AVFoundation
 import EdgeDeckCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - Left Dock Embedded Window / App Recorder Panel
 
@@ -12,11 +14,15 @@ internal struct EdgeScreenRecorderPanelView: View {
     @ObservedObject var preferences: EdgeDeckPreferences
     @ObservedObject var recordingStore: EdgeScreenRecordingStore
     @ObservedObject var recorder: EdgeScreenRecorderEngine
+    @ObservedObject private var cleanupCenter = EdgeRecordingCleanupCenter.shared
+    @AppStorage("EdgeDeck.autoCleanRecordings") private var autoCleanRecordings = false
+    @AppStorage("EdgeDeck.followPlayerDuration") private var followPlayerDuration = false
     let onLaunchWindowPicker: @MainActor () -> Void
     let onStatusFeedback: @MainActor (String, String) -> Void
 
     @State private var customSecondsDraft: String = ""
     @State private var exportingItemIDs: Set<UUID> = []
+    @State private var manualCleanupSource: URL?
 
     private var tokens: EdgeSkinTokens {
         EdgeChromePalette.tokens(for: appearanceMode, activeSkin: activeSkin, colorScheme: colorScheme)
@@ -59,6 +65,16 @@ internal struct EdgeScreenRecorderPanelView: View {
         }
         .onChange(of: preferences.recordingMaxDurationSeconds) { _ in
             syncCustomDraftFromPreferences()
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { manualCleanupSource != nil },
+                set: { if !$0 { manualCleanupSource = nil } }
+            )
+        ) {
+            if let manualCleanupSource {
+                EdgeRecordingManualCleanupView(source: manualCleanupSource)
+            }
         }
     }
 
@@ -240,6 +256,16 @@ internal struct EdgeScreenRecorderPanelView: View {
                     .onSubmit {
                         applyCustomSecondsDraft()
                     }
+
+                Button("读取视频") {
+                    readDurationFromVideo()
+                }
+                .font(.system(size: 9.5, weight: .medium))
+                .buttonStyle(.plain)
+                .foregroundStyle(tokens.accent)
+                .disabled(isRecordingActive)
+                .help("选择本地视频，按向上取整后的时长设置录屏上限（最多 60 分钟）")
+                .accessibilityIdentifier("edgedeck.recorder.readVideoDuration")
             }
 
             HStack(spacing: 10) {
@@ -265,6 +291,34 @@ internal struct EdgeScreenRecorderPanelView: View {
                     .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(tokens.subtleSurface))
             }
             .foregroundStyle(tokens.secondaryText)
+
+            HStack(spacing: 12) {
+                Toggle("录后自动净屏", isOn: $autoCleanRecordings)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 10.5))
+                    .help("录制结束后自动在原视频旁生成净版，保留录屏原件。")
+                    .accessibilityIdentifier("edgedeck.recorder.autoClean")
+
+                Toggle("按视频时长停录", isOn: $followPlayerDuration)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 10.5))
+                    .help("检测到正在播放的视频时，在视频结束时停止录制。未检测到时使用上方时长上限。")
+                    .disabled(isRecordingActive)
+                    .accessibilityIdentifier("edgedeck.recorder.followVideoDuration")
+            }
+            .foregroundStyle(tokens.secondaryText)
+
+            if followPlayerDuration {
+                Label(
+                    recorder.playerDurationNotice
+                        ?? "未识别到播放器时长时，将按上方时长上限停止。",
+                    systemImage: recorder.playerDurationNotice == nil ? "clock" : "clock.badge.checkmark"
+                )
+                .font(.system(size: 9.5))
+                .foregroundStyle(recorder.playerDurationNotice == nil ? tokens.tertiaryText : tokens.accent)
+                .lineLimit(2)
+                .accessibilityIdentifier("edgedeck.recorder.playerDurationNotice")
+            }
         }
         .padding(9)
         .background(
@@ -309,6 +363,7 @@ internal struct EdgeScreenRecorderPanelView: View {
                     }
                 }
             }
+
         }
     }
 
@@ -643,12 +698,142 @@ internal struct EdgeScreenRecorderPanelView: View {
                 .buttonStyle(.plain)
                 .help("删除该录屏（含关联 GIF）")
             }
+
+            recordingCleanupControls(for: item)
+        }
+        .contextMenu {
+            if let cleanedURL = cleanupCenter.output(for: item.videoURL) {
+                Button("预览净版") {
+                    EdgeMediaPreviewWindowController.shared.preview(
+                        url: cleanedURL,
+                        title: "\(item.title)（净版）"
+                    )
+                }
+                Button("重新生成净版") {
+                    cleanupCenter.clean(item.videoURL, regenerate: true)
+                }
+                .disabled(cleanupCenter.isWorking(item.videoURL))
+            } else {
+                Button(cleanupCenter.isWorking(item.videoURL) ? "正在生成…" : "生成净版") {
+                    cleanupCenter.clean(item.videoURL)
+                }
+                .disabled(cleanupCenter.isWorking(item.videoURL))
+            }
+
+            Button("手动裁切…") {
+                manualCleanupSource = item.videoURL
+            }
         }
         .padding(8)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(tokens.subtleSurface.opacity(0.65))
         )
+    }
+
+    private func recordingCleanupControls(for item: EdgeRecordingItem) -> some View {
+        let isWorking = cleanupCenter.isWorking(item.videoURL)
+        let cleanedURL = cleanupCenter.output(for: item.videoURL)
+        let cleanupError = cleanupCenter.error(for: item.videoURL)
+        let cleanupSummary = cleanupCenter.summary(for: item.videoURL)
+
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                if isWorking {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.72)
+                    Text("正在生成净版…")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(tokens.secondaryText)
+                        .accessibilityIdentifier("edgedeck.recorder.cleanupProgress")
+                } else if let cleanedURL {
+                    Button {
+                        EdgeMediaPreviewWindowController.shared.preview(
+                            url: cleanedURL,
+                            title: "\(item.title)（净版）"
+                        )
+                    } label: {
+                        Label("预览净版", systemImage: "play.rectangle.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(EdgeChromePalette.toneColor("ok", for: tokens))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(EdgeChromePalette.toneColor("ok", for: tokens).opacity(tokens.isDark ? 0.16 : 0.10))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("播放已生成的净版视频")
+                    .accessibilityIdentifier("edgedeck.recorder.previewCleanedVideo")
+
+                    Spacer(minLength: 2)
+
+                    Button {
+                        cleanupCenter.clean(item.videoURL, regenerate: true)
+                    } label: {
+                        Text("重新生成")
+                            .font(.system(size: 9.5, weight: .medium))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(tokens.secondaryText)
+                    .help("按当前清理规则重新生成净版")
+                    .accessibilityIdentifier("edgedeck.recorder.regenerateCleanedVideo")
+
+                    Button("手动裁切…") {
+                        manualCleanupSource = item.videoURL
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(tokens.secondaryText)
+                    .accessibilityIdentifier("edgedeck.recorder.manualCleanCrop")
+                } else {
+                    Button {
+                        cleanupCenter.clean(item.videoURL)
+                    } label: {
+                        Label(cleanupError == nil ? "生成净版" : "重试净屏", systemImage: "sparkles.rectangle.stack")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(tokens.accent)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(tokens.accent.opacity(tokens.isDark ? 0.16 : 0.10))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("保留原录屏，在原视频旁生成净版")
+                    .accessibilityIdentifier("edgedeck.recorder.generateCleanedVideo")
+                }
+
+                if cleanupError != nil && cleanedURL == nil && !isWorking {
+                    Button("手动裁切…") {
+                        manualCleanupSource = item.videoURL
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(tokens.secondaryText)
+                    .accessibilityIdentifier("edgedeck.recorder.manualCleanCrop")
+                }
+            }
+
+            if let cleanupError, !isWorking {
+                Label(cleanupError, systemImage: "exclamationmark.circle.fill")
+                    .font(.system(size: 9))
+                    .foregroundStyle(EdgeChromePalette.toneColor("warn", for: tokens))
+                    .lineLimit(2)
+                    .accessibilityIdentifier("edgedeck.recorder.cleanupError")
+            } else if let cleanupSummary, cleanedURL != nil, !isWorking {
+                Label(cleanupSummary, systemImage: "checkmark.seal.fill")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(EdgeChromePalette.toneColor("ok", for: tokens))
+                    .lineLimit(1)
+                    .help(cleanupSummary)
+                    .accessibilityIdentifier("edgedeck.recorder.cleanupSummary")
+            }
+        }
+        .padding(.top, 2)
     }
 
     // MARK: - Helpers
@@ -692,6 +877,43 @@ internal struct EdgeScreenRecorderPanelView: View {
             preferences.recordingMaxDurationSeconds = min(max(parsed, 0), 3600)
         } else {
             syncCustomDraftFromPreferences()
+        }
+    }
+
+    private func readDurationFromVideo() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.movie]
+        panel.prompt = "读取视频时长"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        Task { @MainActor in
+            do {
+                let asset = AVURLAsset(url: url)
+                let tracks = try await asset.loadTracks(withMediaType: .video)
+                guard !tracks.isEmpty else {
+                    onStatusFeedback("选中的文件没有视频画面", "error")
+                    return
+                }
+                let rawDuration = CMTimeGetSeconds(try await asset.load(.duration))
+                guard rawDuration.isFinite, rawDuration > 0 else {
+                    onStatusFeedback("无法读取视频时长", "error")
+                    return
+                }
+                guard rawDuration <= 3600 else {
+                    onStatusFeedback("视频超过 60 分钟，请使用时长上限或手动录制", "error")
+                    return
+                }
+
+                let seconds = min(max(Int(ceil(rawDuration)), 1), 3600)
+                preferences.recordingMaxDurationSeconds = seconds
+                customSecondsDraft = "\(seconds)"
+                onStatusFeedback("录制时长上限已设为 \(formatTime(seconds))", "ok")
+            } catch {
+                onStatusFeedback("读取视频时长失败：\(error.localizedDescription)", "error")
+            }
         }
     }
 

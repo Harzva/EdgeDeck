@@ -217,4 +217,99 @@ final class EdgeWave1And2HandoverTests: XCTestCase {
         XCTAssertEqual(pinned.handoff?.summaryNote, "gemini-3-pro")
         XCTAssertEqual(pinned.handoff?.handedOffAt, fixedNow)
     }
+
+    // MARK: - U8: 16-Plugin Showcase Manual Metadata & 5-Starter Bundle Trust Flow
+
+    @MainActor
+    func testCuratedShowcasesAndStarterBundleInstallAndTamperProtection() throws {
+        XCTAssertEqual(EdgeMarketplaceCatalog.curatedItems.count, 16)
+        XCTAssertEqual(EdgeMarketplaceCatalog.recommendedStarterIDs, [
+            "system-controls",
+            "clipboard-history",
+            "mac-task-manager",
+            "mac-spaces-windows",
+            "mac-activity-heatmap",
+        ])
+        XCTAssertEqual(
+            EdgeMarketplaceCatalog.recommendedStarterItems.map(\.id),
+            EdgeMarketplaceCatalog.recommendedStarterIDs
+        )
+        XCTAssertEqual(
+            Set(EdgeMarketplaceCatalog.curatedItems.filter(\.isRecommendedDefault).map(\.id)),
+            Set(EdgeMarketplaceCatalog.recommendedStarterIDs)
+        )
+
+        for item in EdgeMarketplaceCatalog.curatedItems {
+            let showcase = try XCTUnwrap(item.showcase, "Missing showcase for \(item.id)")
+            XCTAssertFalse(showcase.badge.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            XCTAssertFalse(showcase.headline.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            XCTAssertFalse(showcase.story.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            XCTAssertEqual(showcase.highlights.count, 3, "Expected 3 manual highlights for \(item.id)")
+            for highlight in showcase.highlights {
+                XCTAssertFalse(highlight.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                XCTAssertFalse(highlight.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            XCTAssertGreaterThanOrEqual(showcase.gradientHexes.count, 2)
+            XCTAssertTrue(["left", "right"].contains(showcase.previewSide))
+        }
+
+        let suite = "io.edgedeck.handover.u8.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let prefs = EdgeDeckPreferences(defaults: defaults)
+        XCTAssertFalse(prefs.hasDismissedStarterBundlePrompt)
+        prefs.hasDismissedStarterBundlePrompt = true
+        XCTAssertTrue(EdgeDeckPreferences(defaults: defaults).hasDismissedStarterBundlePrompt)
+
+        let root = try makeTempDir("u8-starter")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let extDir = root.appendingPathComponent("Extensions", isDirectory: true)
+        let trustFile = root.appendingPathComponent("extensions-trust.json", isDirectory: false)
+        let trustStore = EdgeExtensionTrustStore(fileURL: trustFile)
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let repoExamples = repoRoot.appendingPathComponent("extensions-examples", isDirectory: true)
+
+        var selectedItems = Array(EdgeMarketplaceCatalog.recommendedStarterItems.prefix(2))
+        let fakeCommunity = EdgeMarketplaceItem(
+            id: "community-demo",
+            name: "Community Demo",
+            subtitle: "Non-official item must never bypass manual trust",
+            bundledTemplateName: "hello-widget",
+            isOfficial: false
+        )
+        selectedItems.append(fakeCommunity)
+
+        let installed = try EdgeMarketplaceCatalog.installAndTrustOfficialStarterItems(
+            selectedItems,
+            fromSearchRoots: [repoExamples],
+            into: extDir,
+            trustStore: trustStore
+        )
+        XCTAssertEqual(installed.map(\.id), ["system-controls", "clipboard-history"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: extDir.appendingPathComponent("hello-widget").path))
+
+        for descriptor in installed {
+            XCTAssertEqual(try trustStore.trustStatus(for: descriptor), .trusted)
+        }
+
+        // Tamper with installed script -> must immediately flip to pendingReTrust
+        let sysCtrlDir = extDir.appendingPathComponent("system-controls", isDirectory: true)
+        let pyFiles = try FileManager.default.contentsOfDirectory(at: sysCtrlDir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "py" }
+        let scriptURL = try XCTUnwrap(pyFiles.first)
+        let originalContent = try String(contentsOf: scriptURL, encoding: .utf8)
+        try (originalContent + "\n# modified\n").write(to: scriptURL, atomically: true, encoding: .utf8)
+
+        let sysDescriptor = try XCTUnwrap(installed.first { $0.id == "system-controls" })
+        if case .pendingReTrust = try trustStore.trustStatus(for: sysDescriptor) {
+            // Expected tamper circuit-breaker state
+        } else {
+            XCTFail("Expected .pendingReTrust after script modification")
+        }
+    }
 }

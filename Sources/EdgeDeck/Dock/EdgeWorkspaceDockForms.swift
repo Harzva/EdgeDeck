@@ -716,6 +716,22 @@ internal struct EdgeWorkspaceInlineSettingsView: View {
 
                             settingsToggleRow("毒液边缘液态交互", tokens: tokens, isOn: $preferences.venomEdgeEnabled)
 
+                            settingsToggleRow("面板外沿三边毒液效果", tokens: tokens, isOn: $preferences.perimeterVenomEnabled)
+
+                            if preferences.venomEdgeEnabled && preferences.perimeterVenomEnabled {
+                                EdgePerimeterVenomTuningControlsView(
+                                    preferences: preferences,
+                                    compact: false
+                                )
+                                .padding(.vertical, 4)
+                            }
+
+                            settingsToggleRow("顶部极薄空投灵动岛（28pt 单行）", tokens: tokens, isOn: $preferences.dynamicIslandEnabled)
+
+                            if preferences.dynamicIslandEnabled {
+                                settingsToggleRow("无刘海屏静默折叠为 6pt 极窄条", tokens: tokens, isOn: $preferences.dynamicIslandAutoHideOnNonNotch)
+                            }
+
                             Divider().overlay(tokens.hairline)
 
                             HStack {

@@ -4,10 +4,11 @@ description: >-
   Pin AI-generated deliverables (websites, local HTML workbenches, PPTX/PDF/Markdown reports,
   project folders, macOS apps, CLI tools, or prompt snippets) directly onto EdgeDeck's edge dock
   with zero-copy managed symlinks and full handoff provenance (`sourceAgent`, `sessionID`,
-  `projectName`, `projectPath`, `handedOffAt`, `summaryNote`). Use whenever an AI agent finishes
-  generating a deliverable or wants to hand off a live preview, file, or workspace to the user.
+  `projectName`, `projectPath`, `handedOffAt`, `summaryNote`). Discover, read, and change
+  settings through AG Set 0.1. Discover EdgeDeck actions, compose and save reusable workflows, and
+  record authorized app windows for handoff, and clean saved screen recordings locally.
 metadata:
-  version: "1.0.0"
+  version: "1.4.0"
 ---
 
 # `edgedeck` — Universal AI Agent Handoff & Edge Dock Pinning Skill
@@ -15,6 +16,98 @@ metadata:
 将任意 AI 智能体生成的成果——本地 HTML 工作台、Web 预览链接、PPTX/PDF/Markdown 报告、工程目录、macOS 应用、CLI 工具或常用片段——一键交付并钉选到 **EdgeDeck** 屏幕边缘甲板，支持零拷贝软链与完整来源回溯（Agent / 会话 ID / 工程目录 / 交付说明）。
 
 Pin deliverables produced by any AI agent (Antigravity, Codex, Claude Code, Bot Studio, Kimi Code, etc.) straight into EdgeDeck's dock store (`~/Library/Application Support/EdgeDeck/pinned-workbenches.json`) using zero-copy symlinks under `PinnedLinks/`.
+
+---
+
+## 本机录屏净屏与停录
+
+在「录屏」面板勾选「录后自动净屏」，或在某条录屏上点「生成净版」。完成后可直接预览。通过「手动裁切」可在原片上拖选保留区域、定位起止点并另存为 MP4。净版保存在原片旁边，后续导出会避开已有文件名。
+
+录本地视频时，可点「读取视频」从视频文件设置录制时长上限。录单个播放器窗口时，「按视频时长停录」使用系统 Vision 读取可见的“已播 / 总长”控件。只有确认进度持续前进后才估算剩余时长，手动上限始终生效。控件隐藏后，之前的估算以正常速度连续播放为前提。
+
+脚本入口为 `python3 scripts/recording-cleanup/run.py SOURCE OUTPUT`。手选时可加 `--crop X,Y,W,H --keep START,END`。坐标为显示方向的源视频像素，原点在左上，时段以秒计。读取最后一行 JSON 的 `status`。只有 `cleaned` 表示已写入输出，`needs_review` 提示需要人工检查。输出路径须为新的 MP4 路径。该流程在本机运行，读取时长、画面识别、转码和导出均消耗 0 个大模型 token。
+
+## Discover actions and compose workflows
+
+Call `edgedeck_actions_catalog` to discover available actions and their input and output schemas. Use `edgedeck_actions_invoke` with `action` and `args` for an individual action. Recording, pinning, and settings use the same action catalog. Recording requires the existing per-app grant.
+
+Save a reusable plan with `edgedeck_workflow_save`. This example records a granted window, waits for the saved file, and hands the returned path to a separate pin action.
+
+```json
+{
+  "workflow": {
+    "workflowId": "record-and-pin",
+    "title": "Record a window and pin the file",
+    "mode": "dynamic",
+    "inputs": {"app": "io.example.player", "seconds": 10, "side": "left"},
+    "steps": [
+      {"id": "record", "action": "recording.start", "args": {
+        "bundleId": {"$input": "app"},
+        "durationSeconds": {"$input": "seconds"}
+      }},
+      {"id": "saved", "action": "recording.wait", "fixed": true, "args": {
+        "recordingId": {"$step": "record", "path": "recordingId"},
+        "timeoutSeconds": 120
+      }},
+      {"id": "deliver", "action": "dock.pin", "args": {
+        "filePath": {"$step": "saved", "path": "videoPath"},
+        "side": {"$input": "side"}
+      }}
+    ]
+  }
+}
+```
+
+- Use `edgedeck_workflow_run` with `workflowId` and a caller-generated UUID `requestId`. Set `overrides` to change inputs for this run, such as `{"seconds":20}`. Repeat a timed-out submission with the same `requestId`.
+- Use `edgedeck_workflow_status` with the returned `runId` to inspect the step receipts. Report completed output only after EdgeDeck confirms it.
+- Use `edgedeck_workflow_list` and `edgedeck_workflow_get` to find a saved flow. To replace a step in a dynamic flow, fetch it, edit its non-fixed step, and pass the returned `revision` as `expectedRevision` when saving.
+- Use `mode: "static"` to preserve the full definition and its default inputs. A fixed step in a dynamic workflow preserves its action and argument mapping. A running execution uses the definition it started with.
+
+CLI operation names are `actions.catalog`, `actions.invoke`, `workflow.save`, `workflow.list`, `workflow.get`, `workflow.run`, and `workflow.status`.
+
+## Modify EdgeDeck settings with AG Set
+
+Use the running EdgeDeck app as the authority for setting names, allowed values and confirmation requirements. Call `ag_set_catalog` or use the local command below to discover available settings. The app target is `{"appId":"edgedeck","scope":"app"}`.
+
+1. Call `ag_set_read` for each requested setting and retain the returned `snapshot.revision`.
+2. Call `ag_set_propose` with the target, setting ID, revision and requested value. Every operation takes `protocolVersion: "0.1"`.
+3. Apply a `ready` proposal using its original `proposalId`. Use `ag_set_status` with the same ID after a timeout. If the setting changed, read it again before proposing a new value.
+4. Report what EdgeDeck returned for each setting. A committed value may be effective, pending, or waiting for a restart. Permission statuses are read-only and macOS authorization is completed in EdgeDeck's permission interface.
+
+For a local command-line caller, select a client name for which the user granted access. The bundled command also exposes the same five tools over stdio MCP.
+
+```sh
+edgedeck_skill="$HOME/Library/Application Support/EdgeDeck/AgentSkills/current"
+python3 -B "$edgedeck_skill/scripts/edgedeck-ag-set.py" --client edgedeck-bot call catalog '{"protocolVersion":"0.1"}'
+```
+
+See [EdgeDeck Bot setup](agents/bot-studio.md) for the desktop Bot profile, MCP configuration, and one-time user authorization. Applications and other agents can use the same MCP tools with a separate local grant.
+
+## Record an open window
+
+EdgeDeck needs macOS Screen Recording permission. The owner grants the client recording access to specific app bundle IDs once from a trusted terminal. A settings grant alone does not allow recording. Use the same client name for the MCP session and the grant.
+
+```sh
+edgedeck_skill="$HOME/Library/Application Support/EdgeDeck/AgentSkills/current"
+python3 -B "$edgedeck_skill/scripts/edgedeck-ag-set.py" grant edgedeck-bot --record-app io.example.player
+```
+
+- Call `edgedeck_recording_list_windows` with the authorized `bundleId` to resolve a window. Use a visible window and keep its returned `windowId` when several are available.
+- Call `edgedeck_recording_start` with a caller-generated UUID `requestId`, the `bundleId`, the optional `windowId`, and a duration between 1 and 3600 seconds. An optional `crop` uses `x`, `y`, `width`, and `height` in points relative to the window's top-left. Set `capturesSystemAudio` to `true` to include audio from the granted app. Set `pinSide` to `left`, `right`, or `top` to pin the saved video.
+- Keep the returned `recordingId`. Call `edgedeck_recording_status` with it to obtain progress and the final local file. The duration stops the recording automatically. Call `edgedeck_recording_stop` with the same ID to finish earlier.
+- Repeat a timed-out start with the same `requestId` and arguments. Check status after a timed-out stop. Wait for a completed receipt before handing off the video.
+
+The equivalent CLI uses the operation names `recording.list_windows`, `recording.start`, `recording.status`, and `recording.stop`.
+
+## Enable updates from the app
+
+Use the checkout installer or an existing `edgedeck-pin` to link the official skill to the app-managed location. Pick the agent host you use. On its next normal launch, EdgeDeck publishes the skill bundled with the app. Later app upgrades refresh the same entry automatically. Agents that cache skill text load the refreshed instructions on their next session.
+
+```sh
+edgedeck-pin install-skill --managed --target codex
+# Or link to the Skills folder of a dedicated local executor:
+edgedeck-pin install-skill --managed --skill-dir "/absolute/path/to/executor/skills"
+```
 
 ---
 
@@ -66,8 +159,8 @@ edgedeck-pin list --json
 edgedeck-pin unpin ./deliverables/release-deck.pptx
 edgedeck-pin unpin <ITEM-UUID>
 
-# 8) Install this skill into local agent skill directories & install ~/.local/bin/edgedeck-pin
-PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/edgedeck-handoff.py install-skill --target all
+# 8) Enable app-managed updates for a local agent and install ~/.local/bin/edgedeck-pin
+python3 -B scripts/edgedeck-handoff.py install-skill --managed --target codex
 ```
 
 ---

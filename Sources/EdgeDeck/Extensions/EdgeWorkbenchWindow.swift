@@ -95,6 +95,9 @@ public final class EdgeWorkbenchWindowController: NSWindowController, NSWindowDe
         @Published var selectedExtensionID: String?
         @Published var marketplaceTab: EdgeMarketplaceTab = .curated
         @Published var marketplaceCategory: EdgeMarketplaceCategory = .all
+        @Published var marketplaceViewMode: EdgeMarketplaceViewMode = .showcase
+        @Published var presentStarterSheet: Bool = false
+        @Published var renderStarterSheetInlineForSnapshot: Bool = false
         @Published var agentMode: EdgeAgentTaskMode = .createExtension
         @Published var agentTargetExtensionID: String?
         @Published var agentGoal: String = ""
@@ -131,6 +134,8 @@ public final class EdgeWorkbenchWindowController: NSWindowController, NSWindowDe
         section: EdgeHubSection = .workbench,
         marketplaceTab: EdgeMarketplaceTab? = nil,
         marketplaceCategory: EdgeMarketplaceCategory? = nil,
+        marketplaceViewMode: EdgeMarketplaceViewMode? = nil,
+        presentStarterSheet: Bool = false,
         agentMode: EdgeAgentTaskMode? = nil,
         agentTargetExtensionID: String? = nil,
         agentGoal: String? = nil
@@ -162,6 +167,11 @@ public final class EdgeWorkbenchWindowController: NSWindowController, NSWindowDe
         if let marketplaceCategory {
             selectionState.marketplaceCategory = marketplaceCategory
         }
+        if let marketplaceViewMode {
+            selectionState.marketplaceViewMode = marketplaceViewMode
+        }
+        selectionState.presentStarterSheet = presentStarterSheet
+        selectionState.renderStarterSheetInlineForSnapshot = false
         if let agentMode {
             selectionState.agentMode = agentMode
         }
@@ -219,6 +229,8 @@ public final class EdgeWorkbenchWindowController: NSWindowController, NSWindowDe
         section: EdgeHubSection,
         marketplaceTab: EdgeMarketplaceTab = .installed,
         marketplaceCategory: EdgeMarketplaceCategory = .all,
+        marketplaceViewMode: EdgeMarketplaceViewMode = .showcase,
+        presentStarterSheet: Bool = false,
         selectedExtensionID: String? = nil,
         agentMode: EdgeAgentTaskMode = .createExtension,
         agentGoal: String = "",
@@ -240,6 +252,9 @@ public final class EdgeWorkbenchWindowController: NSWindowController, NSWindowDe
         selectionState.selectedExtensionID = selectedExtensionID ?? extensionManager.items.first?.id
         selectionState.marketplaceTab = marketplaceTab
         selectionState.marketplaceCategory = marketplaceCategory
+        selectionState.marketplaceViewMode = marketplaceViewMode
+        selectionState.presentStarterSheet = presentStarterSheet
+        selectionState.renderStarterSheetInlineForSnapshot = presentStarterSheet
         selectionState.agentMode = agentMode
         selectionState.agentTargetExtensionID = selectedExtensionID
         selectionState.agentGoal = agentGoal
@@ -453,7 +468,10 @@ private struct EdgeHubContainerView: View {
                         paths: paths,
                         initialTab: selection.marketplaceTab,
                         initialCategory: selection.marketplaceCategory,
+                        initialViewMode: selection.marketplaceViewMode,
                         initialSelectedExtensionID: selection.selectedExtensionID,
+                        initialPresentStarterSheet: selection.presentStarterSheet,
+                        renderStarterSheetInlineForSnapshot: selection.renderStarterSheetInlineForSnapshot,
                         onConfigSaved: { _ in
                             selection.manualReloadNonce &+= 1
                         },

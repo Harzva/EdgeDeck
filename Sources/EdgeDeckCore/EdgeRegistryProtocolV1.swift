@@ -240,7 +240,9 @@ public enum EdgeRegistryProtocolV1 {
         )
         let treeFingerprint = try fingerprintStore.fingerprint(for: stagedDescriptor)
 
-        if let expectedTree = normalizeSHA256(expectedTreeSHA256), !expectedTree.isEmpty {
+        let normalizedExpectedTree = normalizeSHA256(expectedTreeSHA256)
+        let signingTreeSHA256: String?
+        if let expectedTree = normalizedExpectedTree, !expectedTree.isEmpty {
             let actualTree = treeFingerprint.treeSHA256 ?? ""
             guard actualTree == expectedTree else {
                 throw EdgeMarketplaceError.treeChecksumMismatch(
@@ -248,6 +250,9 @@ public enum EdgeRegistryProtocolV1 {
                     actual: actualTree
                 )
             }
+            signingTreeSHA256 = expectedTree
+        } else {
+            signingTreeSHA256 = nil
         }
 
         var signatureVerified = false
@@ -258,7 +263,7 @@ public enum EdgeRegistryProtocolV1 {
                 id: manifest.id,
                 version: manifest.version,
                 archiveSHA256: archiveSHA256,
-                treeSHA256: treeFingerprint.treeSHA256
+                treeSHA256: signingTreeSHA256
             )
             guard verifyEd25519Signature(trimmedSig, message: message, publicKeyField: trimmedPubKey) else {
                 throw EdgeMarketplaceError.signatureVerificationFailed(

@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import Darwin
 import EdgeDeckCore
+import os
 import SwiftUI
 
 public enum EdgeSnapshotPinSpec: Equatable, Sendable {
@@ -18,6 +19,10 @@ public enum EdgeDeckLaunchArguments {
     public static let snapshotWorkspaceFlag = "--snapshot-workspace"
     public static let snapshotSearchFlag = "--snapshot-search"
     public static let snapshotVenomFlag = "--snapshot-venom"
+    public static let snapshotPerimeterVenomFlag = "--snapshot-perimeter-venom"
+    public static let snapshotIslandFlag = "--snapshot-island"
+    public static let islandStatePrefix = "--island-state="
+    public static let islandNotchFlag = "--island-notch"
     public static let snapshotScreenshotsFlag = "--snapshot-screenshots"
     public static let snapshotMarketFlag = "--snapshot-market"
     public static let snapshotSkinsFlag = "--snapshot-skins"
@@ -34,6 +39,8 @@ public enum EdgeDeckLaunchArguments {
     public static let marketTabPrefix = "--market-tab="
     public static let marketCategoryPrefix = "--market-category="
     public static let marketExtPrefix = "--market-ext="
+    public static let marketViewPrefix = "--market-view="
+    public static let marketStarterSheetFlag = "--market-starter-sheet"
     public static let pinURLPrefix = "--pin-url="
     public static let pinHTMLPrefix = "--pin-html="
     public static let pinAppPrefix = "--pin-app="
@@ -55,6 +62,8 @@ public enum EdgeDeckLaunchArguments {
             || arguments.contains(snapshotWorkspaceFlag)
             || arguments.contains(snapshotSearchFlag)
             || arguments.contains(snapshotVenomFlag)
+            || arguments.contains(snapshotPerimeterVenomFlag)
+            || arguments.contains(snapshotIslandFlag)
             || arguments.contains(snapshotScreenshotsFlag)
             || arguments.contains(snapshotMarketFlag)
             || arguments.contains(snapshotSkinsFlag)
@@ -76,6 +85,28 @@ public enum EdgeDeckLaunchArguments {
 
     public static func isVenomSnapshot(_ arguments: [String]) -> Bool {
         arguments.contains(snapshotVenomFlag)
+    }
+
+    public static func isPerimeterVenomSnapshot(_ arguments: [String]) -> Bool {
+        arguments.contains(snapshotPerimeterVenomFlag)
+    }
+
+    public static func isIslandSnapshot(_ arguments: [String]) -> Bool {
+        arguments.contains(snapshotIslandFlag)
+    }
+
+    public static func requestedIslandState(_ arguments: [String]) -> EdgeDynamicIslandExpansionState {
+        guard let raw = value(after: islandStatePrefix, in: arguments)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased(),
+              let parsed = EdgeDynamicIslandExpansionState(rawValue: raw) else {
+            return .compact
+        }
+        return parsed
+    }
+
+    public static func isIslandHardwareNotch(_ arguments: [String]) -> Bool {
+        arguments.contains(islandNotchFlag)
     }
 
     public static func isScreenshotsSnapshot(_ arguments: [String]) -> Bool {
@@ -218,6 +249,20 @@ public enum EdgeDeckLaunchArguments {
             return nil
         }
         return raw
+    }
+
+    public static func requestedMarketViewMode(_ arguments: [String]) -> EdgeMarketplaceViewMode? {
+        guard let raw = value(after: marketViewPrefix, in: arguments)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased(),
+              !raw.isEmpty else {
+            return nil
+        }
+        return EdgeMarketplaceViewMode(rawValue: raw)
+    }
+
+    public static func isMarketStarterSheetRequested(_ arguments: [String]) -> Bool {
+        arguments.contains(marketStarterSheetFlag)
     }
 
     private static func parseAppearanceMode(_ raw: String) -> EdgeAppearanceMode? {
@@ -540,10 +585,14 @@ final class EdgeDeckCoordinator: ObservableObject {
     private(set) var drawerControllers: [EdgeDockSide: EdgeDrawerController]
     private(set) var venomControllers: [EdgeDockSide: EdgeVenomOverlayController]
     private var hoverSensors: [EdgeDockSide: EdgeHoverSensor]
+    private lazy var imageDropArc = EdgeImageDropArcController(screenshotStore: screenshotStore, paths: paths)
     private let hotkeyManager = EdgeGlobalHotkeyManager()
     private var cancellables: Set<AnyCancellable> = []
     private var screenshotHighlightClearTask: Task<Void, Never>?
+    private var agentSettings: EdgeDeckAGSetRuntime?
+    private var agentSettingsServer: EdgeAGSetLocalServer?
     private var started = false
+    private static let agentLogger = Logger(subsystem: "io.edgedeck.app", category: "Agent")
 
     init(
         preferences: EdgeDeckPreferences = .shared,
@@ -681,6 +730,11 @@ final class EdgeDeckCoordinator: ObservableObject {
         for side in EdgeDockSide.allCases {
             let sideController = controller(for: side)
             let sideSensor = hoverSensor(for: side)
+            if side == .left {
+                sideSensor.onPresentDragSurface = { [weak self] pasteboard in
+                    self?.imageDropArc.surface(for: pasteboard)
+                }
+            }
             let sideVenom = venomController(for: side)
             sideVenom.setEnabled(preferences.venomEdgeEnabled)
             sideVenom.updateSkin(skinStore.activeSkin)
@@ -690,6 +744,9 @@ final class EdgeDeckCoordinator: ObservableObject {
                 guard let self else { return }
                 self.hoverSensors[side]?.setPaused(visible)
                 self.venomControllers[side]?.setSuppressed(visible)
+                if side == .top {
+                    EdgeDynamicIslandController.shared.setSuppressedByTopDrawer(visible)
+                }
                 if visible {
                     self.visibleSides.insert(side)
                     EdgeClipboardHistoryMonitor.shared.captureIfChanged()
@@ -777,6 +834,15 @@ final class EdgeDeckCoordinator: ObservableObject {
             }
         }
 
+        EdgeDynamicIslandController.shared.start(
+            preferences: preferences,
+            pinnedStore: pinnedStore,
+            skinStore: skinStore,
+            screenshotStore: screenshotStore,
+            onOpenFullShelf: { [weak self] in
+                self?.openScreenshotShelf()
+            }
+        )
         startPushAsideManager()
         extensionManager.start(autoRefresh: true, useInternalWatcher: false)
         EdgeAppUpdateManager.shared.start(
@@ -822,10 +888,71 @@ final class EdgeDeckCoordinator: ObservableObject {
                 self?.toggleQuickWindowRecording()
             }
         )
+
+        startAgentSettings()
+        syncBundledAgentSkill()
+    }
+
+    private func startAgentSettings() {
+        do {
+            let runtime = try EdgeDeckAGSetRuntime(
+                storageURL: paths.baseURL.appendingPathComponent("agent-settings.json"),
+                preferences: preferences,
+                skinStore: skinStore,
+                permissionManager: .shared,
+                hotkeys: hotkeyManager,
+                applyAppearance: { [weak self] in self?.applyActiveThemeToRuntime() }
+            )
+            let recordingActions = EdgeAgentRecordingActions(
+                preferences: preferences,
+                pinnedStore: pinnedStore,
+                receiptStoreURL: paths.baseURL.appendingPathComponent("AGSet/recordings.json")
+            )
+            let actions = EdgeDeckWorkflowActions(
+                settings: runtime.host, recording: recordingActions, pinnedStore: pinnedStore
+            )
+            let workflows = EdgeAgentWorkflowHost(
+                storageDirectory: paths.baseURL.appendingPathComponent("AGSet/workflows", isDirectory: true),
+                catalog: { try actions.catalog($0) },
+                invoke: { try await actions.invoke($0, arguments: $1, access: $2) }
+            )
+            let server = try EdgeAGSetLocalServer(
+                supportDirectory: paths.baseURL,
+                recordingHandler: { data, principal, bundles in
+                    await recordingActions.handle(data, principal: principal, allowedBundles: bundles)
+                },
+                workflowHandler: { data, access in
+                    await workflows.handle(data, access: access)
+                }
+            ) { data, principal in
+                runtime.host.handle(data, principal: principal)
+            }
+            agentSettings = runtime
+            agentSettingsServer = server
+        } catch {
+            Self.agentLogger.error("Could not start AG Set: \(String(describing: error), privacy: .private)")
+        }
+    }
+
+    private func syncBundledAgentSkill() {
+        guard let resources = Bundle.main.resourceURL else { return }
+        let bundledSkill = resources.appendingPathComponent("skills/edgedeck", isDirectory: true)
+        let managedRoot = paths.baseURL.appendingPathComponent("AgentSkills", isDirectory: true)
+        Task.detached(priority: .utility) {
+            do {
+                _ = try EdgeBundledAgentSkills.sync(bundledSkill: bundledSkill, managedRoot: managedRoot)
+            } catch {
+                Logger(subsystem: "io.edgedeck.app", category: "Agent")
+                    .error("Could not update the managed Agent skill: \(String(describing: error), privacy: .private)")
+            }
+        }
     }
 
     func stopRuntime() {
         started = false
+        agentSettingsServer?.stop()
+        agentSettingsServer = nil
+        agentSettings = nil
         cancellables.removeAll()
         screenshotHighlightClearTask?.cancel()
         screenshotHighlightClearTask = nil
@@ -836,6 +963,8 @@ final class EdgeDeckCoordinator: ObservableObject {
         EdgeRecordingHUDController.shared.hide()
         EdgeScreenRecorderEngine.shared.onRecordingFinished = nil
         EdgePermissionDragGuideController.shared.dismiss()
+        EdgeDynamicIslandController.shared.stop()
+        imageDropArc.resetFeedback()
         EdgeMarketplaceUpdateCoordinator.shared.cancelScheduledStartupCheck()
         for side in EdgeDockSide.allCases {
             hoverSensors[side]?.stop()
@@ -947,6 +1076,7 @@ final class EdgeDeckCoordinator: ObservableObject {
             venomControllers[side]?.updateSkin(activeSkin)
             drawerControllers[side]?.refreshActiveSkin()
         }
+        EdgeDynamicIslandController.shared.refreshAppearance()
     }
 
     func reloadAllResources() {
@@ -1279,6 +1409,8 @@ final class EdgeDeckCoordinator: ObservableObject {
         extensionID: String? = nil,
         marketplaceTab: EdgeMarketplaceTab? = nil,
         marketplaceCategory: EdgeMarketplaceCategory? = nil,
+        marketplaceViewMode: EdgeMarketplaceViewMode? = nil,
+        presentStarterSheet: Bool = false,
         agentMode: EdgeAgentTaskMode? = nil,
         agentGoal: String? = nil
     ) {
@@ -1292,6 +1424,8 @@ final class EdgeDeckCoordinator: ObservableObject {
             section: section,
             marketplaceTab: marketplaceTab,
             marketplaceCategory: marketplaceCategory,
+            marketplaceViewMode: marketplaceViewMode,
+            presentStarterSheet: presentStarterSheet,
             agentMode: agentMode,
             agentGoal: agentGoal
         )
@@ -1499,6 +1633,8 @@ final class EdgeDeckCoordinator: ObservableObject {
 
         let outputURL = EdgeDeckLaunchArguments.snapshotOutputURL(arguments)
         let wantVenom = EdgeDeckLaunchArguments.isVenomSnapshot(arguments)
+        let wantPerimeterVenom = EdgeDeckLaunchArguments.isPerimeterVenomSnapshot(arguments)
+        let wantIsland = EdgeDeckLaunchArguments.isIslandSnapshot(arguments)
         let wantScreenshots = EdgeDeckLaunchArguments.isScreenshotsSnapshot(arguments)
         let wantMarket = EdgeDeckLaunchArguments.isMarketSnapshot(arguments)
         let wantSkins = EdgeDeckLaunchArguments.isSkinsSnapshot(arguments)
@@ -1507,9 +1643,9 @@ final class EdgeDeckCoordinator: ObservableObject {
         let wantWorkspace = EdgeDeckLaunchArguments.isWorkspaceSnapshot(arguments) || wantScreenshots
         let wantHub = wantMarket || wantSkins || wantAgent
         let wantDrawer = EdgeDeckLaunchArguments.isDrawerSnapshot(arguments)
-            || (!wantVenom && !wantSearch && !wantWorkspace && !wantHub)
+            || (!wantVenom && !wantPerimeterVenom && !wantIsland && !wantSearch && !wantWorkspace && !wantHub)
 
-        if wantVenom {
+        if wantVenom || wantPerimeterVenom || wantIsland {
             let side = EdgeDeckLaunchArguments.requestedEdge(arguments) ?? .right
             guard let outputURL else {
                 isolatedDefaults.removePersistentDomain(forName: suiteName)
@@ -1517,18 +1653,33 @@ final class EdgeDeckCoordinator: ObservableObject {
                 Darwin.exit(EXIT_FAILURE)
             }
             do {
-                try EdgeVenomOverlayController.renderSnapshot(
-                    side: side,
-                    skin: resolvedSkin,
-                    outputURL: outputURL
-                )
+                if wantIsland {
+                    try EdgeDynamicIslandController.renderSnapshot(
+                        state: EdgeDeckLaunchArguments.requestedIslandState(arguments),
+                        hasHardwareNotch: EdgeDeckLaunchArguments.isIslandHardwareNotch(arguments),
+                        skin: resolvedSkin,
+                        outputURL: outputURL
+                    )
+                } else if wantPerimeterVenom {
+                    try EdgePerimeterVenomController.renderSnapshot(
+                        side: side,
+                        skin: resolvedSkin,
+                        outputURL: outputURL
+                    )
+                } else {
+                    try EdgeVenomOverlayController.renderSnapshot(
+                        side: side,
+                        skin: resolvedSkin,
+                        outputURL: outputURL
+                    )
+                }
                 isolatedDefaults.removePersistentDomain(forName: suiteName)
                 try? FileManager.default.removeItem(at: tempRoot)
                 Darwin.exit(EXIT_SUCCESS)
             } catch {
                 isolatedDefaults.removePersistentDomain(forName: suiteName)
                 try? FileManager.default.removeItem(at: tempRoot)
-                FileHandle.standardError.write(Data("EdgeDeck venom snapshot failed: \(error.localizedDescription)\n".utf8))
+                FileHandle.standardError.write(Data("EdgeDeck direct snapshot failed: \(error.localizedDescription)\n".utf8))
                 Darwin.exit(EXIT_FAILURE)
             }
         }
@@ -1554,8 +1705,9 @@ final class EdgeDeckCoordinator: ObservableObject {
         let trustFileURL = tempRoot.appendingPathComponent("trust.json")
         let snapshotConfigStore = EdgeExtensionConfigStore(directoryURL: snapshotPaths.extensionConfigsDirectory)
         let snapshotExtManager: EdgeExtensionManager
+        let wantStarterSheetSnapshot = EdgeDeckLaunchArguments.isMarketStarterSheetRequested(arguments)
         let resolvedExtDir: URL? = EdgeDeckLaunchArguments.extensionsDirectoryURL(arguments)
-            ?? (wantMarket ? EdgePluginMarketplaceView.defaultBundledTemplateSearchRoots().first(where: { FileManager.default.fileExists(atPath: $0.path) }) : nil)
+            ?? ((wantMarket && !wantStarterSheetSnapshot) ? EdgePluginMarketplaceView.defaultBundledTemplateSearchRoots().first(where: { FileManager.default.fileExists(atPath: $0.path) }) : nil)
 
         if let customDir = resolvedExtDir {
             let catalog = EdgeExtensionCatalog(directoryURL: customDir)
@@ -1654,8 +1806,10 @@ final class EdgeDeckCoordinator: ObservableObject {
 
             if wantHub {
                 let section: EdgeHubSection = wantMarket ? .marketplace : (wantSkins ? .skins : .agentStudio)
-                let marketTab = EdgeDeckLaunchArguments.requestedMarketTab(arguments) ?? .installed
+                let marketTab = EdgeDeckLaunchArguments.requestedMarketTab(arguments)
+                    ?? (wantStarterSheetSnapshot ? .curated : .installed)
                 let marketCategory = EdgeDeckLaunchArguments.requestedMarketCategory(arguments) ?? .all
+                let marketViewMode = EdgeDeckLaunchArguments.requestedMarketViewMode(arguments) ?? .showcase
                 let requestedExtID = EdgeDeckLaunchArguments.requestedMarketExtensionID(arguments)
                 let preferredExtID = requestedExtID.flatMap { extID in
                     snapshotExtManager.items.first(where: { $0.id == extID })?.id
@@ -1666,6 +1820,8 @@ final class EdgeDeckCoordinator: ObservableObject {
                     section: section,
                     marketplaceTab: marketTab,
                     marketplaceCategory: marketCategory,
+                    marketplaceViewMode: marketViewMode,
+                    presentStarterSheet: wantStarterSheetSnapshot,
                     selectedExtensionID: preferredExtID,
                     agentMode: .createExtension,
                     agentGoal: "做一个零 TCC 权限的系统快捷与待办雷达小组件，带 3 个可调参数",
@@ -1973,382 +2129,5 @@ struct EdgeDeckApp: App {
             }
         }
         .menuBarExtraStyle(.window)
-    }
-}
-
-@MainActor
-private struct EdgeMenuBarPopoverView: View {
-    @ObservedObject var preferences: EdgeDeckPreferences
-    @ObservedObject var extensionManager: EdgeExtensionManager
-    @ObservedObject var pinnedStore: EdgePinnedDockStore
-    @ObservedObject var skinStore: EdgeSkinStore
-    @ObservedObject var coordinator: EdgeDeckCoordinator
-    @ObservedObject private var memoryRegistry = EdgeMemoryRegistry.shared
-    @ObservedObject private var permissionManager = EdgePermissionManager.shared
-    @ObservedObject private var appUpdater = EdgeAppUpdateManager.shared
-    @ObservedObject private var marketplaceUpdates = EdgeMarketplaceUpdateCoordinator.shared
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.edgeAppearanceMode) private var appearanceMode
-    @Environment(\.edgeActiveSkin) private var activeSkin
-
-    private var tokens: EdgeSkinTokens {
-        EdgeChromePalette.tokens(for: appearanceMode, activeSkin: activeSkin, colorScheme: colorScheme)
-    }
-
-    private var accent: Color {
-        tokens.accent
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            headerSection
-            Divider()
-            primaryActionsSection
-            Divider()
-            sideDecksSection
-            Divider()
-            selfMemorySection
-            Divider()
-            footerSection
-        }
-        .padding(14)
-        .frame(width: 288)
-        .onAppear {
-            _ = memoryRegistry.refreshSnapshot()
-            permissionManager.refreshStatuses(preferences: preferences)
-        }
-    }
-
-    private var selfMemorySection: some View {
-        let snap = memoryRegistry.latestSnapshot
-        let healthColor = EdgeChromePalette.footprintHealthColor(
-            snap.health,
-            for: appearanceMode,
-            colorScheme: colorScheme
-        )
-        let recommendations = snap.reclaimRecommendations
-        return VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(healthColor)
-                    .frame(width: 6, height: 6)
-
-                Text("自身内存 \(snap.formattedFootprint) · \(snap.health.displayLabel)")
-                    .font(.system(size: 11, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .accessibilityIdentifier("edgedeck.menubar.selffootprint")
-
-                Spacer(minLength: 4)
-
-                Button("释放闲置缓存") {
-                    _ = coordinator.reclaimIdleMemory()
-                }
-                .buttonStyle(EdgeTextActionButtonStyle(prominent: snap.health != .optimal || snap.activeWebViewCount > 0))
-                .help(snap.needsOptimizationHint ?? "清理 URLCache 并休眠隐藏中的网页工作台（保留登录态）")
-                .accessibilityIdentifier("edgedeck.menubar.reclaim")
-            }
-
-            if let first = recommendations.first {
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Image(systemName: "lightbulb")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(healthColor.opacity(0.85))
-                    Text(first)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    if recommendations.count > 1 {
-                        Text("+\(recommendations.count - 1)")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-                .padding(.leading, 12)
-                .help(recommendations.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"))
-                .accessibilityIdentifier("edgedeck.menubar.reclaimrecommendation")
-            }
-        }
-    }
-
-    private var headerSection: some View {
-        HStack(spacing: 9) {
-            Image(systemName: "sidebar.squares.leading")
-                .font(.system(size: 14.5, weight: .semibold))
-                .foregroundStyle(accent)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(preferences.assistantName)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .lineLimit(1)
-                    if let greeting = preferences.greetingText() {
-                        Text("· \(greeting)")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                }
-                Text("\(pinnedStore.items.count) 固定项 · \(extensionManager.items.count) 个扩展")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 4)
-            if preferences.config(for: .left).pinned || preferences.config(for: .right).pinned {
-                Image(systemName: "pin.fill")
-                    .font(.system(size: 11))
-                    .foregroundStyle(accent)
-                    .help("已有甲板处于固定常驻状态")
-            }
-        }
-    }
-
-    private var primaryActionsSection: some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 6) {
-                Button {
-                    coordinator.openHub(section: .marketplace, marketplaceTab: .curated)
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "square.grid.2x2")
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Text("插件市场")
-                            .font(.system(size: 12, weight: .semibold))
-                            .lineLimit(1)
-                        if marketplaceUpdates.updateCount > 0 {
-                            Text("有 \(marketplaceUpdates.updateCount) 个更新")
-                                .font(.system(size: 9.5, weight: .bold).monospacedDigit())
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 5.5)
-                                .padding(.vertical, 1.5)
-                                .background(Capsule(style: .continuous).fill(accent))
-                        } else {
-                            Text("\(EdgeMarketplaceCatalog.curatedItems.count)")
-                                .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Capsule(style: .continuous).fill(accent.opacity(0.16)))
-                        }
-                    }
-                    .foregroundStyle(accent)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6.5)
-                    .padding(.horizontal, 8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(accent.opacity(0.14))
-                    )
-                }
-                .buttonStyle(.plain)
-                .help("打开插件市场，直接搜索与下载官方和远程插件")
-                .accessibilityIdentifier("edgedeck.menubar.openMarketplace")
-
-                Button {
-                    coordinator.openSearch()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 11.5, weight: .medium))
-                        Text("全局快搜")
-                            .font(.system(size: 12, weight: .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6.5)
-                    .padding(.horizontal, 8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.primary.opacity(0.06))
-                    )
-                }
-                .buttonStyle(.plain)
-                .help("全局快搜 (\(preferences.searchShortcut == .disabled ? "⌃⌥Space" : preferences.searchShortcut.displayName))")
-            }
-            .padding(.bottom, 2)
-
-            let leftOpen = coordinator.isDrawerVisible(on: .left)
-            let leftCount = pinnedStore.items(for: .left).count
-            menuRowButton(
-                title: leftOpen ? "收起左侧工作台甲板" : "展开左侧工作台甲板",
-                symbol: "sidebar.left",
-                trailingText: leftCount > 0 ? "\(leftCount) 项" : "工作台"
-            ) {
-                coordinator.toggleDrawer(on: .left)
-            }
-
-            let rightOpen = coordinator.isDrawerVisible(on: .right)
-            menuRowButton(
-                title: rightOpen ? "收起右侧组件甲板" : "展开右侧组件甲板",
-                symbol: "sidebar.right",
-                trailingText: preferences.drawerShortcut == .disabled ? nil : preferences.drawerShortcut.displayName
-            ) {
-                coordinator.toggleDrawer(on: .right)
-            }
-
-            menuRowButton(
-                title: "左侧截图暂存架",
-                symbol: "photo.on.rectangle.angled",
-                trailingText: nil
-            ) {
-                coordinator.openScreenshotShelf()
-            }
-
-            let isRecordingNow: Bool = {
-                if case .recording = EdgeScreenRecorderEngine.shared.state { return true }
-                return false
-            }()
-            menuRowButton(
-                title: isRecordingNow ? "停止窗口录屏" : "点选窗口录屏",
-                symbol: isRecordingNow ? "stop.circle.fill" : "record.circle",
-                trailingText: preferences.recordShortcut == .disabled ? nil : preferences.recordShortcut.displayName
-            ) {
-                coordinator.toggleQuickWindowRecording()
-            }
-
-            menuRowButton(
-                title: "皮肤市场与毒液设置",
-                symbol: "paintpalette",
-                trailingText: skinStore.activeSkin.name
-            ) {
-                coordinator.openHub(section: .skins)
-            }
-
-            menuRowButton(
-                title: "让 Agent 创造小组件",
-                symbol: "sparkles",
-                trailingText: "AI"
-            ) {
-                coordinator.openHub(section: .agentStudio, agentMode: .createExtension)
-            }
-
-            menuRowButton(
-                title: "打开扩展工作台",
-                symbol: "macwindow.on.rectangle",
-                trailingText: nil
-            ) {
-                coordinator.openWorkbench()
-            }
-
-            menuRowButton(
-                title: "系统权限与启动引导",
-                symbol: "checkmark.shield",
-                trailingText: permissionManager.summary.compactBadgeText
-            ) {
-                EdgePermissionOnboardingWindowController.shared.show(
-                    preferences: preferences,
-                    skinStore: skinStore,
-                    screenshotStore: coordinator.screenshotStore,
-                    onScreenshotFolderChanged: {
-                        coordinator.syncFileWatchScreenshotDirectories()
-                    },
-                    onComplete: {
-                        preferences.hasCompletedPermissionOnboarding = true
-                    }
-                )
-            }
-
-            EdgeMenuBarUpdateRow(updateManager: appUpdater)
-        }
-    }
-
-    private var sideDecksSection: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text("独立边缘甲板")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
-
-            HStack(spacing: 4) {
-                ForEach([EdgeDockSide.left, .top, .right]) { side in
-                    let cfg = preferences.config(for: side)
-                    let isOpen = coordinator.isDrawerVisible(on: side)
-                    let isHighlighted = isOpen || cfg.enabled
-                    Button {
-                        coordinator.toggleDrawer(on: side)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: side.symbolName)
-                                .font(.system(size: 11, weight: .medium))
-                            Text(side.displayName)
-                                .font(.system(size: 12, weight: isOpen ? .semibold : .medium))
-                        }
-                        .foregroundStyle(
-                            isOpen
-                                ? accent
-                                : (cfg.enabled
-                                    ? EdgeChromePalette.primaryText(for: appearanceMode, colorScheme: colorScheme)
-                                    : EdgeChromePalette.secondaryText(for: appearanceMode, colorScheme: colorScheme))
-                        )
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(
-                                    isHighlighted
-                                        ? EdgeChromePalette.selectedRowBackground(for: appearanceMode, colorScheme: colorScheme)
-                                        : EdgeChromePalette.subtleSurface(for: appearanceMode, colorScheme: colorScheme)
-                                )
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .help(cfg.role.displayName)
-                    .accessibilityIdentifier("edgedeck.menubar.dock.\(side.rawValue)")
-                }
-            }
-        }
-    }
-
-    private var footerSection: some View {
-        HStack {
-            Button("打开扩展目录") {
-                extensionManager.openExtensionsDirectory()
-            }
-            .buttonStyle(.plain)
-            .font(.system(size: 11.5))
-            .foregroundStyle(.secondary)
-
-            Spacer()
-
-            Button("退出") {
-                NSApplication.shared.terminate(nil)
-            }
-            .buttonStyle(.plain)
-            .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(.secondary)
-            .keyboardShortcut("q", modifiers: .command)
-        }
-    }
-
-    private func menuRowButton(
-        title: String,
-        symbol: String,
-        trailingText: String?,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(accent)
-                    .frame(width: 18)
-                Text(title)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Spacer()
-                if let trailingText {
-                    Text(trailingText)
-                        .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 }

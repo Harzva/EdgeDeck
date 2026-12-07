@@ -98,10 +98,10 @@ jobs:
           TAG_VERSION=""
           if [ "$EVENT_NAME" = "push" ]; then
             REST="${RAW_REF_NAME#ext/}"
-            if [[ "$REST" =~ ^([A-Za-z0-9][A-Za-z0-9._-]{0,79})@([0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?)$ ]]; then
+            if [[ "$REST" =~ ^([A-Za-z0-9][A-Za-z0-9._-]{0,79})@([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?)$ ]]; then
               PLUGIN_ID="${BASH_REMATCH[1]}"
               TAG_VERSION="${BASH_REMATCH[2]}"
-            elif [[ "$REST" =~ ^([A-Za-z0-9][A-Za-z0-9._-]{0,79})/v([0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?)$ ]]; then
+            elif [[ "$REST" =~ ^([A-Za-z0-9][A-Za-z0-9._-]{0,79})/v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?)$ ]]; then
               PLUGIN_ID="${BASH_REMATCH[1]}"
               TAG_VERSION="${BASH_REMATCH[2]}"
             else
@@ -145,7 +145,7 @@ jobs:
             echo "::error::manifest.json id ('${MANIFEST_ID}') does not match plugin directory ('${PLUGIN_ID}')."
             exit 1
           fi
-          if ! [[ "$MANIFEST_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+          if ! [[ "$MANIFEST_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
             echo "::error::manifest.json version ('${MANIFEST_VERSION}') is not valid SemVer."
             exit 1
           fi
@@ -401,9 +401,9 @@ jobs:
           "$OPENSSL_BIN" pkey -in "$KEY_PEM" -pubout -out "$PUB_PEM"
           "$OPENSSL_BIN" pkeyutl -verify -pubin -inkey "$PUB_PEM" -rawin -in "$PAYLOAD_BIN" -sigfile "$SIG_BIN"
 
-          SIG_B64="$(openssl base64 -A -in "$SIG_BIN")"
+          SIG_B64="$("$OPENSSL_BIN" base64 -A -in "$SIG_BIN")"
           # Ed25519 SubjectPublicKeyInfo DER is 44 bytes: 12-byte ASN.1 header + 32-byte raw public key
-          PUB_B64="$("$OPENSSL_BIN" pkey -in "$KEY_PEM" -pubout -outform DER | tail -c 32 | openssl base64 -A)"
+          PUB_B64="$("$OPENSSL_BIN" pkey -in "$KEY_PEM" -pubout -outform DER | tail -c 32 | "$OPENSSL_BIN" base64 -A)"
 
           SIGNATURE="ed25519:${SIG_B64}"
           PUBLIC_KEY="ed25519:${PUB_B64}"
@@ -468,7 +468,15 @@ jobs:
               "${EXTRA_FLAGS[@]}"
           fi
 
-          DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${ARCHIVE_NAME}"
+          DOWNLOAD_URL="$(gh release view "$RELEASE_TAG" --json assets --jq ".assets[] | select(.name == \"${ARCHIVE_NAME}\") | .url" | head -n 1 || true)"
+          if [ -z "$DOWNLOAD_URL" ]; then
+            ENCODED_TAG="$(python3 -B -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$RELEASE_TAG")"
+            DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${ENCODED_TAG}/${ARCHIVE_NAME}"
+          fi
+          if [[ "$DOWNLOAD_URL" != https://* ]]; then
+            echo "::error::Resolved release asset URL is not HTTPS: ${DOWNLOAD_URL}"
+            exit 1
+          fi
           MIRROR_URL=""
           if [ -n "${MIRROR_BASE_URL:-}" ]; then
             TRIMMED_BASE="${MIRROR_BASE_URL%/}"

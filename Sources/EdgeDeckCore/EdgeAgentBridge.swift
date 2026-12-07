@@ -253,16 +253,19 @@ public enum EdgeAgentBridge {
               "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$" },
               "name": { "type": "string" },
               "subtitle": { "type": "string" },
+              "description": { "type": "string" },
               "version": { "type": "string" },
               "author": { "type": "string" },
               "icon": { "type": "string" },
               "category": { "type": "string" },
               "tags": { "type": "array", "items": { "type": "string" } },
+              "isOfficial": { "type": "boolean" },
+              "isRecommendedDefault": { "type": "boolean" },
               "downloadURL": { "type": "string", "pattern": "^https://" },
               "mirrors": { "type": "array", "items": { "type": "string", "pattern": "^https://" } },
               "sha256": { "type": "string" },
               "treeSha256": { "type": "string" },
-              "sizeBytes": { "type": "integer", "minimum": 0 },
+              "sizeBytes": { "type": "integer", "minimum": 1 },
               "signature": { "type": "string" },
               "minHostVersion": { "type": "string" },
               "channel": { "type": "string", "default": "stable" },
@@ -279,13 +282,14 @@ public enum EdgeAgentBridge {
                     "url": { "type": "string", "pattern": "^https://" },
                     "mirrors": { "type": "array", "items": { "type": "string", "pattern": "^https://" } },
                     "format": { "type": "string", "default": "zip" },
-                    "sizeBytes": { "type": "integer", "minimum": 0 },
+                    "sizeBytes": { "type": "integer", "minimum": 1 },
                     "sha256": { "type": "string" },
                     "treeSha256": { "type": "string" },
                     "signature": { "type": "string" }
                   }
                 }
               },
+              "releaseNotes": { "type": "string" },
               "changelog": { "type": "string" },
               "updatedAt": { "type": "string" }
             }

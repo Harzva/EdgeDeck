@@ -77,16 +77,34 @@ public enum EdgePasteboardDropExtractor {
         options: [.caseInsensitive]
     )
 
+    public static let legacyFilenamesType = NSPasteboard.PasteboardType("NSFilenamesPboardType")
+    public static let publicJPEGType = NSPasteboard.PasteboardType("public.jpeg")
+    public static let publicImageType = NSPasteboard.PasteboardType("public.image")
+    public static let publicHEICType = NSPasteboard.PasteboardType("public.heic")
+    public static let webpType = NSPasteboard.PasteboardType("org.webmproject.webp")
+    public static let gifType = NSPasteboard.PasteboardType("com.compuserve.gif")
+
     public static var supportedTypes: [NSPasteboard.PasteboardType] {
-        let ordered: [NSPasteboard.PasteboardType] = [
+        var ordered: [NSPasteboard.PasteboardType] = [
             .URL,
             .fileURL,
             .string,
             .html,
+            .png,
+            .tiff,
+            publicJPEGType,
+            publicImageType,
+            publicHEICType,
+            webpType,
+            gifType,
+            legacyFilenamesType,
             publicURLType,
             publicUTF8PlainTextType,
             webURLsWithTitlesType,
         ]
+        for promisedRaw in NSFilePromiseReceiver.readableDraggedTypes {
+            ordered.append(NSPasteboard.PasteboardType(promisedRaw))
+        }
         var unique: [NSPasteboard.PasteboardType] = []
         for type in ordered where !unique.contains(type) {
             unique.append(type)
@@ -434,6 +452,16 @@ public enum EdgePasteboardDropExtractor {
     }
 }
 
+/// Content that temporarily expands an edge sensor while the same AppKit drag stays active.
+@MainActor
+public protocol EdgeHoverDropSurface: AnyObject {
+    var view: NSView { get }
+    var size: CGSize { get }
+    /// Points are in the surface's top-left coordinate space.
+    func updateDrag(at point: CGPoint) -> Bool
+    func performDrop(_ pasteboard: NSPasteboard, at point: CGPoint) -> Bool
+}
+
 /// Adaptive per-side or legacy 3-edge (`left`, `right`, `top`) transparent hover & drag-to-pin sensor
 /// with zero polling timers.
 @MainActor
@@ -445,6 +473,10 @@ public final class EdgeHoverSensor {
     }
 
     public var onDragExitEdge: (@MainActor (EdgeDockSide) -> Void)?
+
+    public var onPresentDragSurface: (@MainActor (NSPasteboard) -> (any EdgeHoverDropSurface)?)? {
+        didSet { updateGeometry() }
+    }
 
     public var onDropURLsOrStrings: (@MainActor (EdgeDockSide, [URL], [String]) -> Bool)? {
         didSet { updateVisibility() }
@@ -545,11 +577,19 @@ public final class EdgeHoverSensor {
         if action == .cancelDwell {
             cancelDwellTask()
         }
-        updateVisibility()
+        if canPresentDragSurface {
+            updateGeometry()
+        } else {
+            updateVisibility()
+        }
     }
 
     public func updateGeometry() {
         guard let preferences else { return }
+        if !canPresentDragSurface {
+            trackingView?.removeDragSurface()
+        }
+        guard trackingView?.dragSurface == nil else { return }
         guard let screen = targetScreen() else {
             panel?.orderOut(nil)
             return
@@ -557,7 +597,7 @@ public final class EdgeHoverSensor {
 
         ensurePanel()
         let side = activeSide
-        let showAmbient = preferences.ambientEdgeIndicator && isHoverTriggerEnabled
+        let showAmbient = preferences.ambientEdgeIndicator && isHoverTriggerEnabled && !stateMachine.isPaused
         let thickness: CGFloat = (preferences.venomEdgeEnabled && isHoverTriggerEnabled)
             ? 5
             : ((showAmbient || acceptsEdgeDrag) ? 4 : 3)
@@ -600,9 +640,14 @@ public final class EdgeHoverSensor {
         onDragHoverEdge != nil || onDropURLsOrStrings != nil
     }
 
+    private var canPresentDragSurface: Bool {
+        isSideEnabled && activeSide == .left && preferences?.config(for: .left).role == .workspaceDock
+            && onPresentDragSurface != nil
+    }
+
     private func updateVisibility() {
         guard let panel else { return }
-        if isSideEnabled && !stateMachine.isPaused && (isHoverTriggerEnabled || acceptsEdgeDrag) {
+        if canPresentDragSurface || (isSideEnabled && !stateMachine.isPaused && (isHoverTriggerEnabled || acceptsEdgeDrag)) {
             panel.orderFrontRegardless()
         } else {
             cancelDwellTask()
@@ -634,7 +679,7 @@ public final class EdgeHoverSensor {
             onEnter: { [weak self] point in self?.handlePointerEntered(at: point) },
             onMoved: { [weak self] point in self?.handlePointerMoved(at: point) },
             onExit: { [weak self] point in self?.handlePointerExited(at: point) },
-            onDragHover: { [weak self] in self?.handleDragHoverEntered() },
+            onDragHover: { [weak self] info in self?.handleDragHoverEntered(info) ?? false },
             onDragExit: { [weak self] in self?.handleDragHoverExited() },
             onDropPayload: { [weak self] urls, strings in
                 self?.handleDropPayload(urls: urls, strings: strings) ?? false
@@ -646,7 +691,8 @@ public final class EdgeHoverSensor {
     }
 
     private func handlePointerEntered(at screenPoint: CGPoint) {
-        guard let preferences, isHoverTriggerEnabled else { return }
+        guard let preferences, isHoverTriggerEnabled, !stateMachine.isPaused,
+              trackingView?.dragSurface == nil else { return }
         onHoverPointerMoved?(activeSide, screenPoint, true)
         switch stateMachine.pointerEntered(delayMs: preferences.edgeTriggerDwellMs) {
         case let .scheduleDwell(generation, delayMs):
@@ -666,7 +712,7 @@ public final class EdgeHoverSensor {
     }
 
     private func handlePointerMoved(at screenPoint: CGPoint) {
-        guard isHoverTriggerEnabled, !stateMachine.isPaused else { return }
+        guard isHoverTriggerEnabled, !stateMachine.isPaused, trackingView?.dragSurface == nil else { return }
         onHoverPointerMoved?(activeSide, screenPoint, true)
     }
 
@@ -677,13 +723,32 @@ public final class EdgeHoverSensor {
         }
     }
 
-    private func handleDragHoverEntered() {
-        guard isSideEnabled else { return }
+    private func handleDragHoverEntered(_ info: any NSDraggingInfo) -> Bool {
+        guard isSideEnabled else { return false }
         cancelDwellTask()
+        if canPresentDragSurface, info.draggingSourceOperationMask.contains(.copy),
+           let panel, let trackingView, let screen = panel.screen ?? targetScreen(),
+           let surface = onPresentDragSurface?(info.draggingPasteboard) {
+            let origin = panel.convertPoint(toScreen: info.draggingLocation)
+            let available = screen.visibleFrame
+            let size = surface.size
+            let bottom = max(available.minY, min(origin.y - size.height / 2, available.maxY - size.height))
+            trackingView.installDragSurface(surface)
+            panel.setFrame(CGRect(x: available.minX, y: bottom, width: size.width, height: size.height), display: true)
+            return true
+        }
+
+        guard !stateMachine.isPaused else { return false }
         onDragHoverEdge?(activeSide)
+        return true
     }
 
     private func handleDragHoverExited() {
+        if trackingView?.dragSurface != nil {
+            trackingView?.removeDragSurface()
+            updateGeometry()
+            return
+        }
         onDragExitEdge?(activeSide)
     }
 
@@ -713,7 +778,7 @@ private final class EdgeSensorTrackingView: NSView {
     private let onEnter: @MainActor (CGPoint) -> Void
     private let onMoved: @MainActor (CGPoint) -> Void
     private let onExit: @MainActor (CGPoint) -> Void
-    private let onDragHover: @MainActor () -> Void
+    private let onDragHover: @MainActor (any NSDraggingInfo) -> Bool
     private let onDragExit: @MainActor () -> Void
     private let onDropPayload: @MainActor ([URL], [String]) -> Bool
 
@@ -722,12 +787,13 @@ private final class EdgeSensorTrackingView: NSView {
     private var showAmbientIndicator: Bool = true
     private var isHovered: Bool = false
     private var isDragHovered: Bool = false
+    private(set) var dragSurface: (any EdgeHoverDropSurface)?
 
     init(
         onEnter: @escaping @MainActor (CGPoint) -> Void,
         onMoved: @escaping @MainActor (CGPoint) -> Void,
         onExit: @escaping @MainActor (CGPoint) -> Void,
-        onDragHover: @escaping @MainActor () -> Void,
+        onDragHover: @escaping @MainActor (any NSDraggingInfo) -> Bool,
         onDragExit: @escaping @MainActor () -> Void,
         onDropPayload: @escaping @MainActor ([URL], [String]) -> Bool
     ) {
@@ -752,6 +818,28 @@ private final class EdgeSensorTrackingView: NSView {
         self.side = side
         self.showAmbientIndicator = showAmbientIndicator
         needsDisplay = true
+    }
+
+    func installDragSurface(_ surface: any EdgeHoverDropSurface) {
+        removeDragSurface()
+        dragSurface = surface
+        surface.view.frame = bounds
+        surface.view.autoresizingMask = [.width, .height]
+        addSubview(surface.view)
+        needsDisplay = true
+    }
+
+    func removeDragSurface() {
+        guard let dragSurface else { return }
+        dragSurface.view.removeFromSuperview()
+        isDragHovered = false
+        self.dragSurface = nil
+        needsDisplay = true
+    }
+
+    private func dragPoint(_ info: any NSDraggingInfo) -> CGPoint {
+        let point = convert(info.draggingLocation, from: nil)
+        return isFlipped ? point : CGPoint(x: point.x, y: bounds.height - point.y)
     }
 
     override func updateTrackingAreas() {
@@ -790,14 +878,19 @@ private final class EdgeSensorTrackingView: NSView {
         guard EdgePasteboardDropExtractor.canAccept(sender.draggingPasteboard) else {
             return []
         }
-        isDragHovered = true
+        if dragSurface != nil { return draggingUpdated(sender) }
+        isDragHovered = onDragHover(sender)
         needsDisplay = true
-        onDragHover()
-        return .copy
+        // The initial pointer is on the thin entrance, before it has reached an action.
+        return isDragHovered && dragSurface == nil ? .copy : []
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        EdgePasteboardDropExtractor.canAccept(sender.draggingPasteboard) ? .copy : []
+        if let dragSurface {
+            let hitsAction = dragSurface.updateDrag(at: dragPoint(sender))
+            return hitsAction && sender.draggingSourceOperationMask.contains(.copy) ? .copy : []
+        }
+        return isDragHovered && EdgePasteboardDropExtractor.canAccept(sender.draggingPasteboard) ? .copy : []
     }
 
     override func draggingExited(_ sender: (any NSDraggingInfo)?) {
@@ -807,12 +900,22 @@ private final class EdgeSensorTrackingView: NSView {
     }
 
     override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        EdgePasteboardDropExtractor.canAccept(sender.draggingPasteboard)
+        if let dragSurface {
+            let acceptsDrop = sender.draggingSourceOperationMask.contains(.copy) && dragSurface.updateDrag(at: dragPoint(sender))
+            if !acceptsDrop { draggingExited(sender) }
+            return acceptsDrop
+        }
+        return isDragHovered && EdgePasteboardDropExtractor.canAccept(sender.draggingPasteboard)
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         isDragHovered = false
         needsDisplay = true
+        if let dragSurface {
+            let accepted = dragSurface.performDrop(sender.draggingPasteboard, at: dragPoint(sender))
+            onDragExit()
+            return accepted
+        }
         let payload = EdgePasteboardDropExtractor.extract(from: sender.draggingPasteboard)
         guard !payload.urls.isEmpty || !payload.strings.isEmpty else {
             return false
@@ -820,11 +923,15 @@ private final class EdgeSensorTrackingView: NSView {
         return onDropPayload(payload.urls, payload.strings)
     }
 
+    override func draggingEnded(_ sender: any NSDraggingInfo) {
+        if dragSurface != nil { draggingExited(sender) }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         NSColor.clear.setFill()
         dirtyRect.fill()
 
-        guard showAmbientIndicator || isDragHovered else { return }
+        guard dragSurface == nil, showAmbientIndicator || isDragHovered else { return }
 
         let active = isHovered || isDragHovered
         let thickness: CGFloat = isDragHovered ? 3 : 2

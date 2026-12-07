@@ -425,6 +425,28 @@ public struct EdgeSkinMarketplaceView: View {
                     .foregroundStyle(tokens.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
 
+                if enabled {
+                    Divider().overlay(tokens.hairline)
+
+                    HStack {
+                        Text("面板与顶部灵动岛三边外沿毒液膜")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(tokens.primaryText)
+                        Spacer()
+                        Toggle("", isOn: $preferences.perimeterVenomEnabled)
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                            .controlSize(.small)
+                    }
+
+                    if preferences.perimeterVenomEnabled {
+                        EdgePerimeterVenomTuningControlsView(
+                            preferences: preferences,
+                            compact: false
+                        )
+                    }
+                }
+
                 if reduceMotion {
                     Text("系统已开启「减弱动态效果」，液态边缘动画会自动静默降级。")
                         .font(.system(size: 10.5, weight: .medium))
@@ -1457,6 +1479,27 @@ public struct EdgeSkinCompactPickerSection: View {
                     .toggleStyle(.switch)
                     .labelsHidden()
                     .controlSize(.small)
+            }
+
+            if preferences.venomEdgeEnabled {
+                HStack {
+                    Text("面板三边外沿毒液膜")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(tokens.primaryText)
+                    Spacer()
+                    Toggle("", isOn: $preferences.perimeterVenomEnabled)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .controlSize(.small)
+                }
+
+                if preferences.perimeterVenomEnabled {
+                    EdgePerimeterVenomTuningControlsView(
+                        preferences: preferences,
+                        compact: true,
+                        initiallyExpandedSliders: false
+                    )
+                }
             }
 
             Divider().overlay(tokens.hairline)

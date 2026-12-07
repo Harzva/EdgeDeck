@@ -80,6 +80,7 @@ public struct EdgeWorkspaceDockView: View {
     @ObservedObject public var screenshotStore: EdgeScreenshotShelfStore
     @ObservedObject public var skinStore: EdgeSkinStore
     @ObservedObject public var extensionManager: EdgeExtensionManager
+    @ObservedObject public var appDropCoordinator: EdgeAppDropTargetCoordinator
     @ObservedObject private var memoryRegistry = EdgeMemoryRegistry.shared
     @ObservedObject private var runningAppsMonitor = EdgeRunningAppsMonitor.shared
     @ObservedObject private var serviceHealthMonitor = EdgeLocalServiceHealthMonitor.shared
@@ -130,6 +131,7 @@ public struct EdgeWorkspaceDockView: View {
         screenshotStore: EdgeScreenshotShelfStore = .shared,
         skinStore: EdgeSkinStore = .shared,
         extensionManager: EdgeExtensionManager = .shared,
+        appDropCoordinator: EdgeAppDropTargetCoordinator = EdgeAppDropTargetCoordinator(),
         activeItemID: UUID?,
         currentBodyWidth: CGFloat,
         isDropTargeted: Bool = false,
@@ -156,6 +158,7 @@ public struct EdgeWorkspaceDockView: View {
         self.screenshotStore = screenshotStore
         self.skinStore = skinStore
         self.extensionManager = extensionManager
+        self.appDropCoordinator = appDropCoordinator
         self.activeItemID = activeItemID
         self.currentBodyWidth = currentBodyWidth
         self.isDropTargeted = isDropTargeted
@@ -258,6 +261,7 @@ public struct EdgeWorkspaceDockView: View {
                             pinnedStore: pinnedStore,
                             activeWebState: activeWebState,
                             runningAppsMonitor: runningAppsMonitor,
+                            appDropCoordinator: appDropCoordinator,
                             reloadNonce: $reloadNonce,
                             onActivateItem: { activate(item: $0) },
                             onCollapseWorkbench: onCollapseWorkbench,
@@ -305,13 +309,20 @@ public struct EdgeWorkspaceDockView: View {
                 .padding(.vertical, side.isHorizontal ? 0 : flare)
                 .padding(.horizontal, side.isHorizontal ? flare : 0)
 
-                if isDropActive {
+                if isDropActive && appDropCoordinator.hoveredTarget == nil {
                     EdgeDropHighlightOverlay(side: side)
                         .transition(.opacity)
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .coordinateSpace(name: EdgeAppDropTargetCoordinator.coordinateSpaceName)
+        .onPreferenceChange(EdgeAppDropFramesPreferenceKey.self) { entries in
+            appDropCoordinator.syncTargets(entries)
+        }
+        .onPreferenceChange(EdgeAppDropViewportPreferenceKey.self) { viewport in
+            appDropCoordinator.updateScrollViewport(viewport)
+        }
         .onDrop(
             of: [UTType.fileURL, UTType.url, UTType.utf8PlainText, UTType.plainText, UTType.html],
             isTargeted: $isLocalSwiftUIDropTargeted
@@ -1115,6 +1126,7 @@ public struct EdgeWorkspaceDockView: View {
                     side: side,
                     runningAppsMonitor: runningAppsMonitor,
                     extensionManager: extensionManager,
+                    appDropCoordinator: appDropCoordinator,
                     onStatusNotice: { notice in
                         flashStatus(notice)
                     }
@@ -1285,6 +1297,14 @@ public struct EdgeWorkspaceDockView: View {
                 }
             }
         }
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: EdgeAppDropViewportPreferenceKey.self,
+                    value: proxy.frame(in: .named(EdgeAppDropTargetCoordinator.coordinateSpaceName))
+                )
+            }
+        )
         .scrollIndicators(.hidden)
         .edgeScrollBottomFade(height: 18)
     }
@@ -1294,6 +1314,7 @@ public struct EdgeWorkspaceDockView: View {
         let isRunning = item.kind == .application && runningAppsMonitor.isRunning(path: item.target)
         let sessionBadge = extensionManager.activeSessionBadge(for: item)
         let serviceHealth = serviceHealthMonitor.status(for: item)
+        let dropTarget = isAvailable ? EdgeAppDropTargetDescriptor(pinnedItem: item) : nil
 
         return EdgePinnedItemRow(
             item: item,
@@ -1325,6 +1346,12 @@ public struct EdgeWorkspaceDockView: View {
                 Task { await recorder.startRecording(target: .window(win), preferences: preferences, store: .shared) }
             } : nil
         )
+        .edgeAppDropTarget(
+            dropTarget,
+            coordinator: appDropCoordinator,
+            style: .listRow,
+            cornerRadius: 13
+        )
         .contextMenu {
             itemContextMenu(for: item)
         }
@@ -1335,6 +1362,7 @@ public struct EdgeWorkspaceDockView: View {
         let isRunning = item.kind == .application && runningAppsMonitor.isRunning(path: item.target)
         let sessionBadge = extensionManager.activeSessionBadge(for: item)
         let serviceHealth = serviceHealthMonitor.status(for: item)
+        let dropTarget = isAvailable ? EdgeAppDropTargetDescriptor(pinnedItem: item) : nil
 
         return EdgePinnedGridTile(
             item: item,
@@ -1345,6 +1373,12 @@ public struct EdgeWorkspaceDockView: View {
             serviceHealth: serviceHealth,
             onPrimaryAction: { activate(item: item) },
             onQuickCopy: { quickCopy(item: item) }
+        )
+        .edgeAppDropTarget(
+            dropTarget,
+            coordinator: appDropCoordinator,
+            style: .gridTile,
+            cornerRadius: 13
         )
         .contextMenu {
             itemContextMenu(for: item)

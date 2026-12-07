@@ -848,6 +848,8 @@
      ======================================================================== */
 
   const QUICK_COMMANDS = [
+    { id: 'starter-bundle', title: '打开 5 款零权限新手推荐套装', sub: '默认勾选 5 款纯本地零 TCC 组件，实时预览用法', kbd: '推荐', run: () => openStarterBundleDialog() },
+    { id: 'plugins-manual', title: '浏览全部 16 款官方插件使用手册', sub: 'Swivora 式左右交替曲面交互预览与场景指南', kbd: '手册', run: () => jumpToAllPluginsManual() },
     { id: 'surface-hairline', title: '切换极简三线框表面（Hairline）', sub: '1px 物理分隔线 + 2pt 左侧强调色锚条', kbd: '三线', run: () => setSurface('hairline') },
     { id: 'surface-cards', title: '切换卡片容器表面（Cards）', sub: '同心圆玻璃卡片分层布局', kbd: '卡片', run: () => setSurface('cards') },
     { id: 'skin-cyber', title: '切换皮肤：Cyber Neon 赛博霓虹', sub: '高对比电光青晶 + 液态高光', kbd: '皮肤', run: () => setSkin('cyber-neon') },
@@ -1183,10 +1185,1027 @@
     });
   }
 
+  /* ========================================================================
+     7. Swivora-Style 16-Plugin Interactive Manual & 5-Starter Bundle Sheet
+     ======================================================================== */
+
+  const STARTER_PLUGIN_IDS = [
+    'system-controls',
+    'clipboard-history',
+    'mac-task-manager',
+    'mac-spaces-windows',
+    'mac-activity-heatmap',
+  ];
+
+  const OFFICIAL_PLUGINS = [
+    {
+      id: 'system-controls',
+      name: '系统快捷控制',
+      subtitle: '零权限防休眠、Finder 隐藏文件、网络代理探测与系统设置直达',
+      category: 'system',
+      badge: '官方推荐 · 零权限',
+      isStarter: true,
+      previewSide: 'right',
+      gradient: ['#1D4ED8', '#3B82F6', '#06B6D4'],
+      headline: '常用系统开关，贴边抬手即达。',
+      story: '开会投屏或长任务运行前，无需层层翻找系统菜单，悬停右缘即可一键开启防休眠、切换隐藏文件显示或核对当前网络代理。',
+      highlights: [
+        ['一键防休眠守护', '调用系统原生 caffeinate 保持屏幕与任务常亮，可在微调面板自由设定默认防休眠时长。'],
+        ['访达隐藏文件速切', '查看配置文件或清理工程目录时，单击即可切换隐藏文件可见性并即时生效。'],
+        ['代理透视与设置直达', '直观显示当前系统代理状态与端口，一键跳转首选系统设置面板，全程零权限弹窗。'],
+      ],
+      states: [
+        {
+          chip: '防休眠 60m',
+          pill: '点击切换：隐藏文件 & 代理',
+          rows: [
+            { label: '防休眠守护', val: '已开启 · 剩余 59m' },
+            { label: '访达隐藏文件', val: '当前隐藏', tone: 'cobalt' },
+            { label: '系统网络代理', val: '127.0.0.1:7890' },
+          ],
+        },
+        {
+          chip: '配置已生效',
+          pill: '点击切回：防休眠常亮态',
+          rows: [
+            { label: '防休眠守护', val: '按需待命', tone: 'cobalt' },
+            { label: '访达隐藏文件', val: '已显示 (.dotfiles)' },
+            { label: '系统设置直达', val: '显示器与网络 ↗' },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'clipboard-history',
+      name: '剪贴板历史',
+      subtitle: '零定时器事件驱动文本/链接/路径历史记录、置顶收藏与一键回填（自动跳过密码）',
+      category: 'workspace',
+      badge: '官方推荐 · 零权限',
+      isStarter: true,
+      previewSide: 'right',
+      gradient: ['#4338CA', '#6366F1', '#A855F7'],
+      headline: '复制过的文本、链接与路径，随时找回重贴。',
+      story: '采用事件驱动机制在侧栏呼出与复制时轻量归档，后台零常驻轮询耗电，帮你稳妥留存刚刚滑过的代码片段、地址与常用回复。',
+      highlights: [
+        ['自动跳过密码与隐私项', '严格识别密码管理器与系统机密剪贴板标记，敏感口令绝不落盘，纯本地保存更安心。'],
+        ['高频片段一键置顶', '支持将常用命令、网址或固定话术置顶锁定，不被后续新增的复制记录顶出列表。'],
+        ['单击回填与条数可控', '点击任意条目即可写回系统剪贴板直接粘贴，支持单条清理与自定义历史保留上限。'],
+      ],
+      states: [
+        {
+          chip: '12 条记录',
+          pill: '点击演示：一键回填剪贴板',
+          rows: [
+            { label: '★ swift test -Xswiftc', val: '已置顶' },
+            { label: 'https://github.com/Harzva/EdgeDeck', val: '2 分钟前', tone: 'cobalt' },
+            { label: '1Password 机密口令', val: '已自动跳过' },
+          ],
+        },
+        {
+          chip: '已写回剪贴板',
+          pill: '点击切回：历史归档列表',
+          rows: [
+            { label: '✓ 已回填当前片段', val: '可直接 ⌘V' },
+            { label: '★ swift test -Xswiftc', val: '置顶锁定' },
+            { label: '本地保留上限', val: '40 条 · 零轮询', tone: 'cobalt' },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'mac-task-manager',
+      name: '任务管理器',
+      subtitle: '应用内存聚合、异常高耗红线预警与后台程序内存透视（零 TCC）',
+      category: 'system',
+      badge: '官方推荐 · 零权限',
+      isStarter: true,
+      previewSide: 'right',
+      gradient: ['#0F766E', '#10B981', '#3B82F6'],
+      headline: '谁在悄悄吃内存，一眼揪出高耗应用。',
+      story: '风扇提速或机身发烫时，无需打开厚重的活动监视器，滑出侧栏即可按应用合并查看真实内存占用与异常红线预警。',
+      highlights: [
+        ['按应用合并真实占用', '自动将主程序与关联渲染辅助进程聚合计算，告别零散进程列表带来的排查负担。'],
+        ['两级红线预警可调', '内置桌面应用与后台程序两档内存阈值，可按本机内存容量自由微调报警红线。'],
+        ['温和释放异常进程', '发现后台卡滞或异常膨胀的非关键进程时，点击操作按钮即可安全结束并回收内存。'],
+      ],
+      states: [
+        {
+          chip: '1 项超红线',
+          chipWarn: true,
+          pill: '点击演示：温和回收异常占用',
+          rows: [
+            { label: '浏览器渲染组 (14 进程)', val: '4.8 GB · 超红线', tone: 'warn' },
+            { label: 'Xcode 构建服务', val: '1.9 GB', tone: 'cobalt' },
+            { label: 'EdgeDeck 自身', val: '17 MB · 极轻' },
+          ],
+        },
+        {
+          chip: '全部健康',
+          pill: '点击切回：红线预警视图',
+          rows: [
+            { label: '空闲可用内存', val: '+3.1 GB 已回收' },
+            { label: '浏览器渲染组', val: '1.7 GB · 正常', tone: 'cobalt' },
+            { label: 'EdgeDeck 自身', val: '17 MB · 0.0% CPU' },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'mac-spaces-windows',
+      name: '窗口与空间切换',
+      subtitle: '零 TCC 列出多桌面空间与当前可见窗口，一键置前聚焦应用（不触发录屏）',
+      category: 'system',
+      badge: '官方推荐 · 零权限',
+      isStarter: true,
+      previewSide: 'right',
+      gradient: ['#2563EB', '#4F46E5', '#7C3AED'],
+      headline: '多屏与多桌面窗口，不开录屏也能一键聚焦。',
+      story: '外接显示器或同时铺开十几个软件窗口时，无需授予屏幕录制权限，贴边一瞥即可看清运行中的前台应用并瞬间切回目标窗口。',
+      highlights: [
+        ['零录屏权限极速切窗', '完全不截取任何屏幕画面，清爽列出当前运行中的桌面应用，单击立即置前激活。'],
+        ['一键呼出调度中心', '内置系统调度中心快捷按钮，手不离鼠即可纵览多桌面空间分布并顺滑切换。'],
+        ['保存常用工作区场景', '支持将当前一组活跃应用保存为工作区场景，并可隐藏后台辅助小工具保持列表纯粹。'],
+      ],
+      states: [
+        {
+          chip: '2 台显示器',
+          pill: '点击演示：一键聚焦工作区',
+          rows: [
+            { label: 'Cursor · EdgeDeck', val: '主屏 · 活跃' },
+            { label: 'Claude Desktop', val: '副屏 · 点击置前', tone: 'cobalt' },
+            { label: 'Safari 技术文档', val: '桌面 2', tone: 'cobalt' },
+          ],
+        },
+        {
+          chip: '场景已恢复',
+          pill: '点击切回：多屏窗口清单',
+          rows: [
+            { label: '「AI 编码双屏」场景', val: '3 款应用已置前' },
+            { label: '屏幕录制权限', val: '0 索取 · 纯原生' },
+            { label: '系统调度中心', val: '贴边一键直达', tone: 'cobalt' },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'mac-activity-heatmap',
+      name: 'Mac 活跃热力图',
+      subtitle: '每日用机时长热力图、连续打卡与 App 耗时分布（纯本地零权限）',
+      category: 'system',
+      badge: '官方推荐 · 零权限',
+      isStarter: true,
+      previewSide: 'right',
+      gradient: ['#065F46', '#059669', '#34D399'],
+      headline: '纯本地用机热力图，复盘每日专注节奏。',
+      story: '无需开启屏幕录制或辅助功能授权，仅凭前台活跃应用切换事件在本地生成热力方块，你的专注足迹只留在自己的 Mac 上。',
+      highlights: [
+        ['点选查看单日明细', '悬停或点击任意日期方块，即可展开当日总活跃时长与主要应用的耗时比例条。'],
+        ['连续专注天数打卡', '支持自定义每日高效时长门槛与展示周数，自动累计连续达标天数激励日常节奏。'],
+        ['过滤干扰与随时清空', '可在配置中填写忽略应用名单排除挂机工具，并支持随时一键清空本地统计记录。'],
+      ],
+      states: [
+        {
+          chip: '连续 12 天',
+          pill: '点击演示：展开单日应用耗时',
+          rows: [
+            { label: '今日专注总时长', val: '6h 42m' },
+            { label: '近 12 周热力矩阵', val: '达标率 86%', tone: 'cobalt' },
+            { label: '隐私存储策略', val: '100% 本机 JSON' },
+          ],
+        },
+        {
+          chip: '周四 · 6h 42m',
+          pill: '点击切回：连续打卡总览',
+          rows: [
+            { label: 'Xcode / Swift', val: '3h 18m (49%)' },
+            { label: 'Claude & Codex', val: '2h 04m (31%)', tone: 'cobalt' },
+            { label: 'Safari 查阅资料', val: '1h 20m (20%)', tone: 'cobalt' },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'botstudio-bridge',
+      name: 'Bot Studio 连接器',
+      subtitle: '只读发现本机 Bot Studio 桌面智能体，一键唤起对话或固定到左侧栏（零 TCC）',
+      category: 'connector',
+      badge: '效率连接器 · 零权限',
+      isStarter: false,
+      previewSide: 'left',
+      gradient: ['#4F46E5', '#7C3AED', '#EC4899'],
+      headline: '把常用的桌面 Bot 钉在屏幕边缘随时唤起。',
+      story: '只读发现本机已配置的 Bot Studio 桌面智能体角色，既可从侧边卡片一键拉起对话，也能把高频助手钉入左侧扩展坞。',
+      highlights: [
+        ['静默发现可用角色', '短超时只读查询本机桌面 Bot 清单；主程序未启动时温和展示一键开启入口，绝不卡顿。'],
+        ['单击直达专属对话', '点击任意 Bot 行即可直接唤起对应角色会话窗口，省去多窗口翻找切换的步骤。'],
+        ['固定至左侧扩展坞', '支持将高频 Bot 一键固定到左侧栏并附带来源标记，与常用开发软件同屏排布。'],
+      ],
+      states: [
+        {
+          chip: '4 个角色就绪',
+          pill: '点击演示：固定至左侧扩展坞',
+          rows: [
+            { label: '架构评审助手', val: '在线 · 唤起对话' },
+            { label: '发布巡检官', val: '钉入左侧栏 ↗', tone: 'cobalt' },
+            { label: '文案润色伴侣', val: '待命', tone: 'cobalt' },
+          ],
+        },
+        {
+          chip: '已钉入左缘',
+          pill: '点击切回：本机角色列表',
+          rows: [
+            { label: 'Bot · 架构评审助手', val: '已固定至左侧坞' },
+            { label: '来源交接上下文', val: 'Handoff 已绑定', tone: 'cobalt' },
+            { label: '防递归安全门禁', val: '只读 · 零误触' },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'github-repo-radar',
+      name: 'GitHub 仓库雷达',
+      subtitle: '基于 gh CLI 透视本地/远端仓库状态、PR/Issue 与语言分布（零凭据自持）',
+      category: 'workspace',
+      badge: '代码工作流 · 零凭据自持',
+      isStarter: false,
+      previewSide: 'left',
+      gradient: ['#1E293B', '#334155', '#3B82F6'],
+      headline: '云端与本地仓库同屏对照，告别分支漂移。',
+      story: '直接复用本机已登录的 GitHub CLI 授权态，无需在扩展内粘贴任何个人密钥，即可一屏掌握多仓库同步状态与待审动态。',
+      highlights: [
+        ['线上线下同步比对', '自动对照远端仓库与本地代码目录，醒目标记未提交修改、仅在线上或未推送的分支。'],
+        ['速览待办 PR 与 Issue', '按仓库快速读取最新拉取请求、问题单与版本发布状态，点击即可在浏览器直达。'],
+        ['多账号与多目录适配', '支持自定义多个 GitHub 账号与本地工程扫描目录，轻松兼顾个人开源与团队仓库。'],
+      ],
+      states: [
+        {
+          chip: '8 仓已桥接',
+          pill: '点击演示：查看待审 PR 动态',
+          rows: [
+            { label: 'Harzva/EdgeDeck', val: 'main · 已同步' },
+            { label: 'Harzva/bot-studio', val: '2 项未推送', tone: 'warn' },
+            { label: 'team/design-tokens', val: '仅线上 · 可克隆', tone: 'cobalt' },
+          ],
+        },
+        {
+          chip: '3 个待审 PR',
+          pill: '点击切回：线上线下同步态',
+          rows: [
+            { label: 'PR #142 插件市场画廊', val: 'CI 全绿 · 待合并' },
+            { label: 'Issue #139 拖拽传图', val: '已关联分支', tone: 'cobalt' },
+            { label: '鉴权方式', val: '复用本机 gh CLI' },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'project-discovery',
+      name: '工程发现',
+      subtitle: '只读聚合 Codex / Claude / Antigravity / OpenCode / Kimi 本地工程活动，一键打开目录并查看各工程所用智能体（零 TCC）',
+      category: 'workspace',
+      badge: '工程导航 · 原生加速',
+      isStarter: false,
+      previewSide: 'left',
+      gradient: ['#0EA5E9', '#2563EB', '#6366F1'],
+      headline: '自动汇总活跃工程，看清每个项目用过哪些智能体。',
+      story: '只读聚合主流编程助手的最近工程足迹与本地代码仓，以工程路径为主键清晰归并，跨周接续开发或多工具协作不再迷路。',
+      highlights: [
+        ['多智能体协作徽章', '直观标注每个工程参与过的 Codex、Claude、Antigravity、OpenCode 或 Kimi 记录。'],
+        ['分支状态与面板识别', '自动探测当前 Git 分支、未提交变更以及工程内 HTML 工作台，支持一键预览。'],
+        ['访达与终端一步直达', '点击操作按钮即可在访达打开工程、在终端进入目录或将其固定到左侧常用栏。'],
+      ],
+      states: [
+        {
+          chip: '9 个活跃工程',
+          pill: '点击演示：展开工程协作足迹',
+          rows: [
+            { label: 'EdgeDeck', val: 'Claude · Codex · AGY' },
+            { label: 'WatchPaw', val: 'Git · main + 工作台', tone: 'cobalt' },
+            { label: 'rust-core', val: 'Codex · 干净工作区' },
+          ],
+        },
+        {
+          chip: '毫秒级扫描',
+          pill: '点击切回：多工程智能体总览',
+          rows: [
+            { label: '关联工作台', val: 'website/index.html ↗' },
+            { label: '快捷打开方式', val: '访达 / 终端 / 钉入左栏', tone: 'cobalt' },
+            { label: '隐私目录隔离', val: '零 TCC 桌面免打扰' },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'html-workbench-radar',
+      name: 'HTML 工作台雷达',
+      subtitle: '按自定义关键字索引 index.html / main.html 与本地工作台，一键打开或钉入左侧',
+      category: 'workspace',
+      badge: '工作台索引 · 原生加速',
+      isStarter: false,
+      previewSide: 'left',
+      gradient: ['#0284C7', '#0D9488', '#10B981'],
+      headline: '散落在各工程里的 HTML 面板，秒级搜出钉入侧栏。',
+      story: '专为习惯用单页 HTML 制作实验看板、评估报告与本地小工具的创作者设计，按自定义关键字快速索引并变成侧边常驻工作台。',
+      highlights: [
+        ['文件名与标题双匹配', '同时支持按 index.html、main.html 等文件名与网页标题关键字精准定位目标面板。'],
+        ['零拷贝钉入左侧甲板', '无需移动或复制原文件，一键钉入即可在 EdgeDeck 左侧内嵌展开或独立窗口打开。'],
+        ['扫描目录与层级可控', '可在微调面板自由配置扫描根目录、最大递归深度与展示上限，自动跳过缓存目录。'],
+      ],
+      states: [
+        {
+          chip: '6 个本地面板',
+          pill: '点击演示：零拷贝钉入左侧栏',
+          rows: [
+            { label: '评测对比看板.html', val: '一键钉入左侧' },
+            { label: '算力实验报告/index.html', val: '内嵌预览 ↗', tone: 'cobalt' },
+            { label: '海报排版工坊/main.html', val: '已匹配标题', tone: 'cobalt' },
+          ],
+        },
+        {
+          chip: '已挂载工作台',
+          pill: '点击切回：面板雷达列表',
+          rows: [
+            { label: '评测对比看板.html', val: '已在左侧就绪' },
+            { label: '文件存储方式', val: '受管软链 · 零复制' },
+            { label: '缓存目录过滤', val: '自动跳过 node_modules', tone: 'cobalt' },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'colab-gpu-monitor',
+      name: 'Colab GPU 监控',
+      subtitle: 'Google Colab 算力会话 · 零残留守护与一键关机',
+      category: 'ai',
+      badge: 'AI 与算力 · 防遗忘空跑',
+      isStarter: false,
+      previewSide: 'right',
+      gradient: ['#D97706', '#EA580C', '#DC2626'],
+      headline: '云端 Colab 算力会话实时守望，下班一键清零。',
+      story: '跑完模型微调或评测实验后怕忘记断开运行时？滑出侧边栏即可确认当前活跃 Colab GPU 会话与连接时长，守住宝贵算力配额。',
+      highlights: [
+        ['活跃 GPU 会话速览', '集中展示当前在线的云端显卡会话、实例状态与持续运行摘要，有无残留一目了然。'],
+        ['按需同步零后台耗电', '仅在展开侧栏或点击刷新时拉取最新快照，平时收起保持零后台网络请求。'],
+        ['一键停止全部会话', '合盖离开前点击一次即可批量终止所有残留运行时，彻底告别算力空跑焦虑。'],
+      ],
+      states: [
+        {
+          chip: '1 台 A100 运行中',
+          chipWarn: true,
+          pill: '点击演示：下班一键停止残留',
+          rows: [
+            { label: 'finetune-eval.ipynb', val: 'A100 · 已跑 2h 15m', tone: 'warn' },
+            { label: '显存峰值占用', val: '31.4 / 40 GB', tone: 'cobalt' },
+            { label: '后台网络轮询', val: '0 · 按需同步' },
+          ],
+        },
+        {
+          chip: '0 残留空跑',
+          pill: '点击切回：活跃算力监控态',
+          rows: [
+            { label: '全部云端运行时', val: '已安全断开清零' },
+            { label: '算力配额守护', val: '零夜间空跑消耗' },
+            { label: '下次同步时机', val: '展开侧栏时触发', tone: 'cobalt' },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'gpu-servers',
+      name: 'GPU 与算力服务器',
+      subtitle: '并行 SSH 探测 GPU 显存 / 温度 / 负载与一键终端',
+      category: 'ai',
+      badge: 'AI 与算力 · 集群巡检',
+      isStarter: false,
+      previewSide: 'right',
+      gradient: ['#6D28D9', '#4F46E5', '#0EA5E9'],
+      headline: '多台远程 GPU 服务器显存、温度与负载同屏巡检。',
+      story: '无需逐台切终端敲命令，直接复用本机已有 SSH 配置并行探测多台训练机显卡占用，哪台卡空闲可以立刻投递任务一看便知。',
+      highlights: [
+        ['并行汇总显存与温度', '同时采集多节点的 GPU 利用率、显存余量与核心温度，高负载机器醒目分色提示。'],
+        ['沿用系统 SSH 免密配置', '直接复用 ~/.ssh 标准主机别名发起只读查询，不在扩展内重复保存服务器密码。'],
+        ['单击直连 SSH 终端', '选定空闲算力节点后，点击卡片动作即可一键在本地终端打开对应 SSH 会话。'],
+      ],
+      states: [
+        {
+          chip: '3 节点在线',
+          pill: '点击演示：筛选空闲卡直连终端',
+          rows: [
+            { label: 'gpu-node-01 (4×4090)', val: '空闲 3 张 · 42°C' },
+            { label: 'train-a800-02', val: '满载 96% · 71°C', tone: 'warn' },
+            { label: 'eval-l40s-03', val: '全部空闲 · 38°C' },
+          ],
+        },
+        {
+          chip: 'SSH 已就绪',
+          pill: '点击切回：多节点显存总览',
+          rows: [
+            { label: '直连 gpu-node-01', val: '终端会话已拉起 ↗' },
+            { label: '可用显存余量', val: '72 / 96 GB 空闲' },
+            { label: '凭据安全策略', val: '复用 ~/.ssh 免密', tone: 'cobalt' },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'taskline-bridge',
+      name: 'Taskline 任务桥',
+      subtitle: '安全桥接 Taskline 晾衣绳任务与 Agent 注册表',
+      category: 'connector',
+      badge: '生态联动 · 任务协同',
+      isStarter: false,
+      previewSide: 'right',
+      gradient: ['#0D9488', '#0284C7', '#4F46E5'],
+      headline: '在屏幕边缘速览待办晾衣绳，随手挂入新任务。',
+      story: '与桌面任务编排工具 Taskline 无缝配合，写代码或读文档途中想到的新待办无需切走当前窗口，在侧栏即可随手挂入并追踪进度。',
+      highlights: [
+        ['实时同步任务与执行态', '清晰汇总本机任务队列中的待处理、执行中与已完成计数，同步展示已注册智能体状态。'],
+        ['安全脱敏快速记待办', '支持直接从侧栏挂入新任务卡片，写入时自动执行原子落盘与敏感令牌脱敏保护。'],
+        ['一键唤起主编排台', '需要进一步拆解多步执行计划时，单击即可打开 Taskline 主界面无缝接力。'],
+      ],
+      states: [
+        {
+          chip: '2 项执行中',
+          pill: '点击演示：从侧栏随手挂入新待办',
+          rows: [
+            { label: '插件市场视觉走查', val: '执行中 · Agent' },
+            { label: '发布 v0.4.0 更新日志', val: '待处理', tone: 'cobalt' },
+            { label: '离线归档校验', val: '已完成 ✓' },
+          ],
+        },
+        {
+          chip: '原子写入成功',
+          pill: '点击切回：晾衣绳任务队列',
+          rows: [
+            { label: '+ 补充移动端响应式验证', val: '已挂入队列' },
+            { label: '敏感字段脱敏保护', val: '已启用 · 安全落盘' },
+            { label: 'Taskline 主编排台', val: '单击无缝接力 ↗', tone: 'cobalt' },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'agent-sessions-radar',
+      name: '智能体活跃会话雷达',
+      subtitle: '零 TCC 探测 Antigravity / Bot Studio / Codex / Claude Code / Kimi 活跃会话并推送左侧角标',
+      category: 'connector',
+      badge: '智能体协同 · 零权限',
+      isStarter: false,
+      previewSide: 'right',
+      gradient: ['#7C3AED', '#C026D3', '#F43F5E'],
+      headline: '各路 AI 助手谁在忙、额度剩多少，一屏尽收眼底。',
+      story: '多线并行使用 Claude Code、Codex、Antigravity 与 Kimi 时，自动汇总活跃会话并向左侧应用图标推送实时数字角标与环形额度盘。',
+      highlights: [
+        ['左侧应用实时数字角标', '探测时间窗内的活跃本地会话数，自动点亮左侧栏对应 AI 软件图标右上角的活跃角标。'],
+        ['环形额度盘悬停看重置', '并排展示多助手彩色进度环，点击可切换已用或剩余口径，悬停查看 5 小时与周限额重置时间。'],
+        ['监控名单与时间窗可调', '可在参数面板自由勾选需要追踪的智能体、调整活跃判定分钟数或隐藏空闲助手。'],
+      ],
+      states: [
+        {
+          chip: '5 个活跃会话',
+          pill: '点击演示：切换剩余额度与重置时间',
+          rows: [
+            { label: 'Claude Code · 2 会话', val: '已用 32% · 角标已亮' },
+            { label: 'Codex · 2 会话', val: '已用 18%', tone: 'cobalt' },
+            { label: 'Antigravity · 1 会话', val: '活跃中' },
+          ],
+        },
+        {
+          chip: '剩余额度口径',
+          pill: '点击切回：活跃会话角标视图',
+          rows: [
+            { label: 'Claude 5h 窗口剩余', val: '剩余 68% · 18:00 重置' },
+            { label: 'Codex 周限额剩余', val: '剩余 86%', tone: 'cobalt' },
+            { label: '左侧扩展坞角标', val: '已实时同步 (5)' },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'proxy-rules-radar',
+      name: '代理规则与连接雷达',
+      subtitle: '零 TCC 透视 ProxyBridge / Clash / Mihomo 代理规则、内核状态与实时连接',
+      category: 'connector',
+      badge: '网络诊断 · 零权限',
+      isStarter: false,
+      previewSide: 'right',
+      gradient: ['#1E3A8A', '#0284C7', '#06B6D4'],
+      headline: '分流规则、代理内核与活跃连接数透明可查。',
+      story: '接口偶发超时或拉取依赖缓慢时，滑开侧栏即可确认 ProxyBridge、Mihomo 或 Clash 内核在线状态、控制端口与当前分流命中。',
+      highlights: [
+        ['主流代理内核自动识别', '零权限只读检测本机 ProxyBridge 规则与 Clash / Mihomo 控制接口，无需繁琐抓包排查。'],
+        ['实时连接与规则概览', '直观呈现当前活跃连接数与核心分流规则条数，支持自定义控制端口号与最大展示数量。'],
+        ['一键呼出代理客户端', '需要切换出站节点或调整分流模式时，点击卡片按钮即可直接打开本机代理管理应用。'],
+      ],
+      states: [
+        {
+          chip: 'Mihomo 在线',
+          pill: '点击演示：透视分流命中明细',
+          rows: [
+            { label: '代理内核与控制端口', val: 'Rule 模式 · :9090' },
+            { label: '当前活跃并发连接', val: '28 条连接', tone: 'cobalt' },
+            { label: '已加载分流规则', val: '1,420 条生效中' },
+          ],
+        },
+        {
+          chip: '分流命中正常',
+          pill: '点击切回：内核与连接总览',
+          rows: [
+            { label: 'api.anthropic.com', val: 'AI 专线节点 · 38ms' },
+            { label: 'github.com', val: '高速直连/代理', tone: 'cobalt' },
+            { label: '本机局域网流量', val: 'DIRECT 直连' },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'context-press',
+      name: 'ContextPress 选题工坊',
+      subtitle: '从本地 AI 工程会话提炼脱敏 StoryPack、公众号与小红书草稿',
+      category: 'workspace',
+      badge: '内容创作 · 自动脱敏',
+      isStarter: false,
+      previewSide: 'left',
+      gradient: ['#BE185D', '#E11D48', '#F59E0B'],
+      headline: '把每日真实的 AI 实战会话，提炼成可发布的创作素材包。',
+      story: '写技术复盘、公众号长文或小红书图文不再面对空白页，从近期高价值本地会话中自动梳理问题、转折与成果，并默认剔除隐私路径。',
+      highlights: [
+        ['按价值分筛选实战素材', '支持设定统计天数、最低素材评分阈值与仅看含图视频会话，快速锁定有故事感的记录。'],
+        ['一键生成脱敏 StoryPack', '自动清洗本机目录路径与敏感凭据字段，提炼出结构清晰的背景痛点与解决脉络。'],
+        ['公众号与小红书双草稿', '内置长文叙事与小红书短图文两套结构模板，一键输出初稿供你润色定稿。'],
+      ],
+      states: [
+        {
+          chip: '3 篇高分素材',
+          pill: '点击演示：生成脱敏双平台初稿',
+          rows: [
+            { label: '物理内存瘦身实战复盘', val: '评分 94 · 含对比图' },
+            { label: '跨应用拖拽直传设计', val: '评分 89', tone: 'cobalt' },
+            { label: '隐私路径与凭据清洗', val: '默认开启 ✓' },
+          ],
+        },
+        {
+          chip: 'StoryPack 已就绪',
+          pill: '点击切回：高价值会话选题库',
+          rows: [
+            { label: '公众号深度复盘草稿', val: '已生成 · 2,400 字' },
+            { label: '小红书 6 图卡片提纲', val: '已生成 · 去广感', tone: 'cobalt' },
+            { label: '本机路径与密钥检查', val: '0 敏感残留' },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'hello-widget',
+      name: 'Hello Widget',
+      subtitle: '40 行免编译 EdgeDeck 扩展起点，可随时让 AI 续写',
+      category: 'workspace',
+      badge: '30 秒上手 · 入门模板',
+      isStarter: false,
+      previewSide: 'right',
+      gradient: ['#6366F1', '#8B5CF6', '#EC4899'],
+      headline: '仅需 40 行脚本，开启你的第一个免编译边缘组件。',
+      story: '最纯粹的 EdgeDeck 扩展最小范本：无需安装编译工具链，改一行脚本文字或把想法说给 AI 助手，保存瞬间即可在屏幕边缘热加载生效。',
+      highlights: [
+        ['一眼看懂清单与脚本结构', '用最精简的 manifest.json 与标准输出脚本，清晰示范状态徽章、指标格与列表行写法。'],
+        ['完整体验动作按钮闭环', '内置交互演示动作，点击即可感受侧栏按钮调用脚本并实时刷新卡片反馈的全流程。'],
+        ['一键交给 Agent 续写改造', '点击「让 Agent 微调」描述你的需求，半分钟就能把它演进为盯端口、看构建或查汇率卡片。'],
+      ],
+      states: [
+        {
+          chip: '40 行零依赖',
+          pill: '点击演示：一句话让 Agent 改造',
+          rows: [
+            { label: 'manifest.json + run.py', val: '保存即热重载' },
+            { label: '示例交互动作 ping', val: '响应耗时 9ms', tone: 'cobalt' },
+            { label: 'SHA-256 目录树指纹', val: '已核验放行' },
+          ],
+        },
+        {
+          chip: '已演进为新组件',
+          pill: '点击切回：40 行最小入门模板',
+          rows: [
+            { label: '本地端口守望 (:3000 / :8080)', val: '2 项在线 · 一键重启' },
+            { label: '任务包提示词开销', val: '约 276 tokens', tone: 'cobalt' },
+            { label: '构建编译等待', val: '0 秒 · 免编译' },
+          ],
+        },
+      ],
+    },
+  ];
+
+  const CATEGORY_LABELS = {
+    system: '系统与监控',
+    workspace: '工作台',
+    ai: 'AI 与算力',
+    connector: '效率连接器',
+  };
+
+  const pluginManualState = {
+    filter: 'starter',
+    demoStepById: {},
+    selectedBundleIds: new Set(STARTER_PLUGIN_IDS),
+    focusedStarterId: STARTER_PLUGIN_IDS[0],
+  };
+
+  function createPluginStageCard(plugin) {
+    const stepIdx = pluginManualState.demoStepById[plugin.id] ? 1 : 0;
+    const demo = plugin.states[stepIdx] || plugin.states[0];
+    const side = plugin.previewSide === 'left' ? 'left' : 'right';
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'plugin-stage-card';
+    btn.dataset.previewSide = side;
+    btn.dataset.pluginStageId = plugin.id;
+    btn.style.background = `linear-gradient(145deg, ${plugin.gradient[0]} 0%, ${plugin.gradient[1]} 52%, ${plugin.gradient[2]} 100%)`;
+    btn.setAttribute('aria-label', `${plugin.name} 交互预览舞台，${demo.pill}`);
+
+    const ambient = document.createElement('div');
+    ambient.className = 'plugin-stage-ambient';
+    ambient.setAttribute('aria-hidden', 'true');
+    const ambTop = document.createElement('div');
+    ambTop.className = 'plugin-stage-ambient-top';
+    for (let i = 0; i < 3; i += 1) {
+      ambTop.appendChild(document.createElement('i'));
+    }
+    const ambTag = document.createElement('span');
+    ambTag.textContent = side === 'left' ? '左缘贴边' : '右缘贴边';
+    ambTop.appendChild(ambTag);
+    const ambBar1 = document.createElement('div');
+    ambBar1.className = 'plugin-stage-ambient-bar';
+    const ambBar2 = document.createElement('div');
+    ambBar2.className = 'plugin-stage-ambient-bar short';
+    ambient.append(ambTop, ambBar1, ambBar2);
+
+    const wing = document.createElement('div');
+    wing.className = 'plugin-stage-wing';
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('class', 'plugin-stage-wing-svg');
+    svg.setAttribute('viewBox', '0 0 232 216');
+    svg.setAttribute('preserveAspectRatio', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+    const { rimPath, fillPath } = buildArchitecturalPaths(side, 232, 216, 18, 20);
+    const pathFill = document.createElementNS(svgNS, 'path');
+    pathFill.setAttribute('d', fillPath);
+    pathFill.setAttribute('fill', 'rgba(8, 9, 15, 0.94)');
+    const pathRim = document.createElementNS(svgNS, 'path');
+    pathRim.setAttribute('d', rimPath);
+    pathRim.setAttribute('fill', 'none');
+    pathRim.setAttribute('stroke', 'rgba(255, 255, 255, 0.22)');
+    pathRim.setAttribute('stroke-width', '1.2');
+    svg.append(pathFill, pathRim);
+
+    const wingBody = document.createElement('div');
+    wingBody.className = 'plugin-stage-wing-body';
+    const head = document.createElement('div');
+    head.className = 'plugin-stage-wing-head';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'plugin-stage-wing-name';
+    nameEl.textContent = plugin.name;
+    const chipEl = document.createElement('span');
+    chipEl.className = `plugin-stage-wing-chip${demo.chipWarn ? ' is-warn' : ''}`;
+    chipEl.textContent = demo.chip;
+    head.append(nameEl, chipEl);
+
+    const rowsWrap = document.createElement('div');
+    rowsWrap.className = 'plugin-stage-demo-rows';
+    demo.rows.forEach((r) => {
+      const rowEl = document.createElement('div');
+      rowEl.className = 'plugin-stage-demo-row';
+      const lbl = document.createElement('span');
+      lbl.className = 'plugin-stage-demo-label';
+      lbl.textContent = r.label;
+      const val = document.createElement('span');
+      val.className = `plugin-stage-demo-val${r.tone === 'warn' ? ' is-warn' : r.tone === 'cobalt' ? ' is-cobalt' : ''}`;
+      val.textContent = r.val;
+      rowEl.append(lbl, val);
+      rowsWrap.appendChild(rowEl);
+    });
+
+    wingBody.append(head, rowsWrap);
+    wing.append(svg, wingBody);
+
+    const pill = document.createElement('span');
+    pill.className = 'plugin-stage-pill';
+    pill.textContent = demo.pill;
+
+    btn.append(ambient, wing, pill);
+    btn.addEventListener('click', () => {
+      pluginManualState.demoStepById[plugin.id] = stepIdx === 0 ? 1 : 0;
+      renderPluginManualStream();
+      const starterDialog = document.getElementById('starter-bundle-dialog');
+      if (starterDialog && starterDialog.open && pluginManualState.focusedStarterId === plugin.id) {
+        renderStarterPreview();
+      }
+    });
+
+    return btn;
+  }
+
+  function createHighlightsList(highlights) {
+    const ul = document.createElement('ul');
+    ul.className = 'plugin-manual-points';
+    highlights.forEach(([title, detail]) => {
+      const li = document.createElement('li');
+      const strong = document.createElement('strong');
+      strong.textContent = `${title}：`;
+      li.append(strong, document.createTextNode(detail));
+      ul.appendChild(li);
+    });
+    return ul;
+  }
+
+  function toggleBundleSelection(pluginId) {
+    if (pluginManualState.selectedBundleIds.has(pluginId)) {
+      pluginManualState.selectedBundleIds.delete(pluginId);
+    } else {
+      pluginManualState.selectedBundleIds.add(pluginId);
+    }
+    renderPluginManualStream();
+    renderStarterDialog();
+  }
+
+  function getFilteredPlugins() {
+    const f = pluginManualState.filter;
+    if (f === 'starter') {
+      return STARTER_PLUGIN_IDS
+        .map((id) => OFFICIAL_PLUGINS.find((p) => p.id === id))
+        .filter(Boolean);
+    }
+    if (f === 'all') return OFFICIAL_PLUGINS;
+    return OFFICIAL_PLUGINS.filter((p) => p.category === f);
+  }
+
+  function renderPluginManualStream() {
+    const stream = document.getElementById('plugin-manual-stream');
+    if (!stream) return;
+    stream.textContent = '';
+
+    const list = getFilteredPlugins();
+    list.forEach((plugin, idx) => {
+      const row = document.createElement('article');
+      row.className = `plugin-manual-row${idx % 2 === 1 ? ' is-reversed' : ''}`;
+      row.dataset.pluginId = plugin.id;
+
+      const stageCard = createPluginStageCard(plugin);
+
+      const copy = document.createElement('div');
+      copy.className = 'plugin-manual-copy';
+
+      const badges = document.createElement('div');
+      badges.className = 'plugin-manual-badges';
+      if (plugin.isStarter) {
+        const st = document.createElement('span');
+        st.className = 'plugin-badge-starter';
+        st.textContent = plugin.badge;
+        badges.appendChild(st);
+      } else {
+        const cat = document.createElement('span');
+        cat.className = 'plugin-badge-cat';
+        cat.textContent = plugin.badge;
+        badges.appendChild(cat);
+      }
+      const catTag = document.createElement('span');
+      catTag.className = 'plugin-badge-cat';
+      catTag.textContent = CATEGORY_LABELS[plugin.category] || '官方扩展';
+      badges.appendChild(catTag);
+
+      const meta = document.createElement('span');
+      meta.className = 'plugin-badge-meta';
+      meta.textContent = plugin.id;
+      badges.appendChild(meta);
+
+      const h3 = document.createElement('h3');
+      h3.className = 'plugin-manual-headline';
+      h3.textContent = plugin.headline;
+
+      const story = document.createElement('p');
+      story.className = 'plugin-manual-story';
+      story.textContent = plugin.story;
+
+      const points = createHighlightsList(plugin.highlights);
+
+      const actions = document.createElement('div');
+      actions.className = 'plugin-manual-actions';
+      const toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      const selected = pluginManualState.selectedBundleIds.has(plugin.id);
+      toggleBtn.className = `plugin-bundle-toggle-pill${selected ? ' is-selected' : ''}`;
+      toggleBtn.setAttribute('aria-pressed', selected ? 'true' : 'false');
+      toggleBtn.textContent = selected ? '✓ 已加入安装清单' : '+ 加入安装清单';
+      toggleBtn.addEventListener('click', () => toggleBundleSelection(plugin.id));
+      actions.appendChild(toggleBtn);
+
+      copy.append(badges, h3, story, points, actions);
+      row.append(stageCard, copy);
+      stream.appendChild(row);
+    });
+
+    const expandFooter = document.querySelector('.plugins-expand-footer');
+    const expandBtn = document.getElementById('plugin-manual-expand-btn');
+    if (expandFooter && expandBtn) {
+      if (pluginManualState.filter === 'all') {
+        expandFooter.hidden = true;
+      } else {
+        expandFooter.hidden = false;
+        expandBtn.textContent = `展开全部 ${OFFICIAL_PLUGINS.length} 款官方插件手册`;
+      }
+    }
+  }
+
+  function setPluginFilter(nextFilter) {
+    pluginManualState.filter = nextFilter;
+    document.querySelectorAll('[data-plugin-filter]').forEach((btn) => {
+      const active = btn.dataset.pluginFilter === nextFilter;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    renderPluginManualStream();
+  }
+
+  function renderStarterPreview() {
+    const previewCol = document.getElementById('starter-preview-col');
+    if (!previewCol) return;
+    previewCol.textContent = '';
+    const plugin =
+      OFFICIAL_PLUGINS.find((p) => p.id === pluginManualState.focusedStarterId) || OFFICIAL_PLUGINS[0];
+    if (!plugin) return;
+
+    const stageCard = createPluginStageCard(plugin);
+
+    const headline = document.createElement('h4');
+    headline.className = 'plugin-manual-headline';
+    headline.style.fontSize = '18px';
+    headline.textContent = `${plugin.name} — ${plugin.headline}`;
+
+    const story = document.createElement('p');
+    story.className = 'plugin-manual-story';
+    story.textContent = plugin.story;
+
+    const box = document.createElement('div');
+    box.className = 'starter-preview-box';
+    box.appendChild(createHighlightsList(plugin.highlights));
+
+    previewCol.append(stageCard, headline, story, box);
+  }
+
+  function renderStarterDialog() {
+    const listWrap = document.getElementById('starter-checklist-items');
+    const toggleAllBtn = document.getElementById('starter-toggle-all-btn');
+    const copyGuideBtn = document.getElementById('starter-copy-guide-btn');
+    if (!listWrap) return;
+
+    listWrap.textContent = '';
+    const starterPlugins = STARTER_PLUGIN_IDS
+      .map((id) => OFFICIAL_PLUGINS.find((p) => p.id === id))
+      .filter(Boolean);
+
+    let checkedStarterCount = 0;
+    starterPlugins.forEach((plugin) => {
+      const isChecked = pluginManualState.selectedBundleIds.has(plugin.id);
+      if (isChecked) checkedStarterCount += 1;
+
+      const row = document.createElement('div');
+      row.className = `starter-check-row${pluginManualState.focusedStarterId === plugin.id ? ' is-focused' : ''}`;
+
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'starter-check-box';
+      cb.checked = isChecked;
+      cb.setAttribute('aria-label', `勾选 ${plugin.name}`);
+      cb.addEventListener('click', (e) => e.stopPropagation());
+      cb.addEventListener('change', () => {
+        pluginManualState.focusedStarterId = plugin.id;
+        toggleBundleSelection(plugin.id);
+      });
+
+      const info = document.createElement('div');
+      info.className = 'starter-check-info';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'starter-check-name';
+      nameEl.textContent = plugin.name;
+      const subEl = document.createElement('span');
+      subEl.className = 'starter-check-sub';
+      subEl.textContent = plugin.headline;
+      info.append(nameEl, subEl);
+
+      row.append(cb, info);
+      row.addEventListener('click', () => {
+        pluginManualState.focusedStarterId = plugin.id;
+        renderStarterDialog();
+      });
+      listWrap.appendChild(row);
+    });
+
+    const allStarterChecked = checkedStarterCount === starterPlugins.length;
+    if (toggleAllBtn) {
+      toggleAllBtn.textContent = allStarterChecked ? '取消全选' : '全选 5 款推荐';
+    }
+    const totalSelected = pluginManualState.selectedBundleIds.size;
+    if (copyGuideBtn) {
+      copyGuideBtn.textContent =
+        totalSelected > 0 ? `复制已选套装启用指引（${totalSelected} 款）` : '请至少勾选 1 款组件';
+      copyGuideBtn.disabled = totalSelected === 0;
+    }
+    renderStarterPreview();
+  }
+
+  function openStarterBundleDialog() {
+    const dialog = document.getElementById('starter-bundle-dialog');
+    if (!dialog) return;
+    renderStarterDialog();
+    if (!dialog.open && typeof dialog.showModal === 'function') {
+      dialog.showModal();
+    }
+  }
+
+  function jumpToAllPluginsManual() {
+    setPluginFilter('all');
+    const sec = document.getElementById('plugins');
+    if (sec) {
+      sec.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
+    }
+  }
+
+  function buildSelectedBundleGuideText() {
+    const selectedPlugins = OFFICIAL_PLUGINS.filter((p) => pluginManualState.selectedBundleIds.has(p.id));
+    const lines = [
+      `EdgeDeck 官方插件推荐清单（已选 ${selectedPlugins.length} 款 · 零 TCC 权限打扰）`,
+      '',
+      ...selectedPlugins.map((p, i) => `${i + 1}. ${p.name} (${p.id}) — ${p.headline}`),
+      '',
+      '在 macOS 版 EdgeDeck 中一键启用：',
+      '1. 打开右侧甲板底部「插件市场」→ 点击顶部「新手推荐套装」；',
+      '2. 保持勾选所需组件，点击「安装并启用已选」即可自动记录官方 SHA-256 指纹并生效。',
+    ];
+    return lines.join('\n');
+  }
+
+  function setupPluginManualAndStarterDialog() {
+    renderPluginManualStream();
+
+    document.querySelectorAll('[data-plugin-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        setPluginFilter(btn.dataset.pluginFilter || 'starter');
+      });
+    });
+
+    const expandBtn = document.getElementById('plugin-manual-expand-btn');
+    if (expandBtn) {
+      expandBtn.addEventListener('click', () => setPluginFilter('all'));
+    }
+
+    document.querySelectorAll('[data-open-starter-bundle]').forEach((btn) => {
+      btn.addEventListener('click', openStarterBundleDialog);
+    });
+
+    const dialog = document.getElementById('starter-bundle-dialog');
+    const closeBtn = document.getElementById('starter-dialog-close');
+    const toggleAllBtn = document.getElementById('starter-toggle-all-btn');
+    const browseAllBtn = document.getElementById('starter-browse-all-btn');
+    const copyGuideBtn = document.getElementById('starter-copy-guide-btn');
+
+    if (closeBtn && dialog) {
+      closeBtn.addEventListener('click', () => dialog.close());
+    }
+    if (dialog) {
+      dialog.addEventListener('click', (e) => {
+        if (e.target === dialog) dialog.close();
+      });
+    }
+    if (toggleAllBtn) {
+      toggleAllBtn.addEventListener('click', () => {
+        const allChecked = STARTER_PLUGIN_IDS.every((id) => pluginManualState.selectedBundleIds.has(id));
+        if (allChecked) {
+          STARTER_PLUGIN_IDS.forEach((id) => pluginManualState.selectedBundleIds.delete(id));
+        } else {
+          STARTER_PLUGIN_IDS.forEach((id) => pluginManualState.selectedBundleIds.add(id));
+        }
+        renderPluginManualStream();
+        renderStarterDialog();
+      });
+    }
+    if (browseAllBtn && dialog) {
+      browseAllBtn.addEventListener('click', () => {
+        dialog.close();
+        jumpToAllPluginsManual();
+      });
+    }
+    if (copyGuideBtn) {
+      copyGuideBtn.addEventListener('click', () => {
+        if (pluginManualState.selectedBundleIds.size === 0) return;
+        copyText(buildSelectedBundleGuideText(), copyGuideBtn);
+      });
+    }
+  }
+
   function init() {
     bindEvents();
     setupDragFling();
     setupWidgets();
+    setupPluginManualAndStarterDialog();
     setSkin('obsidian', { announce: false });
     setSurface('cards', { announce: false });
     setLiveSide('right', { announce: false });
