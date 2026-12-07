@@ -27,7 +27,7 @@ jobs:
   build-sign-notarize-release:
     name: Build, Sign, Notarize & Publish macOS Release
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 120
 
     steps:
       - name: Checkout repository
