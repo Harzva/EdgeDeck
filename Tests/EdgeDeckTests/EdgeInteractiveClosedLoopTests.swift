@@ -203,4 +203,42 @@ final class EdgeInteractiveClosedLoopTests: XCTestCase {
         )
         XCTAssertNil(traversalBlocked)
     }
+
+    func testProjectDiscoveryLeftDockParserExtractsPathsAndAgentBadges() throws {
+        let json = """
+        {
+          "badge": "2 工程",
+          "tone": "accent",
+          "items": [
+            {
+              "id": "/tmp/demo/EdgeDeck",
+              "label": "EdgeDeck",
+              "detail": "~/Projects/EdgeDeck · 5m 前",
+              "tone": "accent",
+              "action": "open_finder",
+              "params": {"path": "/tmp/demo/EdgeDeck"},
+              "badges": [
+                {"label": "Codex · 12", "tone": "ok"},
+                {"label": "Claude · 4", "tone": "warn"},
+                {"label": "Antigravity · 2", "tone": "accent"}
+              ],
+              "buttons": [
+                {"label": "打开", "kind": "app", "action": "open_finder", "params": {"path": "/tmp/demo/EdgeDeck"}, "enabled": true},
+                {"label": "终端", "kind": "cli", "action": "open_terminal", "params": {"path": "/tmp/demo/EdgeDeck"}, "enabled": true}
+              ]
+            }
+          ]
+        }
+        """
+
+        let snapshot = try JSONDecoder().decode(EdgeExtensionCardSnapshot.self, from: Data(json.utf8))
+        let parsed = EdgeLeftDockProjectsParser.parse(snapshot: snapshot)
+
+        XCTAssertEqual(parsed.count, 1)
+        XCTAssertEqual(parsed[0].name, "EdgeDeck")
+        XCTAssertEqual(parsed[0].path, "/tmp/demo/EdgeDeck")
+        XCTAssertEqual(parsed[0].agentBadges.map(\.label), ["Codex · 12", "Claude · 4", "Antigravity · 2"])
+        XCTAssertEqual(parsed[0].openFinderParams["path"], "/tmp/demo/EdgeDeck")
+        XCTAssertEqual(parsed[0].openTerminalParams["path"], "/tmp/demo/EdgeDeck")
+    }
 }

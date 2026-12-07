@@ -309,6 +309,18 @@ public enum EdgeMarketplaceCatalog {
             isOfficial: true
         ),
         EdgeMarketplaceItem(
+            id: "project-discovery",
+            name: "工程发现",
+            subtitle: "只读聚合 Codex / Claude / Antigravity / OpenCode / Kimi 本地工程活动，一键打开目录并查看各工程所用智能体（零 TCC）",
+            version: "1.0.0",
+            author: "EdgeDeck Official",
+            icon: "folder.badge.gearshape",
+            category: "workspace",
+            tags: ["工程发现", "AI智能体", "目录直达", "零TCC"],
+            bundledTemplateName: "project-discovery",
+            isOfficial: true
+        ),
+        EdgeMarketplaceItem(
             id: "html-workbench-radar",
             name: "HTML 工作台雷达",
             subtitle: "按自定义关键字索引 index.html / main.html 与本地工作台，一键打开或钉入左侧",

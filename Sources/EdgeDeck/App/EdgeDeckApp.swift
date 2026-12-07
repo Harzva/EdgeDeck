@@ -255,6 +255,8 @@ public enum EdgeDeckLaunchArguments {
             return lowerMatch
         }
         switch lowered {
+        case "projects", "project", "proj":
+            return .projects
         case "aicollector", "ai-collector", "ai_collector", "ai":
             return .aiCollector
         case "workbenchcollector", "workbench-collector", "workbench_collector", "wb":

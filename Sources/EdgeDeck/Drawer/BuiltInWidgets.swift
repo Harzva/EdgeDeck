@@ -1680,24 +1680,46 @@ public struct ExtensionCardItemView: View {
             }
             .contentShape(Rectangle())
 
-            HStack(spacing: 4) {
-                if let actionID = row.action, !actionID.isEmpty {
-                    Button {
-                        onInvoke(actionID, row.params ?? [:])
-                    } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 4) {
+                    if let actionID = row.action, !actionID.isEmpty {
+                        Button {
+                            onInvoke(actionID, row.params ?? [:])
+                        } label: {
+                            labelArea
+                        }
+                        .buttonStyle(.plain)
+                        .help(row.detail ?? row.label)
+                    } else {
                         labelArea
                     }
-                    .buttonStyle(.plain)
-                    .help(row.detail ?? row.label)
-                } else {
-                    labelArea
-                }
-                HStack(spacing: 3) {
-                    ForEach(buttons) { btn in
-                        rowInlineButton(btn)
+                    HStack(spacing: 3) {
+                        ForEach(buttons) { btn in
+                            rowInlineButton(btn)
+                        }
                     }
+                    .fixedSize()
                 }
-                .fixedSize()
+                if let badges = row.badges, !badges.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 4) {
+                            ForEach(badges) { badge in
+                                let badgeColor = EdgeChromePalette.toneColor(badge.tone, for: colorScheme)
+                                Text(badge.label)
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(badgeColor)
+                                    .padding(.horizontal, 5.5)
+                                    .padding(.vertical, 1.5)
+                                    .background(
+                                        Capsule(style: .continuous)
+                                            .fill(badgeColor.opacity(colorScheme == .dark ? 0.16 : 0.11))
+                                    )
+                            }
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+                    .padding(.leading, 11)
+                }
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 3)

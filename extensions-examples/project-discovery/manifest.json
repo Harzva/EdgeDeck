@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 2,
+  "id": "project-discovery",
+  "name": "工程发现",
+  "subtitle": "只读聚合 Codex / Claude / Antigravity / OpenCode / Kimi 本地工程活动，一键打开目录并查看各工程所用智能体（零 TCC）",
+  "version": "1.0.0",
+  "icon": "folder.badge.gearshape",
+  "order": 12,
+  "entry": "workbench/index.html",
+  "pinTo": ["drawer"],
+  "statusAction": "status",
+  "hasWorkbench": true,
+  "quickActionIDs": ["refresh"],
+  "configSchema": [
+    {
+      "key": "extraScanDirs",
+      "type": "string",
+      "title": "额外本地工程扫描目录（逗号或换行分隔）",
+      "description": "跳过未授权桌面/文稿/下载；可补充自定义开发目录以纳入 Git 工程兜底发现",
+      "defaultValue": "",
+      "maxLength": 512
+    },
+    {
+      "key": "maxProjects",
+      "type": "number",
+      "title": "最多返回工程数",
+      "description": "按最近活跃度、多智能体协同数量与会话密度排序后的工程数量上限（8–60）",
+      "defaultValue": 24,
+      "min": 8,
+      "max": 60,
+      "step": 4
+    },
+    {
+      "key": "includeGitFallback",
+      "type": "boolean",
+      "title": "包含安全目录 Git 工程兜底探测",
+      "description": "除 AI 会话遥测外，同时探测安全开发目录（不含桌面/文稿/下载）下的 Git 工程",
+      "defaultValue": true
+    }
+  ],
+  "actions": [
+    {
+      "id": "status",
+      "title": "扫描本地工程与已用智能体",
+      "icon": "folder.badge.gearshape",
+      "path": "project_discovery.py",
+      "args": ["status"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 10
+    },
+    {
+      "id": "refresh",
+      "title": "刷新工程发现列表",
+      "icon": "arrow.clockwise",
+      "path": "project_discovery.py",
+      "args": ["status"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 10
+    },
+    {
+      "id": "workbench",
+      "title": "加载工程发现工作台总览",
+      "icon": "list.bullet.rectangle",
+      "path": "project_discovery.py",
+      "args": ["status", "--mode", "workbench"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 12
+    },
+    {
+      "id": "open_finder",
+      "title": "在访达中打开工程目录",
+      "icon": "folder",
+      "path": "project_discovery.py",
+      "args": ["open_finder"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5
+    },
+    {
+      "id": "open_terminal",
+      "title": "在终端中打开工程目录",
+      "icon": "terminal",
+      "path": "project_discovery.py",
+      "args": ["open_terminal"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5
+    }
+  ]
+}

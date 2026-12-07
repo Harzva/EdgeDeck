@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 
 public enum EdgeWorkspaceRailInitialMode: String, Sendable {
     case list
+    case projects
     case screenshots
     case add
     case settings
@@ -27,7 +28,7 @@ public struct EdgeWorkspaceDockView: View {
 
         init(initial: EdgeWorkspaceRailInitialMode) {
             switch initial {
-            case .list, .screenshots: self = .list
+            case .list, .projects, .screenshots: self = .list
             case .add: self = .add
             case .settings: self = .settings
             case .aiCollector: self = .aiCollector
@@ -38,11 +39,13 @@ public struct EdgeWorkspaceDockView: View {
 
     private enum DockFilterTab: Equatable, Hashable {
         case pinned(EdgePinnedFilter)
+        case projects
         case screenshots
 
         var title: String {
             switch self {
             case let .pinned(filter): return filter.displayName
+            case .projects: return "工程"
             case .screenshots: return "截图"
             }
         }
@@ -52,6 +55,7 @@ public struct EdgeWorkspaceDockView: View {
         .pinned(.all),
         .pinned(.web),
         .pinned(.apps),
+        .projects,
         .pinned(.files),
         .screenshots,
     ]
@@ -156,7 +160,14 @@ public struct EdgeWorkspaceDockView: View {
         self.dropNotice = dropNotice
         self.dropNonce = dropNonce
         self._railMode = State(initialValue: RailPanelMode(initial: initialRailMode))
-        self._selectedTab = State(initialValue: initialRailMode == .screenshots ? .screenshots : .pinned(.all))
+        let resolvedInitialTab: DockFilterTab = {
+            switch initialRailMode {
+            case .screenshots: return .screenshots
+            case .projects: return .projects
+            default: return .pinned(.all)
+            }
+        }()
+        self._selectedTab = State(initialValue: resolvedInitialTab)
         self.onSelectWorkbench = onSelectWorkbench
         self.onCollapseWorkbench = onCollapseWorkbench
         self.onLiveResizeWidth = onLiveResizeWidth
@@ -321,6 +332,9 @@ public struct EdgeWorkspaceDockView: View {
                 _ = memoryRegistry.refreshSnapshot()
             }
             refreshMultiHomeCardIfNeeded()
+            if selectedTab == .projects {
+                refreshProjectsCardIfNeeded()
+            }
             serviceHealthMonitor.refresh(items: sortedSideItems)
         }
         .onChange(of: railMode) { mode in
@@ -333,6 +347,8 @@ public struct EdgeWorkspaceDockView: View {
         .onChange(of: selectedTab) { nextTab in
             if nextTab == .pinned(.all) || nextTab == .pinned(.web) {
                 serviceHealthMonitor.refresh(items: sortedSideItems)
+            } else if nextTab == .projects {
+                refreshProjectsCardIfNeeded()
             }
         }
         .onChange(of: sortedSideItems.count) { _ in
@@ -393,6 +409,71 @@ public struct EdgeWorkspaceDockView: View {
                     )
                     .padding(.horizontal, 12)
                     .padding(.bottom, 8)
+                } else if selectedTab == .projects {
+                    EdgeWorkspaceDockProjectsSection(
+                        extensionManager: extensionManager,
+                        pinnedStore: pinnedStore,
+                        side: side,
+                        searchQuery: searchText,
+                        onInvokeAction: { actionID, params in
+                            Task { @MainActor in
+                                do {
+                                    let payload: [String: Any] = params
+                                    let res = try await extensionManager.invoke(
+                                        extensionID: EdgeWorkspaceDockProjectsSection.extensionID,
+                                        actionID: actionID,
+                                        params: payload
+                                    )
+                                    if let dict = res as? [String: Any],
+                                       let msg = dict["message"] as? String, !msg.isEmpty {
+                                        flashStatus(msg)
+                                    } else if let dict = res as? [String: Any],
+                                              let err = dict["error"] as? String, !err.isEmpty {
+                                        flashStatus(err)
+                                    }
+                                } catch {
+                                    flashStatus("操作失败：\(error.localizedDescription)")
+                                }
+                            }
+                        },
+                        onRefresh: {
+                            Task { @MainActor in
+                                await extensionManager.refreshCard(extensionID: EdgeWorkspaceDockProjectsSection.extensionID)
+                            }
+                        },
+                        onOpenOverview: {
+                            if extensionManager.item(for: EdgeWorkspaceDockProjectsSection.extensionID) == nil {
+                                if let onOpenHub {
+                                    onOpenHub(.marketplace)
+                                } else {
+                                    EdgeWorkbenchWindowController.shared.show(
+                                        extensionManager: extensionManager,
+                                        preferences: preferences,
+                                        skinStore: skinStore,
+                                        section: .marketplace,
+                                        marketplaceTab: .curated
+                                    )
+                                }
+                            } else {
+                                EdgeWorkbenchWindowController.shared.show(
+                                    extensionManager: extensionManager,
+                                    preferences: preferences,
+                                    skinStore: skinStore,
+                                    selectedExtensionID: EdgeWorkspaceDockProjectsSection.extensionID,
+                                    section: .workbench
+                                )
+                            }
+                        },
+                        onTogglePinProject: { project in
+                            togglePinDiscoveredProject(project)
+                        },
+                        onTrustExtension: {
+                            extensionManager.trust(EdgeWorkspaceDockProjectsSection.extensionID)
+                            Task { @MainActor in
+                                await extensionManager.refreshCard(extensionID: EdgeWorkspaceDockProjectsSection.extensionID)
+                            }
+                        }
+                    )
                 } else {
                     compactActionStrip
                         .padding(.horizontal, 14)
@@ -591,7 +672,7 @@ public struct EdgeWorkspaceDockView: View {
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(tokens.tertiaryText)
 
-            TextField("搜索网页工作台、AI 应用、文件或文本...", text: $searchText)
+            TextField("搜索网页、应用、工程或文件...", text: $searchText)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5))
                 .foregroundStyle(tokens.primaryText)
@@ -622,7 +703,7 @@ public struct EdgeWorkspaceDockView: View {
     }
 
     private var swivoraFilterPills: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 3) {
             ForEach(Self.orderedFilterTabs, id: \.self) { tab in
                 filterPillView(for: tab)
             }
@@ -639,21 +720,21 @@ public struct EdgeWorkspaceDockView: View {
             }
         } label: {
             Text(tab.title)
-                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
                 .foregroundStyle(
                     isSelected
                         ? tokens.activePillText
                         : tokens.primaryText.opacity(0.84)
                 )
-                .padding(.horizontal, 10)
-                .frame(height: 27)
+                .padding(.horizontal, 8.5)
+                .frame(height: 26)
                 .background(
                     Capsule(style: .continuous)
                         .fill(isSelected ? tokens.activePillFill : tokens.inactivePillFill)
                 )
         }
         .buttonStyle(.plain)
-        .accessibilityIdentifier(tab == .screenshots ? "edgedeck.dock.tab.screenshots" : "edgedeck.dock.tab.\(tab.title)")
+        .accessibilityIdentifier(tab == .screenshots ? "edgedeck.dock.tab.screenshots" : (tab == .projects ? "edgedeck.dock.tab.projects" : "edgedeck.dock.tab.\(tab.title)"))
 
         if tab == .screenshots {
             pillButton.contextMenu {
@@ -940,6 +1021,40 @@ public struct EdgeWorkspaceDockView: View {
         }
         Task { @MainActor in
             await extensionManager.refreshCard(extensionID: EdgeWorkspaceDockMultiHomeSection.extensionID)
+        }
+    }
+
+    private func refreshProjectsCardIfNeeded() {
+        guard let ext = extensionManager.item(for: EdgeWorkspaceDockProjectsSection.extensionID),
+              ext.isTrusted,
+              ext.cardSnapshot == nil,
+              !ext.isRefreshingCard else {
+            return
+        }
+        Task { @MainActor in
+            await extensionManager.refreshCard(extensionID: EdgeWorkspaceDockProjectsSection.extensionID)
+        }
+    }
+
+    private func togglePinDiscoveredProject(_ project: EdgeLeftDockDiscoveredProject) {
+        let standardized = URL(fileURLWithPath: project.path).standardizedFileURL.path
+        if let existing = pinnedStore.items(for: side).first(where: {
+            $0.kind == .folderLink && URL(fileURLWithPath: $0.target).standardizedFileURL.path == standardized
+        }) {
+            pinnedStore.unpin(id: existing.id)
+            flashStatus("已取消固定「\(project.name)」")
+            return
+        }
+        do {
+            _ = try pinnedStore.pin(
+                fileURL: URL(fileURLWithPath: standardized),
+                title: project.name,
+                side: side,
+                preferFolderLink: true
+            )
+            flashStatus("已将工程「\(project.name)」固定到左侧栏")
+        } catch {
+            flashStatus("固定工程失败：\(error.localizedDescription)")
         }
     }
 

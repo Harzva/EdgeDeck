@@ -823,6 +823,18 @@ public struct EdgeExtensionCardRowButton: Codable, Equatable, Sendable, Identifi
     }
 }
 
+/// Optional micro-pill badge attached to a structured extension row (for example agent tags).
+public struct EdgeExtensionCardRowBadge: Codable, Equatable, Sendable, Identifiable {
+    public var id: String { "\(label)|\(tone ?? "")" }
+    public let label: String
+    public let tone: String?
+
+    public init(label: String, tone: String? = nil) {
+        self.label = label
+        self.tone = tone
+    }
+}
+
 public struct EdgeExtensionCardRow: Codable, Equatable, Sendable, Identifiable {
     public let id: String
     public let label: String
@@ -836,6 +848,8 @@ public struct EdgeExtensionCardRow: Codable, Equatable, Sendable, Identifiable {
     public let indented: Bool?
     /// Optional compact inline trailing buttons.
     public let buttons: [EdgeExtensionCardRowButton]?
+    /// Optional compact badge chips rendered alongside or beneath the row (e.g. agents used).
+    public let badges: [EdgeExtensionCardRowBadge]?
 
     public init(
         id: String? = nil,
@@ -846,7 +860,8 @@ public struct EdgeExtensionCardRow: Codable, Equatable, Sendable, Identifiable {
         params: [String: String]? = nil,
         kind: String? = nil,
         indented: Bool? = nil,
-        buttons: [EdgeExtensionCardRowButton]? = nil
+        buttons: [EdgeExtensionCardRowButton]? = nil,
+        badges: [EdgeExtensionCardRowBadge]? = nil
     ) {
         self.id = (id?.isEmpty == false ? id! : "\(label)|\(detail ?? "")")
         self.label = label
@@ -857,10 +872,11 @@ public struct EdgeExtensionCardRow: Codable, Equatable, Sendable, Identifiable {
         self.kind = kind
         self.indented = indented
         self.buttons = buttons
+        self.badges = badges
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, label, detail, tone, action, params, kind, indented, buttons
+        case id, label, detail, tone, action, params, kind, indented, buttons, badges
     }
 
     public init(from decoder: Decoder) throws {
@@ -877,6 +893,7 @@ public struct EdgeExtensionCardRow: Codable, Equatable, Sendable, Identifiable {
         self.kind = try values.decodeIfPresent(String.self, forKey: .kind)
         self.indented = try values.decodeIfPresent(Bool.self, forKey: .indented)
         self.buttons = try values.decodeIfPresent([EdgeExtensionCardRowButton].self, forKey: .buttons)
+        self.badges = try values.decodeIfPresent([EdgeExtensionCardRowBadge].self, forKey: .badges)
     }
 }
 
