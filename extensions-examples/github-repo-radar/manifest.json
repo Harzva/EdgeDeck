@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 2,
+  "id": "github-repo-radar",
+  "name": "GitHub 仓库雷达",
+  "subtitle": "扫描工程 Git 仓库分支、变更状态、最近提交与一键直达 GitHub（零 TCC）",
+  "version": "1.0.0",
+  "icon": "chevron.left.forwardslash.chevron.right",
+  "order": 14,
+  "entry": "workbench/index.html",
+  "pinTo": ["drawer"],
+  "statusAction": "status",
+  "hasWorkbench": true,
+  "quickActionIDs": ["refresh"],
+  "configSchema": [
+    {
+      "key": "scanDirectories",
+      "type": "string",
+      "title": "扫描目录（逗号或换行分隔）",
+      "description": "默认仅扫描安全非受保护开发目录；除非显式填写，否则跳过桌面/文稿/下载",
+      "defaultValue": "~/Projects,~/Developer",
+      "maxLength": 512
+    },
+    {
+      "key": "maxDepth",
+      "type": "number",
+      "title": "最大目录深度",
+      "description": "从每个扫描根目录向下探测 Git 仓库的最大层级（1–5）",
+      "defaultValue": 3,
+      "min": 1,
+      "max": 5,
+      "step": 1
+    },
+    {
+      "key": "maxRepos",
+      "type": "number",
+      "title": "最多展示仓库数",
+      "description": "单次扫描最多返回的 Git 仓库数量上限（5–80）",
+      "defaultValue": 30,
+      "min": 5,
+      "max": 80,
+      "step": 5
+    }
+  ],
+  "actions": [
+    {
+      "id": "status",
+      "title": "扫描本地 Git 仓库状态",
+      "icon": "chevron.left.forwardslash.chevron.right",
+      "path": "repo_radar.py",
+      "args": ["status"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 8
+    },
+    {
+      "id": "refresh",
+      "title": "刷新 Git 仓库雷达",
+      "icon": "arrow.clockwise",
+      "path": "repo_radar.py",
+      "args": ["status"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 8
+    },
+    {
+      "id": "workbench",
+      "title": "加载仓库工作台详情",
+      "icon": "list.bullet.rectangle",
+      "path": "repo_radar.py",
+      "args": ["status", "--mode", "workbench"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 10
+    },
+    {
+      "id": "open_github",
+      "title": "在浏览器打开 GitHub 仓库",
+      "icon": "safari",
+      "path": "repo_radar.py",
+      "args": ["open_github"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5
+    },
+    {
+      "id": "open_finder",
+      "title": "在访达中打开仓库目录",
+      "icon": "folder",
+      "path": "repo_radar.py",
+      "args": ["open_finder"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5
+    },
+    {
+      "id": "open_terminal",
+      "title": "在终端中打开仓库目录",
+      "icon": "terminal",
+      "path": "repo_radar.py",
+      "args": ["open_terminal"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5
+    }
+  ]
+}

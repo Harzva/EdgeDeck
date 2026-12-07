@@ -14,6 +14,8 @@
       --text: #181a1f; --muted: #5d6472; --line: rgba(15,23,42,.10);
       --accent: #0071e3; --accent-soft: rgba(0,113,227,.12);
       --ok: #16a34a; --ok-soft: rgba(22,163,74,.14);
+      --warn: #b45309; --warn-soft: rgba(180,83,9,.14);
+      --danger: #dc2626; --danger-soft: rgba(220,38,38,.13);
       --c0: rgba(15,23,42,.07); --c1: rgba(0,113,227,.26); --c2: rgba(0,113,227,.48); --c3: rgba(0,113,227,.74); --c4: rgba(0,113,227,.96);
       font: 13.5px/1.48 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
       -webkit-font-smoothing: antialiased;
@@ -24,6 +26,8 @@
         --text: #f3f5f8; --muted: #969eae; --line: rgba(255,255,255,.10);
         --accent: #52a8ff; --accent-soft: rgba(82,168,255,.16);
         --ok: #34d399; --ok-soft: rgba(52,211,153,.15);
+        --warn: #fbbf24; --warn-soft: rgba(251,191,36,.16);
+        --danger: #f87171; --danger-soft: rgba(248,113,113,.16);
         --c0: rgba(255,255,255,.085); --c1: rgba(255,255,255,.24); --c2: rgba(255,255,255,.46); --c3: rgba(255,255,255,.72); --c4: rgba(255,255,255,.96);
       }
     }
@@ -66,9 +70,15 @@
     .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); display: inline-block; margin-right: 5px; }
     .app-list { display: flex; flex-direction: column; gap: 8px; }
     .app-row { display: flex; flex-direction: column; gap: 3px; }
-    .app-meta { display: flex; justify-content: space-between; font-size: 12.5px; }
+    .app-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12.5px; }
+    .uptime-badges { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .mini-badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; background: var(--subtle); color: var(--muted); }
+    .mini-badge[data-tone="warn"] { background: var(--warn-soft); color: var(--warn); }
+    .mini-badge[data-tone="danger"] { background: var(--danger-soft); color: var(--danger); }
     .bar-track { height: 5px; border-radius: 999px; background: var(--subtle); overflow: hidden; }
     .bar-fill { height: 100%; border-radius: 999px; background: var(--accent); }
+    .bar-fill[data-tone="warn"] { background: var(--warn); }
+    .bar-fill[data-tone="danger"] { background: var(--danger); }
     .tabs { display: inline-flex; gap: 4px; padding: 3px; border-radius: 9px; background: var(--subtle); }
     .tab-btn { appearance: none; border: none; border-radius: 7px; padding: 3px 10px; font: inherit; font-size: 11.5px; font-weight: 560; cursor: pointer; background: transparent; color: var(--muted); }
     .tab-btn[aria-selected="true"] { background: var(--surface); color: var(--text); }
@@ -126,6 +136,7 @@
           <div class="tabs">
             <button id="tab-7d" class="tab-btn" aria-selected="true" type="button">近 7 天</button>
             <button id="tab-30d" class="tab-btn" aria-selected="false" type="button">近 30 天</button>
+            <button id="tab-uptime" class="tab-btn" aria-selected="false" type="button">运行驻留 (Uptime)</button>
           </div>
         </div>
         <div id="rank-apps" class="app-list"></div>
@@ -172,8 +183,46 @@
         renderAppsList($('day-apps'), day.topApps || []);
       };
 
+      const renderUptimeList = (container, apps) => {
+        container.textContent = '';
+        if (!apps || !apps.length) {
+          const p = document.createElement('span'); p.className = 'sub'; p.textContent = '暂无检测到运行中的 Mac 应用'; container.appendChild(p); return;
+        }
+        const maxSec = Math.max(1, ...apps.map((a) => a.uptimeSeconds || 0));
+        apps.slice(0, 15).forEach((a) => {
+          const row = document.createElement('div'); row.className = 'app-row';
+          const meta = document.createElement('div'); meta.className = 'app-meta';
+          const name = document.createElement('span'); name.textContent = a.name;
+
+          const badges = document.createElement('span'); badges.className = 'uptime-badges';
+          const dur = document.createElement('span'); dur.className = 'mini-badge';
+          dur.textContent = a.uptimeLabel || '0m';
+          if (a.isLongRunning) dur.dataset.tone = 'warn';
+
+          const mem = document.createElement('span'); mem.className = 'mini-badge';
+          mem.textContent = a.rssLabel || `${Math.round(a.rssMB || 0)} MB`;
+          if (a.isHighMemory) mem.dataset.tone = 'danger';
+
+          badges.append(dur, mem);
+          meta.append(name, badges);
+
+          const track = document.createElement('div'); track.className = 'bar-track';
+          const fill = document.createElement('div'); fill.className = 'bar-fill';
+          if (a.isHighMemory) fill.dataset.tone = 'danger';
+          else if (a.isLongRunning) fill.dataset.tone = 'warn';
+          fill.style.width = `${Math.max(4, Math.round(((a.uptimeSeconds || 0) / maxSec) * 100))}%`;
+          track.appendChild(fill);
+          row.append(meta, track);
+          container.appendChild(row);
+        });
+      };
+
       const renderRank = () => {
         const st = (snap && snap.state) || {};
+        if (rankTab === 'uptime') {
+          renderUptimeList($('rank-apps'), st.runningAppsUptime || []);
+          return;
+        }
         renderAppsList($('rank-apps'), rankTab === '7d' ? (st.topApps7d || []) : (st.topApps30d || []));
       };
 
@@ -247,8 +296,16 @@
         try { const r = await call('clear_history'); showToast((r && r.message) || '已清空'); selectedDate = null; await refresh(); }
         catch (err) { showToast(err && err.message ? err.message : String(err)); }
       });
-      $('tab-7d').addEventListener('click', () => { rankTab = '7d'; $('tab-7d').setAttribute('aria-selected', 'true'); $('tab-30d').setAttribute('aria-selected', 'false'); renderRank(); });
-      $('tab-30d').addEventListener('click', () => { rankTab = '30d'; $('tab-7d').setAttribute('aria-selected', 'false'); $('tab-30d').setAttribute('aria-selected', 'true'); renderRank(); });
+      const setRankTab = (nextTab) => {
+        rankTab = nextTab;
+        $('tab-7d').setAttribute('aria-selected', nextTab === '7d' ? 'true' : 'false');
+        $('tab-30d').setAttribute('aria-selected', nextTab === '30d' ? 'true' : 'false');
+        $('tab-uptime').setAttribute('aria-selected', nextTab === 'uptime' ? 'true' : 'false');
+        renderRank();
+      };
+      $('tab-7d').addEventListener('click', () => setRankTab('7d'));
+      $('tab-30d').addEventListener('click', () => setRankTab('30d'));
+      $('tab-uptime').addEventListener('click', () => setRankTab('uptime'));
       window.addEventListener('edgedeck:config-changed', refresh);
       refresh();
     })();

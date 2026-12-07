@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>剪贴板历史 · EdgeDeck</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f6f8;
+      --surface: rgba(255, 255, 255, 0.94);
+      --subtle: rgba(15, 23, 42, 0.055);
+      --subtle-hover: rgba(15, 23, 42, 0.09);
+      --text: #181a1f;
+      --muted: #5d6472;
+      --line: rgba(15, 23, 42, 0.10);
+      --accent: #0071e3;
+      --accent-soft: rgba(0, 113, 227, 0.12);
+      --ok: #16a34a;
+      --ok-soft: rgba(22, 163, 74, 0.14);
+      --warn: #d97706;
+      --warn-soft: rgba(217, 119, 6, 0.14);
+      --danger: #dc2626;
+      --danger-soft: rgba(220, 38, 38, 0.13);
+      --code-bg: rgba(15, 23, 42, 0.045);
+      font: 13.5px/1.48 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1116;
+        --surface: rgba(24, 27, 34, 0.92);
+        --subtle: rgba(255, 255, 255, 0.065);
+        --subtle-hover: rgba(255, 255, 255, 0.11);
+        --text: #f3f5f8;
+        --muted: #969eae;
+        --line: rgba(255, 255, 255, 0.10);
+        --accent: #52a8ff;
+        --accent-soft: rgba(82, 168, 255, 0.16);
+        --ok: #34d399;
+        --ok-soft: rgba(52, 211, 153, 0.15);
+        --warn: #fbbf24;
+        --warn-soft: rgba(251, 191, 36, 0.16);
+        --danger: #f87171;
+        --danger-soft: rgba(248, 113, 113, 0.16);
+        --code-bg: rgba(255, 255, 255, 0.05);
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 20px 22px 28px; background: var(--bg); color: var(--text); }
+    main { max-width: 920px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    header {
+      display: flex; justify-content: space-between; align-items: flex-start;
+      gap: 12px; flex-wrap: wrap; padding-bottom: 12px; border-bottom: 1px solid var(--line);
+    }
+    .title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
+    .sub { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
+    .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 600;
+      background: var(--subtle); color: var(--muted);
+    }
+    .pill[data-tone="ok"] { background: var(--ok-soft); color: var(--ok); }
+    .pill[data-tone="accent"] { background: var(--accent-soft); color: var(--accent); }
+    .pill[data-tone="warn"] { background: var(--warn-soft); color: var(--warn); }
+    .btn {
+      appearance: none; border: 1px solid transparent; border-radius: 9px;
+      padding: 6px 11px; font: inherit; font-size: 12px; font-weight: 560;
+      cursor: pointer; background: var(--subtle); color: var(--text);
+      transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+    .btn:hover { background: var(--accent-soft); color: var(--accent); }
+    .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .btn.primary { background: var(--accent-soft); color: var(--accent); }
+    .btn.primary:hover { background: var(--accent); color: #ffffff; }
+    .btn.pinned { background: var(--warn-soft); color: var(--warn); }
+    .btn.danger:hover { background: var(--danger-soft); color: var(--danger); }
+    .btn.danger.armed { background: var(--danger); color: #ffffff; }
+    .toolbar {
+      display: flex; flex-direction: column; gap: 10px;
+      background: var(--surface); border: 1px solid var(--line);
+      border-radius: 14px; padding: 12px 14px;
+    }
+    .search-row { display: flex; gap: 8px; align-items: center; }
+    .search-input {
+      flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 10px;
+      padding: 8px 12px; font: inherit; font-size: 13px;
+      background: var(--bg); color: var(--text);
+    }
+    .search-input:focus { outline: none; border-color: var(--accent); }
+    .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .tab-btn {
+      appearance: none; border: 1px solid transparent; border-radius: 8px;
+      padding: 5px 10px; font: inherit; font-size: 12px; font-weight: 560;
+      cursor: pointer; background: var(--subtle); color: var(--muted);
+    }
+    .tab-btn:hover { background: var(--subtle-hover); color: var(--text); }
+    .tab-btn[aria-selected="true"] {
+      background: var(--accent-soft); color: var(--accent); border-color: var(--accent-soft);
+    }
+    .toast {
+      padding: 9px 12px; border-radius: 10px; font-size: 12.5px;
+      background: var(--accent-soft); color: var(--accent);
+    }
+    .list { display: flex; flex-direction: column; gap: 10px; }
+    .entry {
+      background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+      padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;
+    }
+    .entry.is-pinned { border-color: var(--warn-soft); }
+    .entry-head {
+      display: flex; justify-content: space-between; align-items: center;
+      gap: 10px; flex-wrap: wrap;
+    }
+    .entry-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
+    .entry-actions { display: flex; gap: 6px; align-items: center; }
+    .entry-body {
+      margin: 0; font-size: 13px; line-height: 1.5; color: var(--text);
+      white-space: pre-wrap; word-break: break-word;
+      max-height: 128px; overflow: auto;
+    }
+    .entry-body.mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px; padding: 8px 10px; border-radius: 9px; background: var(--code-bg);
+    }
+    .empty {
+      background: var(--surface); border: 1px dashed var(--line); border-radius: 14px;
+      padding: 28px 18px; text-align: center; color: var(--muted); font-size: 13px;
+    }
+    .footnote {
+      font-size: 11.5px; color: var(--muted); padding: 8px 2px 0;
+      border-top: 1px solid var(--line);
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <div class="title-row">
+          <h1>剪贴板历史</h1>
+          <span class="pill" data-tone="ok">纯本地 · 零轮询</span>
+          <span id="count-pill" class="pill">0 条</span>
+        </div>
+        <p id="summary" class="sub">事件驱动捕获文本、链接、代码与路径，支持搜索、置顶与一键回填剪贴板。</p>
+      </div>
+      <div class="actions">
+        <button id="btn-refresh" class="btn" type="button">刷新</button>
+        <button id="btn-clear-unpinned" class="btn danger" type="button">清空未置顶</button>
+        <button id="btn-clear-all" class="btn danger" type="button">清空全部</button>
+      </div>
+    </header>
+
+    <div id="toast" class="toast" hidden></div>
+
+    <section class="toolbar" aria-label="检索与分类筛选">
+      <div class="search-row">
+        <input id="search-input" class="search-input" type="search" placeholder="搜索剪贴板内容、来源应用或路径…" autocomplete="off">
+      </div>
+      <div id="tabs" class="tabs" role="tablist" aria-label="内容分类"></div>
+    </section>
+
+    <section id="entry-list" class="list" aria-live="polite"></section>
+
+    <footer class="footnote">
+      零后台轮询：在切换应用或展开侧边栏时自动捕获剪贴板变化，已自动过滤密码管理器隐私内容
+    </footer>
+  </main>
+
+  <script>
+    (() => {
+      const $ = (id) => document.getElementById(id);
+      const api = window.edgedeck || window.harvis || null;
+
+      const TABS = [
+        { key: 'all', label: '全部' },
+        { key: 'pinned', label: '置顶' },
+        { key: 'url', label: '链接' },
+        { key: 'code', label: '代码' },
+        { key: 'path', label: '路径' },
+        { key: 'text', label: '文本' },
+      ];
+
+      let state = { items: [], counts: {} };
+      let activeTab = 'all';
+      let query = '';
+      let confirmClearAll = false;
+      let toastTimer = null;
+
+      const showToast = (msg) => {
+        if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+        const el = $('toast');
+        el.hidden = !msg;
+        el.textContent = msg || '';
+        if (msg) {
+          toastTimer = setTimeout(() => { el.hidden = true; }, 2800);
+        }
+      };
+
+      const resetClearAllArm = () => {
+        confirmClearAll = false;
+        const btn = $('btn-clear-all');
+        btn.textContent = '清空全部';
+        btn.classList.remove('armed');
+      };
+
+      const renderTabs = () => {
+        const box = $('tabs');
+        box.textContent = '';
+        const counts = state.counts || {};
+        TABS.forEach((t) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'tab-btn';
+          btn.setAttribute('role', 'tab');
+          btn.setAttribute('aria-selected', activeTab === t.key ? 'true' : 'false');
+          const c = typeof counts[t.key] === 'number' ? counts[t.key] : 0;
+          btn.textContent = `${t.label} (${c})`;
+          btn.addEventListener('click', () => {
+            activeTab = t.key;
+            renderTabs();
+            renderList();
+          });
+          box.appendChild(btn);
+        });
+      };
+
+      const filteredItems = () => {
+        const q = query.trim().toLowerCase();
+        return (state.items || []).filter((item) => {
+          if (activeTab === 'pinned' && !item.isPinned) return false;
+          if (activeTab !== 'all' && activeTab !== 'pinned' && item.kind !== activeTab) return false;
+          if (!q) return true;
+          const haystack = [
+            item.preview || '',
+            item.content || '',
+            item.sourceApp || '',
+            item.kindLabel || '',
+          ].join(' ').toLowerCase();
+          return haystack.includes(q);
+        });
+      };
+
+      const renderList = () => {
+        const container = $('entry-list');
+        container.textContent = '';
+        const rows = filteredItems();
+        if (!rows.length) {
+          const empty = document.createElement('div');
+          empty.className = 'empty';
+          empty.textContent = (state.items || []).length
+            ? '当前筛选条件下没有匹配的剪贴板记录。'
+            : '暂无本地剪贴板历史。复制文本、链接、代码或路径并切换应用后即可在此查看。';
+          container.appendChild(empty);
+          return;
+        }
+
+        rows.forEach((item) => {
+          const card = document.createElement('article');
+          card.className = 'entry' + (item.isPinned ? ' is-pinned' : '');
+
+          const head = document.createElement('div');
+          head.className = 'entry-head';
+
+          const meta = document.createElement('div');
+          meta.className = 'entry-meta';
+
+          const kindPill = document.createElement('span');
+          kindPill.className = 'pill';
+          kindPill.dataset.tone = item.isPinned ? 'warn' : 'accent';
+          kindPill.textContent = item.isPinned ? `置顶 · ${item.kindLabel || item.kind}` : (item.kindLabel || item.kind);
+          meta.appendChild(kindPill);
+
+          if (item.sourceApp) {
+            const appSpan = document.createElement('span');
+            appSpan.textContent = item.sourceApp;
+            meta.appendChild(appSpan);
+          }
+          if (item.relativeTime) {
+            const timeSpan = document.createElement('span');
+            timeSpan.textContent = item.relativeTime;
+            meta.appendChild(timeSpan);
+          }
+
+          const actions = document.createElement('div');
+          actions.className = 'entry-actions';
+
+          const copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.className = 'btn primary';
+          copyBtn.textContent = '复制';
+          copyBtn.addEventListener('click', () => handleCopy(item.id));
+
+          const pinBtn = document.createElement('button');
+          pinBtn.type = 'button';
+          pinBtn.className = 'btn' + (item.isPinned ? ' pinned' : '');
+          pinBtn.textContent = item.isPinned ? '取消置顶' : '置顶';
+          pinBtn.addEventListener('click', () => handleTogglePin(item.id));
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn danger';
+          delBtn.textContent = '删除';
+          delBtn.addEventListener('click', () => handleDelete(item.id));
+
+          actions.append(copyBtn, pinBtn, delBtn);
+          head.append(meta, actions);
+
+          const body = document.createElement('pre');
+          body.className = 'entry-body' + ((item.kind === 'code' || item.kind === 'path' || item.kind === 'url') ? ' mono' : '');
+          body.textContent = item.content || item.preview || '';
+
+          card.append(head, body);
+          container.appendChild(card);
+        });
+      };
+
+      async function call(action, params) {
+        if (!api || typeof api.invoke !== 'function') {
+          throw new Error('请在 EdgeDeck 扩展工作台内打开以读取本地剪贴板历史。');
+        }
+        const res = await api.invoke(action, params || {});
+        return typeof res === 'string' ? JSON.parse(res) : res;
+      }
+
+      async function refresh(silent) {
+        resetClearAllArm();
+        try {
+          const snap = await call('workbench', {});
+          if (snap && snap.state) {
+            state = snap.state;
+            $('summary').textContent = snap.summary || '';
+            $('count-pill').textContent = `${(state.counts && state.counts.all) || 0} 条`;
+            renderTabs();
+            renderList();
+          }
+          if (!silent) showToast('');
+        } catch (err) {
+          showToast(err && err.message ? err.message : String(err));
+        }
+      }
+
+      async function handleCopy(id) {
+        try {
+          const res = await call('copy_item', { id });
+          showToast((res && res.message) || '已复制到剪贴板');
+        } catch (err) {
+          showToast(err && err.message ? err.message : String(err));
+        }
+      }
+
+      async function handleTogglePin(id) {
+        try {
+          const res = await call('toggle_pin', { id });
+          showToast((res && res.message) || '已更新置顶状态');
+          await refresh(true);
+        } catch (err) {
+          showToast(err && err.message ? err.message : String(err));
+        }
+      }
+
+      async function handleDelete(id) {
+        try {
+          const res = await call('delete_item', { id });
+          showToast((res && res.message) || '已删除条目');
+          await refresh(true);
+        } catch (err) {
+          showToast(err && err.message ? err.message : String(err));
+        }
+      }
+
+      $('btn-refresh').addEventListener('click', () => refresh(false));
+      $('btn-clear-unpinned').addEventListener('click', async () => {
+        resetClearAllArm();
+        try {
+          const res = await call('clear_unpinned', {});
+          showToast((res && res.message) || '已清空未置顶记录');
+          await refresh(true);
+        } catch (err) {
+          showToast(err && err.message ? err.message : String(err));
+        }
+      });
+
+      $('btn-clear-all').addEventListener('click', async () => {
+        if (!confirmClearAll) {
+          confirmClearAll = true;
+          const btn = $('btn-clear-all');
+          btn.textContent = '再次点击确认清空全部';
+          btn.classList.add('armed');
+          return;
+        }
+        resetClearAllArm();
+        try {
+          const res = await call('clear_all', {});
+          showToast((res && res.message) || '已清空全部记录');
+          await refresh(true);
+        } catch (err) {
+          showToast(err && err.message ? err.message : String(err));
+        }
+      });
+
+      $('search-input').addEventListener('input', (ev) => {
+        query = ev.target.value || '';
+        renderList();
+      });
+
+      window.addEventListener('edgedeck:config-changed', () => refresh(true));
+      refresh(false);
+    })();
+  </script>
+</body>
+</html>

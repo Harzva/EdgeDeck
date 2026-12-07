@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>GitHub 仓库雷达 · EdgeDeck</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg-light: #f5f6f8; --bg-dark: #0f1116;
+      --surface-light: rgba(255,255,255,.94); --surface-dark: rgba(24,27,34,.92);
+      --subtle-light: rgba(15,23,42,.05); --subtle-dark: rgba(255,255,255,.06);
+      --text-light: #181a1f; --text-dark: #f3f5f8;
+      --muted-light: #5d6472; --muted-dark: #969eae;
+      --line-light: rgba(15,23,42,.10); --line-dark: rgba(255,255,255,.10);
+      --accent-light: #0071e3; --accent-dark: #52a8ff;
+      --accent-soft-light: rgba(0,113,227,.12); --accent-soft-dark: rgba(82,168,255,.16);
+      --ok-light: #16a34a; --ok-dark: #34d399;
+      --ok-soft-light: rgba(22,163,74,.14); --ok-soft-dark: rgba(52,211,153,.15);
+      --warn-light: #b45309; --warn-dark: #fbbf24;
+      --warn-soft-light: rgba(180,83,9,.13); --warn-soft-dark: rgba(251,191,36,.16);
+
+      --bg: var(--bg-light); --surface: var(--surface-light); --subtle: var(--subtle-light);
+      --text: var(--text-light); --muted: var(--muted-light); --line: var(--line-light);
+      --accent: var(--accent-light); --accent-soft: var(--accent-soft-light);
+      --ok: var(--ok-light); --ok-soft: var(--ok-soft-light);
+      --warn: var(--warn-light); --warn-soft: var(--warn-soft-light);
+      font: 13.5px/1.48 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: var(--bg-dark); --surface: var(--surface-dark); --subtle: var(--subtle-dark);
+        --text: var(--text-dark); --muted: var(--muted-dark); --line: var(--line-dark);
+        --accent: var(--accent-dark); --accent-soft: var(--accent-soft-dark);
+        --ok: var(--ok-dark); --ok-soft: var(--ok-soft-dark);
+        --warn: var(--warn-dark); --warn-soft: var(--warn-soft-dark);
+      }
+    }
+    @supports (color: light-dark(white, black)) {
+      :root {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --surface: light-dark(var(--surface-light), var(--surface-dark));
+        --subtle: light-dark(var(--subtle-light), var(--subtle-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --line: light-dark(var(--line-light), var(--line-dark));
+        --accent: light-dark(var(--accent-light), var(--accent-dark));
+        --accent-soft: light-dark(var(--accent-soft-light), var(--accent-soft-dark));
+        --ok: light-dark(var(--ok-light), var(--ok-dark));
+        --ok-soft: light-dark(var(--ok-soft-light), var(--ok-soft-dark));
+        --warn: light-dark(var(--warn-light), var(--warn-dark));
+        --warn-soft: light-dark(var(--warn-soft-light), var(--warn-soft-dark));
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 20px 22px 28px; background: var(--bg); color: var(--text); }
+    main { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+    .title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
+    .sub { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
+    .pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--subtle); color: var(--muted); }
+    .pill[data-tone="ok"] { background: var(--ok-soft); color: var(--ok); }
+    .pill[data-tone="warn"] { background: var(--warn-soft); color: var(--warn); }
+    .pill[data-tone="accent"] { background: var(--accent-soft); color: var(--accent); }
+    .btn { appearance: none; border: 1px solid transparent; border-radius: 9px; padding: 6px 11px; font: inherit; font-size: 12px; font-weight: 560; cursor: pointer; background: var(--subtle); color: var(--text); transition: background .12s ease, color .12s ease; }
+    .btn:hover { background: var(--accent-soft); color: var(--accent); }
+    .btn.primary { background: var(--accent-soft); color: var(--accent); }
+    .btn.primary:hover { background: var(--accent); color: #fff; }
+    .btn:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px; }
+    .kpi { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 3px; }
+    .kpi .k { font-size: 11.5px; color: var(--muted); }
+    .kpi .v { font-size: 21px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+    .search { flex: 1 1 240px; min-width: 180px; border: 1px solid var(--line); border-radius: 10px; padding: 7px 11px; font: inherit; font-size: 13px; background: var(--surface); color: var(--text); }
+    .filters { display: inline-flex; gap: 4px; padding: 3px; border-radius: 10px; background: var(--subtle); }
+    .filter-btn { appearance: none; border: none; border-radius: 7px; padding: 5px 11px; font: inherit; font-size: 12px; font-weight: 560; cursor: pointer; background: transparent; color: var(--muted); }
+    .filter-btn[aria-selected="true"] { background: var(--surface); color: var(--text); }
+    .repo-list { display: flex; flex-direction: column; gap: 10px; }
+    .repo-card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 13px 15px; display: flex; flex-direction: column; gap: 8px; }
+    .repo-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+    .repo-ident { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .repo-name-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .repo-name { font-size: 14.5px; font-weight: 660; }
+    .repo-path { font-size: 11.5px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+    .repo-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .repo-meta { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+    .commit-msg { color: var(--text); opacity: .88; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 560px; }
+    .toast { padding: 9px 12px; border-radius: 10px; font-size: 12.5px; background: var(--accent-soft); color: var(--accent); }
+    .empty { background: var(--surface); border: 1px dashed var(--line); border-radius: 14px; padding: 26px 18px; text-align: center; color: var(--muted); font-size: 13px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <div class="title-row">
+          <h1>GitHub 仓库雷达</h1>
+          <span class="pill" data-tone="ok">纯本地 · 零 TCC</span>
+        </div>
+        <p id="summary" class="sub">扫描安全工程目录下的 Git 仓库分支、未提交变更与最近提交。</p>
+      </div>
+      <div>
+        <button id="btn-refresh" class="btn" type="button">刷新扫描</button>
+      </div>
+    </header>
+    <div id="toast" class="toast" hidden></div>
+    <section id="kpis" class="kpis"></section>
+    <section class="toolbar">
+      <input id="search-input" class="search" type="search" placeholder="搜索仓库名、分支、提交信息或 GitHub 路径…" autocomplete="off">
+      <div class="filters" role="tablist">
+        <button class="filter-btn" data-filter="all" aria-selected="true" type="button">全部</button>
+        <button class="filter-btn" data-filter="dirty" aria-selected="false" type="button">有变更</button>
+        <button class="filter-btn" data-filter="github" aria-selected="false" type="button">含 GitHub</button>
+      </div>
+    </section>
+    <section id="repo-list" class="repo-list"></section>
+  </main>
+  <script>
+    (() => {
+      const $ = (id) => document.getElementById(id);
+      const api = window.edgedeck || window.harvis || null;
+      let snap = null;
+      let currentFilter = 'all';
+      let searchQuery = '';
+
+      const showToast = (msg) => { const el = $('toast'); el.hidden = !msg; el.textContent = msg || ''; };
+
+      async function invoke(action, params = {}) {
+        if (!api || typeof api.invoke !== 'function') {
+          throw new Error('请在 EdgeDeck 扩展工作台内打开以扫描本地 Git 仓库。');
+        }
+        const raw = await api.invoke(action, params);
+        return typeof raw === 'string' ? JSON.parse(raw) : raw;
+      }
+
+      function makePill(text, tone) {
+        const span = document.createElement('span');
+        span.className = 'pill';
+        if (tone) span.dataset.tone = tone;
+        span.textContent = text;
+        return span;
+      }
+
+      function renderKpis(state) {
+        const box = $('kpis');
+        box.textContent = '';
+        const repos = state.repos || [];
+        const rows = [
+          { k: '已发现仓库', v: `${repos.length} 个` },
+          { k: '有未提交变更', v: `${state.dirtyCount || 0} 个` },
+          { k: '关联 GitHub', v: `${state.githubCount || 0} 个` },
+          { k: '扫描目录', v: `${(state.activeDirs || []).length} 个` },
+        ];
+        rows.forEach((item) => {
+          const card = document.createElement('div'); card.className = 'kpi';
+          const k = document.createElement('span'); k.className = 'k'; k.textContent = item.k;
+          const v = document.createElement('span'); v.className = 'v'; v.textContent = item.v;
+          card.append(k, v);
+          box.appendChild(card);
+        });
+      }
+
+      function renderList() {
+        const list = $('repo-list');
+        list.textContent = '';
+        const state = (snap && snap.state) || {};
+        const repos = state.repos || [];
+        const q = searchQuery.trim().toLowerCase();
+
+        const filtered = repos.filter((r) => {
+          if (currentFilter === 'dirty' && !r.isDirty) return false;
+          if (currentFilter === 'github' && !r.githubUrl) return false;
+          if (!q) return true;
+          const hay = [r.name, r.branch, r.displayPath, r.githubSlug, r.lastCommitSubject].join(' ').toLowerCase();
+          return hay.includes(q);
+        });
+
+        if (!filtered.length) {
+          const empty = document.createElement('div');
+          empty.className = 'empty';
+          empty.textContent = repos.length
+            ? '当前筛选条件下没有匹配的仓库。'
+            : '暂未在已配置目录中发现 Git 仓库（可在插件参数中调整 scanDirectories 与 maxDepth）。';
+          list.appendChild(empty);
+          return;
+        }
+
+        filtered.forEach((repo) => {
+          const card = document.createElement('article');
+          card.className = 'repo-card';
+
+          const top = document.createElement('div');
+          top.className = 'repo-top';
+
+          const ident = document.createElement('div');
+          ident.className = 'repo-ident';
+
+          const nameRow = document.createElement('div');
+          nameRow.className = 'repo-name-row';
+
+          const nameEl = document.createElement('span');
+          nameEl.className = 'repo-name';
+          nameEl.textContent = repo.name || '';
+          nameRow.appendChild(nameEl);
+
+          nameRow.appendChild(makePill(repo.branch || 'HEAD', 'accent'));
+          if (repo.ahead > 0) nameRow.appendChild(makePill(`↑${repo.ahead}`, 'accent'));
+          if (repo.behind > 0) nameRow.appendChild(makePill(`↓${repo.behind}`, 'warn'));
+          if (repo.isDirty) {
+            nameRow.appendChild(makePill(`${repo.dirtyCount} 变更`, 'warn'));
+          } else {
+            nameRow.appendChild(makePill('干净', 'ok'));
+          }
+
+          const pathEl = document.createElement('div');
+          pathEl.className = 'repo-path';
+          pathEl.textContent = repo.githubSlug
+            ? `${repo.githubSlug} · ${repo.displayPath}`
+            : (repo.displayPath || repo.path || '');
+
+          ident.append(nameRow, pathEl);
+
+          const actions = document.createElement('div');
+          actions.className = 'repo-actions';
+
+          if (repo.githubUrl) {
+            const btnGh = document.createElement('button');
+            btnGh.type = 'button';
+            btnGh.className = 'btn primary';
+            btnGh.textContent = 'GitHub ↗';
+            btnGh.addEventListener('click', () => runAction('open_github', { url: repo.githubUrl }));
+            actions.appendChild(btnGh);
+          }
+
+          const btnFinder = document.createElement('button');
+          btnFinder.type = 'button';
+          btnFinder.className = 'btn';
+          btnFinder.textContent = '访达';
+          btnFinder.addEventListener('click', () => runAction('open_finder', { path: repo.path }));
+          actions.appendChild(btnFinder);
+
+          const btnTerm = document.createElement('button');
+          btnTerm.type = 'button';
+          btnTerm.className = 'btn';
+          btnTerm.textContent = '终端';
+          btnTerm.addEventListener('click', () => runAction('open_terminal', { path: repo.path }));
+          actions.appendChild(btnTerm);
+
+          top.append(ident, actions);
+
+          const meta = document.createElement('div');
+          meta.className = 'repo-meta';
+          const msg = document.createElement('span');
+          msg.className = 'commit-msg';
+          msg.textContent = repo.lastCommitSubject ? `最近提交：${repo.lastCommitSubject}` : '暂无提交记录';
+          const rel = document.createElement('span');
+          rel.textContent = repo.lastCommitRelative || '';
+          meta.append(msg, rel);
+
+          card.append(top, meta);
+          list.appendChild(card);
+        });
+      }
+
+      async function runAction(action, params) {
+        try {
+          const res = await invoke(action, params);
+          showToast((res && (res.message || res.error)) || '操作已发送');
+        } catch (err) {
+          showToast(err && err.message ? err.message : String(err));
+        }
+      }
+
+      async function refresh() {
+        showToast('');
+        try {
+          const next = await invoke('workbench', {});
+          if (next && next.state) {
+            snap = next;
+            $('summary').textContent = next.summary || '';
+            renderKpis(next.state);
+            renderList();
+          }
+        } catch (err) {
+          showToast(err && err.message ? err.message : String(err));
+        }
+      }
+
+      $('btn-refresh').addEventListener('click', refresh);
+      $('search-input').addEventListener('input', (e) => {
+        searchQuery = e.target.value || '';
+        renderList();
+      });
+      document.querySelectorAll('.filter-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          currentFilter = btn.dataset.filter || 'all';
+          document.querySelectorAll('.filter-btn').forEach((b) => {
+            b.setAttribute('aria-selected', b === btn ? 'true' : 'false');
+          });
+          renderList();
+        });
+      });
+
+      window.addEventListener('edgedeck:config-changed', refresh);
+      refresh();
+    })();
+  </script>
+</body>
+</html>

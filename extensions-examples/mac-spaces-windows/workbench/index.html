@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>多屏与窗口速切 · EdgeDeck</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg-light: #f5f6f8; --bg-dark: #0f1116;
+      --surface-light: rgba(255,255,255,.94); --surface-dark: rgba(24,27,34,.92);
+      --subtle-light: rgba(15,23,42,.05); --subtle-dark: rgba(255,255,255,.06);
+      --text-light: #181a1f; --text-dark: #f3f5f8;
+      --muted-light: #5d6472; --muted-dark: #969eae;
+      --line-light: rgba(15,23,42,.10); --line-dark: rgba(255,255,255,.10);
+      --accent-light: #0071e3; --accent-dark: #52a8ff;
+      --accent-soft-light: rgba(0,113,227,.12); --accent-soft-dark: rgba(82,168,255,.16);
+      --ok-light: #16a34a; --ok-dark: #34d399;
+      --ok-soft-light: rgba(22,163,74,.14); --ok-soft-dark: rgba(52,211,153,.15);
+      --danger-light: #dc2626; --danger-dark: #f87171;
+      --danger-soft-light: rgba(220,38,38,.12); --danger-soft-dark: rgba(248,113,113,.16);
+
+      --bg: var(--bg-light); --surface: var(--surface-light); --subtle: var(--subtle-light);
+      --text: var(--text-light); --muted: var(--muted-light); --line: var(--line-light);
+      --accent: var(--accent-light); --accent-soft: var(--accent-soft-light);
+      --ok: var(--ok-light); --ok-soft: var(--ok-soft-light);
+      --danger: var(--danger-light); --danger-soft: var(--danger-soft-light);
+      font: 13.5px/1.48 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: var(--bg-dark); --surface: var(--surface-dark); --subtle: var(--subtle-dark);
+        --text: var(--text-dark); --muted: var(--muted-dark); --line: var(--line-dark);
+        --accent: var(--accent-dark); --accent-soft: var(--accent-soft-dark);
+        --ok: var(--ok-dark); --ok-soft: var(--ok-soft-dark);
+        --danger: var(--danger-dark); --danger-soft: var(--danger-soft-dark);
+      }
+    }
+    @supports (color: light-dark(white, black)) {
+      :root {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --surface: light-dark(var(--surface-light), var(--surface-dark));
+        --subtle: light-dark(var(--subtle-light), var(--subtle-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --line: light-dark(var(--line-light), var(--line-dark));
+        --accent: light-dark(var(--accent-light), var(--accent-dark));
+        --accent-soft: light-dark(var(--accent-soft-light), var(--accent-soft-dark));
+        --ok: light-dark(var(--ok-light), var(--ok-dark));
+        --ok-soft: light-dark(var(--ok-soft-light), var(--ok-soft-dark));
+        --danger: light-dark(var(--danger-light), var(--danger-dark));
+        --danger-soft: light-dark(var(--danger-soft-light), var(--danger-soft-dark));
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 20px 22px 28px; background: var(--bg); color: var(--text); }
+    main { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 15px; }
+    header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+    .title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
+    h2 { margin: 0; font-size: 14px; font-weight: 660; }
+    .sub { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
+    .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--subtle); color: var(--muted); }
+    .pill[data-tone="ok"] { background: var(--ok-soft); color: var(--ok); }
+    .pill[data-tone="accent"] { background: var(--accent-soft); color: var(--accent); }
+    .btn { appearance: none; border: none; border-radius: 9px; padding: 6px 12px; font: inherit; font-size: 12px; font-weight: 560; cursor: pointer; background: var(--subtle); color: var(--text); }
+    .btn:hover { background: var(--accent-soft); color: var(--accent); }
+    .btn.primary { background: var(--accent-soft); color: var(--accent); }
+    .btn.primary:hover { background: var(--accent); color: #fff; }
+    .btn.danger:hover { background: var(--danger-soft); color: var(--danger); }
+    .btn:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 15px; padding: 14px 16px; display: flex; flex-direction: column; gap: 11px; }
+    .panel-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .displays-grid { display: flex; flex-direction: column; gap: 10px; }
+    .display-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .display-label { font-size: 12.5px; font-weight: 600; min-width: 90px; color: var(--muted); }
+    .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+    .chip { padding: 4px 10px; border-radius: 8px; font-size: 12px; background: var(--subtle); color: var(--text); border: 1px solid transparent; }
+    .chip.current { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); font-weight: 620; }
+    .split { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; align-items: start; }
+    .input { border: 1px solid var(--line); border-radius: 9px; padding: 6px 10px; font: inherit; font-size: 12.5px; background: var(--bg); color: var(--text); width: 100%; }
+    .scene-form { display: flex; gap: 8px; align-items: center; }
+    .scene-list, .app-list { display: flex; flex-direction: column; gap: 7px; }
+    .scene-item, .app-item { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--subtle); }
+    .item-left { display: flex; align-items: center; gap: 9px; min-width: 0; }
+    .item-meta { display: flex; flex-direction: column; min-width: 0; }
+    .item-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .item-sub { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .item-actions { display: flex; gap: 6px; flex-shrink: 0; }
+    .toast { padding: 9px 12px; border-radius: 10px; font-size: 12.5px; background: var(--accent-soft); color: var(--accent); }
+    .empty { font-size: 12.5px; color: var(--muted); padding: 6px 2px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <div class="title-row">
+          <h1>多屏与窗口速切</h1>
+          <span class="pill" data-tone="ok">纯本地 · 零 TCC</span>
+        </div>
+        <p id="honest-notice" class="sub">零权限版：多桌面概览 + 应用速切 + 工作区场景（不申请屏幕录制权限）</p>
+      </div>
+      <div class="actions">
+        <button id="btn-mc" class="btn primary" type="button">打开调度中心 (Mission Control)</button>
+        <button id="btn-refresh" class="btn" type="button">刷新</button>
+      </div>
+    </header>
+    <div id="toast" class="toast" hidden></div>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>显示器与桌面空间概览</h2>
+        <span id="spaces-badge" class="pill">读取中…</span>
+      </div>
+      <div id="displays-grid" class="displays-grid"></div>
+    </section>
+
+    <section class="split">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>运行中应用速切</h2>
+          <span id="apps-count" class="pill">0 个</span>
+        </div>
+        <input id="app-search" class="input" type="search" placeholder="筛选运行中应用名称或 Bundle ID…" autocomplete="off">
+        <div id="app-list" class="app-list"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>工作区场景</h2>
+          <span id="selected-hint" class="pill">已选 0 个应用</span>
+        </div>
+        <p class="sub" style="margin-top:0">在左侧勾选多个常用应用，输入场景名称并保存，即可一键唤醒整组工作区。</p>
+        <div class="scene-form">
+          <input id="scene-name" class="input" type="text" maxlength="60" placeholder="例如：编码专注、会议沟通…" autocomplete="off">
+          <button id="btn-save-scene" class="btn primary" type="button" style="white-space:nowrap">保存场景</button>
+        </div>
+        <div id="scene-list" class="scene-list"></div>
+      </div>
+    </section>
+  </main>
+  <script>
+    (() => {
+      const $ = (id) => document.getElementById(id);
+      const api = window.edgedeck || window.harvis || null;
+      let state = null;
+      let searchText = '';
+      const selectedKeys = new Set();
+
+      const showToast = (msg) => { const el = $('toast'); el.hidden = !msg; el.textContent = msg || ''; };
+      const appKey = (a) => (a.bundleID || a.name || '').toLowerCase();
+
+      async function invoke(action, params = {}) {
+        if (!api || typeof api.invoke !== 'function') {
+          throw new Error('请在 EdgeDeck 扩展工作台内打开以管理桌面空间与应用速切。');
+        }
+        const raw = await api.invoke(action, params);
+        return typeof raw === 'string' ? JSON.parse(raw) : raw;
+      }
+
+      function updateSelectedHint() {
+        $('selected-hint').textContent = `已选 ${selectedKeys.size} 个应用`;
+      }
+
+      function renderDisplays() {
+        const box = $('displays-grid');
+        box.textContent = '';
+        const displays = (state && state.displays) || [];
+        const total = (state && state.totalSpaces) || 0;
+        $('spaces-badge').textContent = displays.length ? `${displays.length} 屏 · ${total} 个空间` : '降级模式';
+
+        if (!displays.length) {
+          const note = document.createElement('div');
+          note.className = 'empty';
+          note.textContent = (state && state.spacesNote) || '当前未读取到系统空间列表，可直接点击右上角「调度中心」或下方应用速切。';
+          box.appendChild(note);
+          return;
+        }
+
+        displays.forEach((disp) => {
+          const row = document.createElement('div');
+          row.className = 'display-row';
+          const lbl = document.createElement('span');
+          lbl.className = 'display-label';
+          lbl.textContent = disp.label || disp.displayId;
+
+          const chips = document.createElement('div');
+          chips.className = 'chips';
+          (disp.spaces || []).forEach((sp) => {
+            const chip = document.createElement('span');
+            chip.className = 'chip' + (sp.isCurrent ? ' current' : '');
+            chip.textContent = sp.isCurrent ? `${sp.label} · 当前` : sp.label;
+            chips.appendChild(chip);
+          });
+          row.append(lbl, chips);
+          box.appendChild(row);
+        });
+      }
+
+      function renderApps() {
+        const box = $('app-list');
+        box.textContent = '';
+        const apps = (state && state.apps) || [];
+        $('apps-count').textContent = `${apps.length} 个`;
+        const q = searchText.trim().toLowerCase();
+        const filtered = apps.filter((a) => !q || (a.name + ' ' + (a.bundleID || '')).toLowerCase().includes(q));
+
+        if (!filtered.length) {
+          const empty = document.createElement('div');
+          empty.className = 'empty';
+          empty.textContent = '没有匹配的运行中应用。';
+          box.appendChild(empty);
+          return;
+        }
+
+        filtered.forEach((app) => {
+          const key = appKey(app);
+          const row = document.createElement('div');
+          row.className = 'app-item';
+
+          const left = document.createElement('label');
+          left.className = 'item-left';
+          left.style.cursor = 'pointer';
+
+          const cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.checked = selectedKeys.has(key);
+          cb.addEventListener('change', () => {
+            if (cb.checked) selectedKeys.add(key);
+            else selectedKeys.delete(key);
+            updateSelectedHint();
+          });
+
+          const meta = document.createElement('div');
+          meta.className = 'item-meta';
+          const nameEl = document.createElement('span');
+          nameEl.className = 'item-name';
+          nameEl.textContent = app.isFront ? `${app.name} · 前台` : app.name;
+          const subEl = document.createElement('span');
+          subEl.className = 'item-sub';
+          subEl.textContent = app.bundleID || app.type || '';
+          meta.append(nameEl, subEl);
+          left.append(cb, meta);
+
+          const actions = document.createElement('div');
+          actions.className = 'item-actions';
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn';
+          btn.textContent = '切换';
+          btn.addEventListener('click', () => runAction('activate_app', { bundleID: app.bundleID, name: app.name }, false));
+          actions.appendChild(btn);
+
+          row.append(left, actions);
+          box.appendChild(row);
+        });
+      }
+
+      function renderScenes() {
+        const box = $('scene-list');
+        box.textContent = '';
+        const scenes = (state && state.scenes) || [];
+        if (!scenes.length) {
+          const empty = document.createElement('div');
+          empty.className = 'empty';
+          empty.textContent = '尚未保存任何工作区场景。勾选左侧应用并点击「保存场景」即可创建。';
+          box.appendChild(empty);
+          return;
+        }
+
+        scenes.forEach((scene) => {
+          const row = document.createElement('div');
+          row.className = 'scene-item';
+
+          const meta = document.createElement('div');
+          meta.className = 'item-meta';
+          const nameEl = document.createElement('span');
+          nameEl.className = 'item-name';
+          nameEl.textContent = scene.name;
+          const subEl = document.createElement('span');
+          subEl.className = 'item-sub';
+          subEl.textContent = (scene.apps || []).map((a) => a.name || a.bundleID).join(' · ');
+          meta.append(nameEl, subEl);
+
+          const actions = document.createElement('div');
+          actions.className = 'item-actions';
+          const btnRun = document.createElement('button');
+          btnRun.type = 'button';
+          btnRun.className = 'btn primary';
+          btnRun.textContent = '一键切换';
+          btnRun.addEventListener('click', () => runAction('activate_scene', { name: scene.name }, false));
+
+          const btnDel = document.createElement('button');
+          btnDel.type = 'button';
+          btnDel.className = 'btn danger';
+          btnDel.textContent = '删除';
+          btnDel.addEventListener('click', () => runAction('delete_scene', { name: scene.name }, true));
+
+          actions.append(btnRun, btnDel);
+          row.append(meta, actions);
+          box.appendChild(row);
+        });
+      }
+
+      async function runAction(action, params, shouldRefresh) {
+        try {
+          const res = await invoke(action, params);
+          showToast((res && (res.message || res.error)) || '操作已完成');
+          if (shouldRefresh) await refresh();
+        } catch (err) {
+          showToast(err && err.message ? err.message : String(err));
+        }
+      }
+
+      async function refresh() {
+        showToast('');
+        try {
+          const next = await invoke('workbench', {});
+          if (next && next.state) {
+            state = next.state;
+            if (state.honestNotice) $('honest-notice').textContent = state.honestNotice;
+            renderDisplays();
+            renderApps();
+            renderScenes();
+            updateSelectedHint();
+          }
+        } catch (err) {
+          showToast(err && err.message ? err.message : String(err));
+        }
+      }
+
+      $('btn-refresh').addEventListener('click', refresh);
+      $('btn-mc').addEventListener('click', () => runAction('mission_control', {}, false));
+      $('app-search').addEventListener('input', (e) => { searchText = e.target.value || ''; renderApps(); });
+      $('btn-save-scene').addEventListener('click', async () => {
+        const name = ($('scene-name').value || '').trim();
+        if (!name) { showToast('请先输入场景名称'); return; }
+        const apps = ((state && state.apps) || []).filter((a) => selectedKeys.has(appKey(a)))
+          .map((a) => ({ bundleID: a.bundleID, name: a.name }));
+        if (!apps.length) { showToast('请至少勾选 1 个左侧运行中应用'); return; }
+        await runAction('save_scene', { name, apps }, true);
+        $('scene-name').value = '';
+      });
+
+      window.addEventListener('edgedeck:config-changed', refresh);
+      refresh();
+    })();
+  </script>
+</body>
+</html>

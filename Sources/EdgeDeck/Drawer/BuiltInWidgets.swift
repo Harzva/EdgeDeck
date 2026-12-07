@@ -1520,7 +1520,7 @@ public struct ExtensionCardItemView: View {
 
                 if let rows = snapshot?.items, !rows.isEmpty {
                     VStack(alignment: .leading, spacing: 3) {
-                        ForEach(Array(rows.prefix(compact ? 2 : 3))) { row in
+                        ForEach(Array(rows.prefix(Self.visibleRowLimit(for: rows, compact: compact)))) { row in
                             extensionRowView(row)
                         }
                     }
@@ -1578,8 +1578,135 @@ public struct ExtensionCardItemView: View {
             .map { $0 }
     }
 
+    /// Structured rows (provider headers / indented accounts / inline buttons) get a larger budget
+    /// so a grouped multi-account list is not truncated mid-group.
+    private static func visibleRowLimit(for rows: [EdgeExtensionCardRow], compact: Bool) -> Int {
+        let structured = rows.contains { $0.kind == "header" || $0.indented == true || ($0.buttons?.isEmpty == false) }
+        if structured {
+            return compact ? 4 : 8
+        }
+        return compact ? 2 : 3
+    }
+
     @ViewBuilder
     private func extensionRowView(_ row: EdgeExtensionCardRow) -> some View {
+        if row.kind == "header" {
+            extensionHeaderRowView(row)
+        } else if row.indented == true {
+            HStack(spacing: 6) {
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(EdgeChromePalette.accent(for: colorScheme).opacity(0.45))
+                    .frame(width: 2)
+                extensionStandardRowView(row)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, 14)
+        } else {
+            extensionStandardRowView(row)
+        }
+    }
+
+    private func extensionHeaderRowView(_ row: EdgeExtensionCardRow) -> some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(EdgeChromePalette.accent(for: colorScheme))
+                .frame(width: 5, height: 5)
+            Text(row.label)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(EdgeChromePalette.primaryText(for: colorScheme))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if let detail = row.detail, !detail.isEmpty {
+                Text(detail)
+                    .font(.system(size: 10))
+                    .monospacedDigit()
+                    .foregroundStyle(EdgeChromePalette.tertiaryText(for: colorScheme))
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.top, 4)
+        .padding(.bottom, 1)
+    }
+
+    private func rowInlineButton(_ btn: EdgeExtensionCardRowButton) -> some View {
+        let tint = EdgeChromePalette.accent(for: colorScheme)
+        return Button {
+            onInvoke(btn.action, btn.params ?? [:])
+        } label: {
+            Text(btn.label)
+                .font(.system(size: 9.5, weight: .semibold))
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(tint)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(
+                    Capsule().fill(tint.opacity(colorScheme == .dark ? 0.18 : 0.12))
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .opacity(btn.enabled ? 1 : 0.38)
+        .disabled(!btn.enabled || item.isRunningAction)
+        .help(btn.enabled ? btn.label : "\(btn.label)（未安装）")
+    }
+
+    @ViewBuilder
+    private func extensionStandardRowView(_ row: EdgeExtensionCardRow) -> some View {
+        if let buttons = row.buttons, !buttons.isEmpty {
+            let labelArea = HStack(spacing: 6) {
+                Circle()
+                    .fill(EdgeChromePalette.toneColor(row.tone, for: colorScheme))
+                    .frame(width: 5, height: 5)
+                Text(row.label)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(EdgeChromePalette.primaryText(for: colorScheme))
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                if let detail = row.detail, !detail.isEmpty {
+                    Text(detail)
+                        .font(.system(size: 10))
+                        .foregroundStyle(EdgeChromePalette.tertiaryText(for: colorScheme))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 2)
+            }
+            .contentShape(Rectangle())
+
+            HStack(spacing: 4) {
+                if let actionID = row.action, !actionID.isEmpty {
+                    Button {
+                        onInvoke(actionID, row.params ?? [:])
+                    } label: {
+                        labelArea
+                    }
+                    .buttonStyle(.plain)
+                    .help(row.detail ?? row.label)
+                } else {
+                    labelArea
+                }
+                HStack(spacing: 3) {
+                    ForEach(buttons) { btn in
+                        rowInlineButton(btn)
+                    }
+                }
+                .fixedSize()
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(EdgeChromePalette.subtleSurface(for: colorScheme).opacity(0.45))
+            )
+        } else {
+            extensionPlainRowView(row)
+        }
+    }
+
+    @ViewBuilder
+    private func extensionPlainRowView(_ row: EdgeExtensionCardRow) -> some View {
         let rowContent = HStack(spacing: 6) {
             Circle()
                 .fill(EdgeChromePalette.toneColor(row.tone, for: colorScheme))

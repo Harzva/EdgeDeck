@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>多 Home 账号与启动器 · EdgeDeck</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f5f7; --surface: rgba(255,255,255,.92); --subtle: rgba(15,23,42,.05);
+      --text: #1d1d1f; --muted: #5c606a; --line: rgba(29,29,31,.12);
+      --accent: #0071e3; --accent-soft: rgba(0,113,227,.12);
+      --ok: #1c7f45; --ok-soft: rgba(28,127,69,.12);
+      font: 13.5px/1.48 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #13151a; --surface: rgba(31,35,42,.9); --subtle: rgba(255,255,255,.06);
+        --text: #f2f4f8; --muted: #9aa2b1; --line: rgba(255,255,255,.14);
+        --accent: #52a8ff; --accent-soft: rgba(82,168,255,.16);
+        --ok: #34d399; --ok-soft: rgba(52,211,153,.15);
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 18px 20px 26px; background: var(--bg); color: var(--text); }
+    main { max-width: 900px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+    h1 { margin: 0; font-size: 18px; font-weight: 650; }
+    .title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .sub { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
+    .pill { display: inline-flex; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--subtle); color: var(--muted); white-space: nowrap; }
+    .pill[data-tone="ok"] { background: var(--ok-soft); color: var(--ok); }
+    .pill[data-tone="accent"] { background: var(--accent-soft); color: var(--accent); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+    .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
+    .card .k { font-size: 11.5px; color: var(--muted); }
+    .card .v { font-size: 20px; font-weight: 680; font-variant-numeric: tabular-nums; }
+    .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .search { min-block-size: 30px; min-inline-size: 220px; padding: 5px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font: inherit; font-size: 12.5px; }
+    .btn { appearance: none; border: none; border-radius: 999px; padding: 4px 12px; min-block-size: 26px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; background: var(--subtle); color: var(--text); white-space: nowrap; }
+    .btn:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); }
+    .btn:disabled { opacity: .4; cursor: not-allowed; }
+    .btn.icon { border-radius: 8px; padding: 4px 8px; font-weight: 500; }
+    :is(.btn, .search):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .list { display: flex; flex-direction: column; gap: 10px; }
+    .group { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 8px 14px; }
+    .group-title { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-weight: 650; font-size: 13.5px; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 0; }
+    .row + .row { border-top: 1px solid var(--line); }
+    .row.indented { margin-left: 18px; border-left: 2px solid var(--line); padding-left: 12px; border-top: none; }
+    .info { min-width: 0; display: flex; flex-direction: column; }
+    .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .btns { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .empty { padding: 22px; text-align: center; color: var(--muted); }
+    .toast { padding: 9px 12px; border-radius: 10px; font-size: 12.5px; background: var(--accent-soft); color: var(--accent); }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <div class="title-row"><h1>多 Home 账号与启动器</h1><span class="pill" data-tone="accent">零 TCC</span></div>
+        <p id="summary" class="sub">按智能体聚合默认与隔离 Home 账号，一键拉起 CLI 与桌面 App</p>
+      </div>
+      <button id="btn-refresh" class="btn" type="button">刷新</button>
+    </header>
+    <div id="toast" class="toast" role="status" hidden></div>
+    <section id="kpis" class="grid" aria-label="概览"></section>
+    <div class="toolbar">
+      <input id="search" class="search" type="search" placeholder="搜索智能体 / 账号 / 路径" aria-label="搜索">
+    </div>
+    <section id="list" class="list" aria-label="智能体账号"></section>
+    <div id="empty" class="empty" hidden>没有匹配的智能体或账号</div>
+  </main>
+  <script>
+    (() => {
+      const $ = (id) => document.getElementById(id);
+      const api = window.edgedeck || window.harvis || null;
+      let groups = [];
+
+      const showToast = (msg) => { const el = $('toast'); el.hidden = !msg; el.textContent = msg ? String(msg) : ''; };
+
+      async function call(action, params) {
+        if (!api || typeof api.invoke !== 'function') throw new Error('请在 EdgeDeck 扩展工作台内打开以获取实时数据。');
+        const res = await api.invoke(action, params || {});
+        return typeof res === 'string' ? JSON.parse(res) : res;
+      }
+
+      async function run(action, params) {
+        showToast('');
+        try { const r = await call(action, params); showToast(r && (r.message || r.error)); }
+        catch (err) { showToast(err && err.message ? err.message : String(err)); }
+      }
+
+      function el(tag, cls, text) {
+        const e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text != null) e.textContent = text;
+        return e;
+      }
+
+      function renderKpis(snap) {
+        const box = $('kpis'); box.textContent = '';
+        (snap.metrics || []).forEach((m) => {
+          const c = el('div', 'card');
+          c.append(el('span', 'k', m.label), el('span', 'v', m.value));
+          box.appendChild(c);
+        });
+      }
+
+      function accountRow(group, acct, indented) {
+        const row = el('div', indented ? 'row indented' : 'row');
+        const info = el('div', 'info');
+        info.append(el('span', 'name', indented ? acct.name : group.name), el('span', 'path', acct.homeShort));
+        info.title = acct.home;
+        const btns = el('div', 'btns');
+        (acct.buttons || []).forEach((b) => {
+          const btn = el('button', 'btn', b.label);
+          btn.type = 'button';
+          btn.disabled = !b.enabled;
+          btn.title = b.enabled ? b.label : `${b.label} 未安装`;
+          btn.addEventListener('click', () => run(b.action, b.params));
+          btns.appendChild(btn);
+        });
+        const open = el('button', 'btn icon', '打开 Home');
+        open.type = 'button';
+        open.title = '在访达中打开 Home';
+        open.addEventListener('click', () => run('open_home', { home: acct.home }));
+        btns.appendChild(open);
+        row.append(info, btns);
+        return row;
+      }
+
+      function render() {
+        const q = $('search').value.trim().toLowerCase();
+        const list = $('list'); list.textContent = '';
+        let shown = 0;
+        groups.forEach((g) => {
+          const accts = (g.accounts || []).filter((a) => !q || `${g.name} ${a.name} ${a.homeShort}`.toLowerCase().includes(q));
+          if (!accts.length) return;
+          shown += 1;
+          const box = el('div', 'group');
+          if (g.indented) {
+            const title = el('div', 'group-title', g.name);
+            title.appendChild(el('span', 'pill', `${g.accountCount} 个账号`));
+            box.appendChild(title);
+            accts.forEach((a) => box.appendChild(accountRow(g, a, true)));
+          } else {
+            accts.forEach((a) => box.appendChild(accountRow(g, a, false)));
+          }
+          list.appendChild(box);
+        });
+        $('empty').hidden = shown > 0;
+      }
+
+      async function refresh() {
+        showToast('');
+        try {
+          const snap = await call('workbench');
+          if (!snap || typeof snap !== 'object') return;
+          groups = (snap.state && snap.state.groups) || [];
+          $('summary').textContent = snap.summary || '';
+          renderKpis(snap);
+          render();
+        } catch (err) { showToast(err && err.message ? err.message : String(err)); }
+      }
+
+      $('btn-refresh').addEventListener('click', refresh);
+      $('search').addEventListener('input', render);
+      window.addEventListener('edgedeck:config-changed', refresh);
+      refresh();
+    })();
+  </script>
+</body>
+</html>

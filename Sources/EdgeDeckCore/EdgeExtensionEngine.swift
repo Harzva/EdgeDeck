@@ -758,6 +758,49 @@ public struct EdgeExtensionCardMetric: Codable, Equatable, Sendable {
     }
 }
 
+/// Compact inline trailing button rendered on the right side of an extension card row.
+public struct EdgeExtensionCardRowButton: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let label: String
+    public let kind: String?
+    public let action: String
+    public let params: [String: String]?
+    public let enabled: Bool
+
+    public init(
+        id: String? = nil,
+        label: String,
+        kind: String? = nil,
+        action: String,
+        params: [String: String]? = nil,
+        enabled: Bool = true
+    ) {
+        self.id = (id?.isEmpty == false ? id! : "\(action)|\(label)")
+        self.label = label
+        self.kind = kind
+        self.action = action
+        self.params = params
+        self.enabled = enabled
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, label, kind, action, params, enabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let label = try values.decode(String.self, forKey: .label)
+        let action = try values.decode(String.self, forKey: .action)
+        let explicitID = try values.decodeIfPresent(String.self, forKey: .id)
+        self.id = (explicitID?.isEmpty == false ? explicitID! : "\(action)|\(label)")
+        self.label = label
+        self.kind = try values.decodeIfPresent(String.self, forKey: .kind)
+        self.action = action
+        self.params = try values.decodeIfPresent([String: String].self, forKey: .params)
+        self.enabled = try values.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    }
+}
+
 public struct EdgeExtensionCardRow: Codable, Equatable, Sendable, Identifiable {
     public let id: String
     public let label: String
@@ -765,6 +808,12 @@ public struct EdgeExtensionCardRow: Codable, Equatable, Sendable, Identifiable {
     public let tone: String?
     public let action: String?
     public let params: [String: String]?
+    /// Optional row kind (for example `"header"` for a provider group header).
+    public let kind: String?
+    /// When `true`, the row renders indented under the preceding header row.
+    public let indented: Bool?
+    /// Optional compact inline trailing buttons.
+    public let buttons: [EdgeExtensionCardRowButton]?
 
     public init(
         id: String? = nil,
@@ -772,7 +821,10 @@ public struct EdgeExtensionCardRow: Codable, Equatable, Sendable, Identifiable {
         detail: String? = nil,
         tone: String? = nil,
         action: String? = nil,
-        params: [String: String]? = nil
+        params: [String: String]? = nil,
+        kind: String? = nil,
+        indented: Bool? = nil,
+        buttons: [EdgeExtensionCardRowButton]? = nil
     ) {
         self.id = (id?.isEmpty == false ? id! : "\(label)|\(detail ?? "")")
         self.label = label
@@ -780,10 +832,13 @@ public struct EdgeExtensionCardRow: Codable, Equatable, Sendable, Identifiable {
         self.tone = tone
         self.action = action
         self.params = params
+        self.kind = kind
+        self.indented = indented
+        self.buttons = buttons
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, label, detail, tone, action, params
+        case id, label, detail, tone, action, params, kind, indented, buttons
     }
 
     public init(from decoder: Decoder) throws {
@@ -797,6 +852,9 @@ public struct EdgeExtensionCardRow: Codable, Equatable, Sendable, Identifiable {
         self.tone = try values.decodeIfPresent(String.self, forKey: .tone)
         self.action = try values.decodeIfPresent(String.self, forKey: .action)
         self.params = try values.decodeIfPresent([String: String].self, forKey: .params)
+        self.kind = try values.decodeIfPresent(String.self, forKey: .kind)
+        self.indented = try values.decodeIfPresent(Bool.self, forKey: .indented)
+        self.buttons = try values.decodeIfPresent([EdgeExtensionCardRowButton].self, forKey: .buttons)
     }
 }
 

@@ -537,7 +537,12 @@ public struct EdgeWorkspaceDockView: View {
                 Text(Image(systemName: sideConfig.pinned ? "pin.fill" : "pin"))
             }
             .buttonStyle(EdgeIconButtonStyle(isActive: sideConfig.pinned, size: 24))
-            .help(sideConfig.pinned ? "取消固定\(side.displayName)甲板" : "固定\(side.displayName)甲板（鼠标移开不自动收起）")
+            .help((sideConfig.pinned ? "取消固定\(side.displayName)甲板" : "固定\(side.displayName)甲板（鼠标移开不自动收起）") + "\n" + EdgePinBehaviorContextMenu.helpSuffix)
+            .edgePinBehaviorContextMenu(preferences: preferences) {
+                if !preferences.config(for: side).pinned {
+                    preferences.setSidePinned(side, pinned: true)
+                }
+            }
 
             Button(action: onClose) {
                 Text(Image(systemName: "xmark"))

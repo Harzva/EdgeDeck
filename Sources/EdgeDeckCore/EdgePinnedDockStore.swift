@@ -752,6 +752,276 @@ public struct EdgePinInputResolver: Sendable {
     }
 }
 
+/// Extracted web link and derived title from mixed share text (WeChat articles, WeChat Channels, or general "title + URL").
+public struct EdgeExtractedWebLink: Equatable, Sendable {
+    public let urlString: String
+    public let title: String?
+    public let isWeChatArticle: Bool
+    public let isWeChatChannel: Bool
+
+    public init(
+        urlString: String,
+        title: String?,
+        isWeChatArticle: Bool = false,
+        isWeChatChannel: Bool = false
+    ) {
+        self.urlString = urlString
+        self.title = title
+        self.isWeChatArticle = isWeChatArticle
+        self.isWeChatChannel = isWeChatChannel
+    }
+}
+
+/// Pure, deterministic extractor for WeChat article / WeChat Channels share text and general mixed `"Title\nhttps://..."` strings.
+public enum EdgeWeChatLinkExtractor {
+    public static let trackingQueryKeys: Set<String> = [
+        "chksm",
+        "scene",
+        "mpshare",
+        "srcid",
+        "sharer_shareinfo",
+        "sharer_shareinfo_first",
+        "from",
+        "isappinstalled",
+    ]
+
+    public static let trailingCJKPunctuation: Set<Character> = Set("。，、；：！？）】》」』")
+
+    private static let trailingStripCharacters: Set<Character> = Set("。，、；：！？）】》」』”’")
+
+    private static let enclosingPairs: [(Character, Character)] = [
+        ("【", "】"),
+        ("「", "」"),
+        ("『", "』"),
+        ("《", "》"),
+        ("“", "”"),
+        ("‘", "’"),
+        ("\"", "\""),
+        ("'", "'"),
+    ]
+
+    private static let separatorTrimSet = CharacterSet(charactersIn: ":：-—–|·•。，、；！？")
+
+    private static let urlRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"https?://[^\s"'<>]+"#,
+        options: [.caseInsensitive]
+    )
+
+    public static func isWeChatArticleHost(_ host: String) -> Bool {
+        let lower = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower == "mp.weixin.qq.com" || lower.hasSuffix(".mp.weixin.qq.com")
+    }
+
+    public static func isWeChatChannelHost(_ host: String) -> Bool {
+        let lower = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower == "channels.weixin.qq.com" || lower.hasSuffix(".channels.weixin.qq.com")
+    }
+
+    public static func isWeChatHost(_ host: String) -> Bool {
+        isWeChatArticleHost(host) || isWeChatChannelHost(host)
+    }
+
+    public static func fallbackTitle(for url: URL) -> String? {
+        guard let host = url.host else { return nil }
+        if isWeChatArticleHost(host) {
+            return "微信文章"
+        }
+        if isWeChatChannelHost(host) {
+            return "微信视频号"
+        }
+        return nil
+    }
+
+    /// Strips trailing CJK punctuation, `#rd` fragment, and WeChat share tracking query keys
+    /// while preserving canonical article parameters (`__biz`, `mid`, `idx`, `sn`, etc.).
+    public static func cleanURLString(_ rawURLString: String) -> String? {
+        let candidate = stripTrailingNoise(from: rawURLString.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !candidate.isEmpty,
+              var components = URLComponents(string: candidate),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = components.host,
+              !host.isEmpty else {
+            return nil
+        }
+
+        if let fragment = components.fragment,
+           fragment.isEmpty || fragment.lowercased() == "rd" {
+            components.fragment = nil
+        }
+
+        if let encodedItems = components.percentEncodedQueryItems {
+            let filtered = encodedItems.filter { item in
+                let decodedName = (item.name.removingPercentEncoding ?? item.name).lowercased()
+                return !trackingQueryKeys.contains(decodedName)
+            }
+            components.percentEncodedQueryItems = filtered.isEmpty ? nil : filtered
+        }
+
+        return components.url?.absoluteString
+    }
+
+    /// Extracts the first `http(s)` URL and derives a clean title from mixed share text.
+    public static func extract(from rawText: String) -> EdgeExtractedWebLink? {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let regex = urlRegex else { return nil }
+
+        let nsText = trimmed as NSString
+        let fullRange = NSRange(location: 0, length: nsText.length)
+        guard let match = regex.firstMatch(in: trimmed, options: [], range: fullRange),
+              let swiftRange = Range(match.range, in: trimmed) else {
+            return nil
+        }
+
+        let matchedSlice = String(trimmed[swiftRange])
+        let tokenEndInMatch = firstCJKBoundaryIndex(in: matchedSlice) ?? matchedSlice.endIndex
+        let rawToken = String(matchedSlice[..<tokenEndInMatch])
+        let cleanedRawToken = stripTrailingNoise(from: rawToken)
+
+        guard let cleanedURLString = cleanURLString(cleanedRawToken),
+              let parsedURL = URL(string: cleanedURLString) else {
+            return nil
+        }
+
+        let consumedCount = matchedSlice.distance(from: matchedSlice.startIndex, to: tokenEndInMatch)
+        let afterURLStart = trimmed.index(swiftRange.lowerBound, offsetBy: consumedCount)
+        let beforeURLText = String(trimmed[..<swiftRange.lowerBound])
+        let afterURLText = String(trimmed[afterURLStart...])
+
+        let derivedTitle = extractTitleLine(from: beforeURLText)
+            ?? extractTitleLine(from: afterURLText)
+            ?? fallbackTitle(for: parsedURL)
+
+        let host = parsedURL.host ?? ""
+        return EdgeExtractedWebLink(
+            urlString: cleanedURLString,
+            title: derivedTitle,
+            isWeChatArticle: isWeChatArticleHost(host),
+            isWeChatChannel: isWeChatChannelHost(host)
+        )
+    }
+
+    private static func firstCJKBoundaryIndex(in text: String) -> String.Index? {
+        text.firstIndex(where: { trailingCJKPunctuation.contains($0) })
+    }
+
+    private static func stripTrailingNoise(from raw: String) -> String {
+        var result = raw
+        while let last = result.last {
+            if trailingStripCharacters.contains(last) {
+                result.removeLast()
+                continue
+            }
+            if last == ")" {
+                let opens = result.filter { $0 == "(" }.count
+                let closes = result.filter { $0 == ")" }.count
+                if closes > opens {
+                    result.removeLast()
+                    continue
+                }
+            }
+            if last == "]" {
+                let opens = result.filter { $0 == "[" }.count
+                let closes = result.filter { $0 == "]" }.count
+                if closes > opens {
+                    result.removeLast()
+                    continue
+                }
+            }
+            if last == "," || last == ";" {
+                result.removeLast()
+                continue
+            }
+            break
+        }
+        return result
+    }
+
+    private static func extractTitleLine(from segment: String) -> String? {
+        let lines = segment.split(whereSeparator: \.isNewline)
+        for line in lines {
+            if let cleaned = cleanDerivedTitle(String(line)) {
+                return cleaned
+            }
+        }
+        return nil
+    }
+
+    private static func cleanDerivedTitle(_ raw: String) -> String? {
+        let collapsed = raw
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: separatorTrimSet)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var current = stripEnclosingPairs(from: collapsed)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: separatorTrimSet)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        current = stripEnclosingPairs(from: current)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Filter out non-printable control characters so EdgePinInputResolver accepts the title cleanly.
+        let sanitizedScalars = current.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+        let sanitized = String(String.UnicodeScalarView(sanitizedScalars))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !sanitized.isEmpty,
+              sanitized.unicodeScalars.contains(where: {
+                  !CharacterSet.punctuationCharacters.contains($0)
+                      && !CharacterSet.whitespacesAndNewlines.contains($0)
+              }) else {
+            return nil
+        }
+        return String(sanitized.prefix(80))
+    }
+
+    private static func stripEnclosingPairs(from input: String) -> String {
+        var value = input
+        var didStrip = true
+        while didStrip {
+            didStrip = false
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.count >= 2, let first = trimmed.first, let last = trimmed.last else {
+                break
+            }
+            for (open, close) in enclosingPairs where first == open && last == close {
+                if isEnclosingPair(trimmed, open: open, close: close) {
+                    value = String(trimmed.dropFirst().dropLast())
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    didStrip = true
+                    break
+                }
+            }
+        }
+        return value
+    }
+
+    private static func isEnclosingPair(_ text: String, open: Character, close: Character) -> Bool {
+        guard text.count >= 2, text.first == open, text.last == close else { return false }
+        if open == close {
+            // Ensure no inner matching quote splits the string into two separate quoted phrases.
+            let interior = text.dropFirst().dropLast()
+            return !interior.contains(open)
+        }
+        var depth = 0
+        for (idx, ch) in text.enumerated() {
+            if ch == open {
+                depth += 1
+            } else if ch == close {
+                depth -= 1
+                if depth == 0 && idx < text.count - 1 {
+                    return false
+                }
+            }
+        }
+        return depth == 0
+    }
+}
+
 /// Parsed deep-link route for pinning web workbenches or local files/apps onto an EdgeDeck dock.
 public enum EdgeDockURLRoute: Equatable, Sendable {
     case pinWebURL(urlString: String, side: EdgeDockSide, title: String?, preferredWidth: CGFloat?)
@@ -969,6 +1239,11 @@ public final class EdgePinnedDockStore: ObservableObject {
             let result: EdgePinnedItem?
             if url.isFileURL {
                 result = try? pin(fileURL: url, side: side)
+            } else if let host = url.host,
+                      EdgeWeChatLinkExtractor.isWeChatHost(host),
+                      let cleaned = EdgeWeChatLinkExtractor.cleanURLString(url.absoluteString) {
+                let fallbackTitle = EdgeWeChatLinkExtractor.fallbackTitle(for: url)
+                result = try? pin(urlString: cleaned, title: fallbackTitle, side: side)
             } else {
                 result = try? pin(urlString: url.absoluteString, side: side)
             }
@@ -1012,6 +1287,12 @@ public final class EdgePinnedDockStore: ObservableObject {
             let result: EdgePinnedItem?
             if url.isFileURL {
                 result = try? pin(fileURL: url, side: side)
+            } else if let host = url.host,
+                      EdgeWeChatLinkExtractor.isWeChatHost(host),
+                      let cleaned = EdgeWeChatLinkExtractor.cleanURLString(url.absoluteString) {
+                seenRawStrings.insert(cleaned)
+                let fallbackTitle = EdgeWeChatLinkExtractor.fallbackTitle(for: url)
+                result = try? pin(urlString: cleaned, title: fallbackTitle, side: side)
             } else {
                 result = try? pin(urlString: url.absoluteString, side: side)
             }
@@ -1436,6 +1717,25 @@ public final class EdgePinnedDockStore: ObservableObject {
                 side: side,
                 preferredWidth: EdgePinnedItem.defaultPreferredWidth
             )
+        }
+
+        if let extracted = EdgeWeChatLinkExtractor.extract(from: trimmed) {
+            do {
+                let resolved = try EdgePinInputResolver.resolve(
+                    urlString: extracted.urlString,
+                    title: extracted.title
+                )
+                return try? insertOrUpdate(
+                    resolved: resolved,
+                    explicitTitle: extracted.title,
+                    side: side,
+                    preferredWidth: EdgePinnedItem.defaultPreferredWidth
+                )
+            } catch EdgePinError.insecureRemoteHTTP {
+                return nil
+            } catch {
+                // Fall through to standard resolution or text snippet fallback.
+            }
         }
 
         do {

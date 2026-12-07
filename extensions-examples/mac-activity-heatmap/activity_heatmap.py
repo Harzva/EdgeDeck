@@ -8,11 +8,22 @@ from datetime import date, datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import re
+import subprocess
 import sys
 import tempfile
 
 MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+_PS_UPTIME_LINE_RE = re.compile(r"^\s*(\d+)\s+(\S+)\s+(\d+)\s+(.+?)\s*$")
+_TOP_APP_BUNDLE_RE = re.compile(r"^(.+?\.app)/Contents/")
+_SYSTEM_DAEMON_PREFIXES = (
+    "/System/Library/",
+    "/Library/Apple/",
+    "/Library/PrivilegedHelperTools/",
+    "/Library/Application Support/",
+)
 
 
 def default_activity_path() -> Path:
@@ -93,6 +104,129 @@ def format_duration(seconds: int) -> str:
     if seconds > 0:
         return f"{int(seconds)}s"
     return "0m"
+
+
+def parse_etime_seconds(etime_str: str) -> int:
+    """Parse BSD/macOS ps etime (`DD-HH:MM:SS`, `HH:MM:SS`, or `MM:SS`) into seconds."""
+    raw = (etime_str or "").strip()
+    if not raw:
+        return 0
+    days = 0
+    time_part = raw
+    if "-" in raw:
+        day_str, time_part = raw.split("-", 1)
+        if not day_str.isdigit():
+            return 0
+        days = int(day_str)
+    parts = time_part.split(":")
+    if len(parts) == 2:
+        if not all(p.isdigit() for p in parts):
+            return 0
+        hours, mins, secs = 0, int(parts[0]), int(parts[1])
+    elif len(parts) == 3:
+        if not all(p.isdigit() for p in parts):
+            return 0
+        hours, mins, secs = int(parts[0]), int(parts[1]), int(parts[2])
+    else:
+        return 0
+    return days * 86400 + hours * 3600 + mins * 60 + secs
+
+
+def format_uptime_duration(seconds: int) -> str:
+    total = max(0, int(seconds))
+    days = total // 86400
+    hours = (total % 86400) // 3600
+    mins = (total % 3600) // 60
+    if days > 0:
+        return f"{days}d {hours}h"
+    if hours > 0:
+        return f"{hours}h {mins}m"
+    if mins > 0:
+        return f"{mins}m"
+    if total > 0:
+        return f"{total}s"
+    return "0m"
+
+
+def format_rss_mb(rss_mb: float) -> str:
+    if rss_mb >= 1024.0:
+        return f"{rss_mb / 1024.0:.2f} GB"
+    return f"{int(round(rss_mb))} MB"
+
+
+def collect_running_apps_uptime(
+    excluded_apps: set | None = None,
+    ps_text: str | None = None,
+) -> list[dict]:
+    """On-demand zero-TCC collection of currently running macOS app uptimes & RSS MB."""
+    excluded = excluded_apps or set()
+    output = ps_text
+    if output is None:
+        try:
+            proc = subprocess.run(
+                ["/bin/ps", "-axo", "pid,etime,rss,comm"],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+            )
+            output = proc.stdout if proc.returncode == 0 else ""
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+
+    aggregated: dict[str, dict] = {}
+    for line in (output or "").splitlines():
+        m = _PS_UPTIME_LINE_RE.match(line)
+        if not m:
+            continue
+        etime_raw = m.group(2)
+        rss_kb = int(m.group(3))
+        comm = m.group(4).strip()
+        if ".app/Contents/MacOS/" not in comm:
+            continue
+        if any(comm.startswith(prefix) for prefix in _SYSTEM_DAEMON_PREFIXES):
+            continue
+        top_match = _TOP_APP_BUNDLE_RE.match(comm)
+        if not top_match:
+            continue
+        app_name = Path(top_match.group(1)).stem.strip()
+        if not app_name or app_name.lower() in excluded:
+            continue
+
+        uptime_sec = parse_etime_seconds(etime_raw)
+        bucket = aggregated.get(app_name)
+        if bucket is None:
+            aggregated[app_name] = {
+                "name": app_name,
+                "uptimeSeconds": uptime_sec,
+                "rssKB": rss_kb,
+                "processCount": 1,
+            }
+        else:
+            if uptime_sec > bucket["uptimeSeconds"]:
+                bucket["uptimeSeconds"] = uptime_sec
+            bucket["rssKB"] += rss_kb
+            bucket["processCount"] += 1
+
+    results: list[dict] = []
+    for item in aggregated.values():
+        rss_mb = round(item["rssKB"] / 1024.0, 1)
+        sec = item["uptimeSeconds"]
+        results.append(
+            {
+                "name": item["name"],
+                "uptimeSeconds": sec,
+                "uptimeLabel": format_uptime_duration(sec),
+                "rssMB": rss_mb,
+                "rssLabel": format_rss_mb(rss_mb),
+                "processCount": item["processCount"],
+                "isLongRunning": sec >= 12 * 3600,
+                "isHighMemory": rss_mb >= 1024.0,
+            }
+        )
+
+    results.sort(key=lambda x: (-x["uptimeSeconds"], -x["rssMB"], x["name"].lower()))
+    return results
 
 
 def format_day_title(day_obj: date) -> str:
@@ -299,6 +433,7 @@ def build_snapshot(activity_path: Path, config: dict, mode: str = "card", today:
             "productiveThresholdLabel": format_duration(productive_seconds),
             "topApps7d": aggregate_period_apps(days_map, today, 7, excluded_apps),
             "topApps30d": aggregate_period_apps(days_map, today, 30, excluded_apps),
+            "runningAppsUptime": collect_running_apps_uptime(excluded_apps),
             "storagePath": str(activity_path),
         }
 

@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 2,
+  "id": "clipboard-history",
+  "name": "剪贴板历史",
+  "subtitle": "零轮询事件捕获文本/链接/路径痕迹，自动跳过密码管理器（纯本地）",
+  "version": "1.0.0",
+  "icon": "doc.on.clipboard",
+  "order": 13,
+  "entry": "workbench/index.html",
+  "pinTo": ["drawer"],
+  "statusAction": "status",
+  "hasWorkbench": true,
+  "quickActionIDs": ["refresh"],
+  "configSchema": [
+    {
+      "key": "maxCardRows",
+      "type": "number",
+      "title": "卡片展示条目数",
+      "description": "右侧抽屉卡片中可直接点击复制的最近条目数量（3–8 条）",
+      "defaultValue": 4,
+      "min": 3,
+      "max": 8,
+      "step": 1
+    },
+    {
+      "key": "maxHistoryItems",
+      "type": "number",
+      "title": "本地历史缓存上限",
+      "description": "环形缓冲区最多保留的剪贴板记录条数（已置顶条目始终保留，20–200 条）",
+      "defaultValue": 100,
+      "min": 20,
+      "max": 200,
+      "step": 10
+    }
+  ],
+  "actions": [
+    {
+      "id": "status",
+      "title": "获取剪贴板历史状态",
+      "icon": "doc.on.clipboard",
+      "path": "clipboard_history.py",
+      "args": ["status"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5
+    },
+    {
+      "id": "refresh",
+      "title": "刷新剪贴板历史",
+      "icon": "arrow.clockwise",
+      "path": "clipboard_history.py",
+      "args": ["status"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5
+    },
+    {
+      "id": "workbench",
+      "title": "加载工作台全量剪贴板记录",
+      "icon": "list.bullet.rectangle",
+      "path": "clipboard_history.py",
+      "args": ["status", "--mode", "workbench"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5
+    },
+    {
+      "id": "copy_item",
+      "title": "复制条目到剪贴板",
+      "icon": "doc.on.doc",
+      "path": "clipboard_history.py",
+      "args": ["copy_item"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5,
+      "params": {
+        "id": {
+          "type": "string",
+          "description": "要重新写回系统剪贴板的历史条目 ID"
+        }
+      }
+    },
+    {
+      "id": "toggle_pin",
+      "title": "置顶或取消置顶条目",
+      "icon": "pin",
+      "path": "clipboard_history.py",
+      "args": ["toggle_pin"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5,
+      "params": {
+        "id": {
+          "type": "string",
+          "description": "要切换置顶状态的历史条目 ID"
+        }
+      }
+    },
+    {
+      "id": "delete_item",
+      "title": "删除单条记录",
+      "icon": "trash",
+      "style": "destructive",
+      "path": "clipboard_history.py",
+      "args": ["delete_item"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5,
+      "params": {
+        "id": {
+          "type": "string",
+          "description": "要删除的历史条目 ID"
+        }
+      }
+    },
+    {
+      "id": "clear_unpinned",
+      "title": "清空未置顶记录",
+      "icon": "eraser",
+      "style": "destructive",
+      "path": "clipboard_history.py",
+      "args": ["clear_unpinned"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5
+    },
+    {
+      "id": "clear_all",
+      "title": "清空全部历史记录",
+      "icon": "trash.slash",
+      "style": "destructive",
+      "path": "clipboard_history.py",
+      "args": ["clear_all"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5
+    }
+  ]
+}

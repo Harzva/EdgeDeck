@@ -78,6 +78,8 @@ class MacActivityHeatmapTests(unittest.TestCase):
             self.assertEqual(snap["state"]["todayFormatted"], "4h 10m")
             self.assertEqual(snap["items"][0]["label"], "Arc")
             self.assertEqual(snap["state"]["topApps7d"][0]["name"], "Arc")
+            self.assertIn("runningAppsUptime", snap["state"])
+            self.assertIsInstance(snap["state"]["runningAppsUptime"], list)
 
     def test_clear_history_resets_ledger(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -87,6 +89,37 @@ class MacActivityHeatmapTests(unittest.TestCase):
             self.assertTrue(res["ok"])
             loaded = json.loads(activity_file.read_text(encoding="utf-8"))
             self.assertEqual(loaded["days"], {})
+
+    def test_parse_etime_seconds_and_uptime_formatting(self):
+        self.assertEqual(MODULE.parse_etime_seconds("04:30"), 270)
+        self.assertEqual(MODULE.parse_etime_seconds("03:15:10"), 3 * 3600 + 15 * 60 + 10)
+        self.assertEqual(MODULE.parse_etime_seconds("2-04:05:00"), 2 * 86400 + 4 * 3600 + 5 * 60)
+        self.assertEqual(MODULE.parse_etime_seconds("bad"), 0)
+        self.assertEqual(MODULE.format_uptime_duration(2 * 86400 + 4 * 3600 + 10), "2d 4h")
+        self.assertEqual(MODULE.format_uptime_duration(3 * 3600 + 15 * 60), "3h 15m")
+
+    def test_collect_running_apps_uptime_aggregates_helpers_and_flags(self):
+        sample_ps = "\n".join([
+            "  PID     ELAPSED    RSS COMM",
+            "  101   2-04:00:00 600000 /Applications/BrowserApp.app/Contents/MacOS/BrowserApp",
+            "  102     01:00:00 600000 /Applications/BrowserApp.app/Contents/Frameworks/BrowserApp Helper.app/Contents/MacOS/BrowserApp Helper",
+            "  201     03:15:00 102400 /System/Applications/Notes.app/Contents/MacOS/Notes",
+            "  301     05:00:00  20480 /System/Library/CoreServices/WindowManager.app/Contents/MacOS/WindowManager",
+            "  401     00:45:00  51200 /Applications/IgnoredApp.app/Contents/MacOS/IgnoredApp",
+        ])
+        apps = MODULE.collect_running_apps_uptime(excluded_apps={"ignoredapp"}, ps_text=sample_ps)
+        self.assertEqual([a["name"] for a in apps], ["BrowserApp", "Notes"])
+        browser = apps[0]
+        self.assertEqual(browser["uptimeLabel"], "2d 4h")
+        self.assertEqual(browser["processCount"], 2)
+        self.assertAlmostEqual(browser["rssMB"], round(1200000 / 1024.0, 1), places=1)
+        self.assertTrue(browser["isLongRunning"])
+        self.assertTrue(browser["isHighMemory"])
+
+        notes = apps[1]
+        self.assertEqual(notes["uptimeLabel"], "3h 15m")
+        self.assertFalse(notes["isLongRunning"])
+        self.assertFalse(notes["isHighMemory"])
 
 
 if __name__ == "__main__":

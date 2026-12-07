@@ -36,22 +36,103 @@ public struct EdgeSelfFootprintSnapshot: Equatable, Sendable {
     public let physicalFootprintBytes: UInt64
     public let residentBytes: UInt64
     public let activeWebViewCount: Int
+    public let hibernatedWebViewCount: Int
     public let health: EdgeFootprintHealth
+    public let reclaimRecommendations: [String]
     public let sampledAt: Date
 
     public init(
         physicalFootprintBytes: UInt64,
         residentBytes: UInt64 = 0,
         activeWebViewCount: Int = 0,
+        hibernatedWebViewCount: Int = 0,
         health: EdgeFootprintHealth? = nil,
+        reclaimRecommendations: [String]? = nil,
         sampledAt: Date = Date()
     ) {
+        let clampedActive = max(0, activeWebViewCount)
+        let clampedHibernated = max(0, hibernatedWebViewCount)
         self.physicalFootprintBytes = physicalFootprintBytes
         self.residentBytes = residentBytes
-        self.activeWebViewCount = max(0, activeWebViewCount)
+        self.activeWebViewCount = clampedActive
+        self.hibernatedWebViewCount = clampedHibernated
         let mb = Double(physicalFootprintBytes) / Self.bytesPerMB
         self.health = health ?? EdgeFootprintHealth.classify(footprintMB: mb)
+        self.reclaimRecommendations = reclaimRecommendations
+            ?? Self.computeReclaimRecommendations(
+                footprintBytes: physicalFootprintBytes,
+                activeWebViewCount: clampedActive,
+                hibernatedWebViewCount: clampedHibernated
+            )
         self.sampledAt = sampledAt
+    }
+
+    public var footprintBytes: UInt64 {
+        physicalFootprintBytes
+    }
+
+    /// Computes actionable, user-facing memory reclaim recommendations from footprint and WebView state.
+    public static func computeReclaimRecommendations(
+        footprintBytes: UInt64,
+        activeWebViewCount: Int,
+        hibernatedWebViewCount: Int = 0
+    ) -> [String] {
+        let clampedActive = max(0, activeWebViewCount)
+        let clampedHibernated = max(0, hibernatedWebViewCount)
+        let mb = Double(footprintBytes) / Self.bytesPerMB
+        let classifiedHealth = EdgeFootprintHealth.classify(footprintMB: mb)
+
+        var recommendations: [String] = []
+
+        switch classifiedHealth {
+        case .optimal:
+            if clampedActive >= 3 {
+                if clampedHibernated > 0 {
+                    recommendations.append(
+                        "当前同时活跃 \(clampedActive) 个网页工作台（另有 \(clampedHibernated) 个已休眠），可休眠闲置页签保持极低内存占用"
+                    )
+                } else {
+                    recommendations.append(
+                        "当前同时活跃 \(clampedActive) 个网页工作台，可按需休眠闲置页签保持极低内存占用"
+                    )
+                }
+            }
+            return recommendations
+
+        case .elevated:
+            if clampedActive > 0 {
+                if clampedHibernated > 0 {
+                    recommendations.append(
+                        "休眠 \(clampedActive) 个活跃网页工作台（已休眠 \(clampedHibernated) 个），释放 WebKit 渲染进程内存"
+                    )
+                } else {
+                    recommendations.append(
+                        "休眠 \(clampedActive) 个活跃网页工作台，释放 WebKit 渲染进程内存"
+                    )
+                }
+            }
+            recommendations.append("清理共享 URLCache 网络缓存（保留登录态与本地数据）")
+            if clampedActive == 0 || mb >= 120 {
+                recommendations.append("在 mac-task-manager 扩展中排查其他高内存后台应用")
+            }
+            return recommendations
+
+        case .anomaly:
+            if clampedActive > 0 {
+                if clampedHibernated > 0 {
+                    recommendations.append(
+                        "立即休眠全部 \(clampedActive) 个活跃网页工作台（已休眠 \(clampedHibernated) 个）以大幅回收内存"
+                    )
+                } else {
+                    recommendations.append(
+                        "立即休眠全部 \(clampedActive) 个活跃网页工作台以大幅回收内存"
+                    )
+                }
+            }
+            recommendations.append("立即清理 URLCache 缓存与闲置渲染资源")
+            recommendations.append("打开 mac-task-manager 排查高占用后台应用并按需释放整机内存")
+            return recommendations
+        }
     }
 
     public var footprintMB: Double {
@@ -106,9 +187,15 @@ public struct EdgeSelfFootprintSampler: Sendable {
     /// Falls back safely to 0 bytes if `task_info` does not return `KERN_SUCCESS`.
     public static func sample(
         activeWebViewCount: Int = 0,
+        hibernatedWebViewCount: Int = 0,
         now: Date = Date()
     ) -> EdgeSelfFootprintSnapshot {
-        sample(activeWebViewCount: activeWebViewCount, now: now, reader: readRawTaskVMInfo)
+        sample(
+            activeWebViewCount: activeWebViewCount,
+            hibernatedWebViewCount: hibernatedWebViewCount,
+            now: now,
+            reader: readRawTaskVMInfo
+        )
     }
 
     /// Reclaims URL cache responses without affecting login cookies or storage.
@@ -118,6 +205,7 @@ public struct EdgeSelfFootprintSampler: Sendable {
 
     internal static func sample(
         activeWebViewCount: Int = 0,
+        hibernatedWebViewCount: Int = 0,
         now: Date = Date(),
         reader: () -> (kernResult: kern_return_t, physicalFootprintBytes: UInt64, residentBytes: UInt64)
     ) -> EdgeSelfFootprintSnapshot {
@@ -127,7 +215,9 @@ public struct EdgeSelfFootprintSampler: Sendable {
                 physicalFootprintBytes: 0,
                 residentBytes: 0,
                 activeWebViewCount: activeWebViewCount,
+                hibernatedWebViewCount: hibernatedWebViewCount,
                 health: .optimal,
+                reclaimRecommendations: [],
                 sampledAt: now
             )
         }
@@ -135,6 +225,7 @@ public struct EdgeSelfFootprintSampler: Sendable {
             physicalFootprintBytes: reading.physicalFootprintBytes,
             residentBytes: reading.residentBytes,
             activeWebViewCount: activeWebViewCount,
+            hibernatedWebViewCount: hibernatedWebViewCount,
             sampledAt: now
         )
     }

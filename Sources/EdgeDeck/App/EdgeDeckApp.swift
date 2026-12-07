@@ -690,9 +690,11 @@ final class EdgeDeckCoordinator: ObservableObject {
                 self.venomControllers[side]?.setSuppressed(visible)
                 if visible {
                     self.visibleSides.insert(side)
+                    EdgeClipboardHistoryMonitor.shared.captureIfChanged()
                 } else {
                     self.visibleSides.remove(side)
                 }
+                self.pushAsideSideVisibilityChanged()
             }
             sideSensor.start(
                 preferences: preferences,
@@ -722,16 +724,26 @@ final class EdgeDeckCoordinator: ObservableObject {
 
         startFileWatchCoordinator()
         EdgeMacActivityMonitor.shared.start()
+        EdgeClipboardHistoryMonitor.shared.start()
         extensionManager.onBeforeInvoke = { extID, actionID in
             if extID == EdgeMacActivityStore.extensionID && actionID != "clear_history" {
                 EdgeMacActivityMonitor.shared.flushNow()
+            }
+            if extID == EdgeClipboardHistoryStore.extensionID
+                && !Self.clipboardMutatingActions.contains(actionID) {
+                EdgeClipboardHistoryMonitor.shared.captureIfChanged()
             }
         }
         extensionManager.onAfterInvoke = { extID, actionID in
             if extID == EdgeMacActivityStore.extensionID && actionID == "clear_history" {
                 EdgeMacActivityMonitor.shared.syncAfterExternalClear()
             }
+            if extID == EdgeClipboardHistoryStore.extensionID
+                && Self.clipboardMutatingActions.contains(actionID) {
+                EdgeClipboardHistoryMonitor.shared.syncAfterExternalMutation()
+            }
         }
+        startPushAsideManager()
         extensionManager.start(autoRefresh: true, useInternalWatcher: false)
         hotkeyManager.start(
             preferences: preferences,
@@ -759,10 +771,89 @@ final class EdgeDeckCoordinator: ObservableObject {
         }
         visibleSides.removeAll()
         EdgeMacActivityMonitor.shared.stop()
+        EdgeClipboardHistoryMonitor.shared.stop()
+        EdgePushAsideManager.shared.stop()
         extensionManager.onBeforeInvoke = nil
         extensionManager.onAfterInvoke = nil
         extensionManager.stop()
         EdgeQuickSearchController.shared.hide()
+    }
+
+    // MARK: - Push-Aside (Zero Cold-Start TCC, Event-Driven)
+
+    /// Clipboard-history extension actions that mutate the on-disk ledger themselves.
+    static let clipboardMutatingActions: Set<String> = ["clear_all", "clear_unpinned", "delete_item", "toggle_pin"]
+
+    /// First pinned AND visible vertical side (`.left` preferred, then `.right`).
+    func pushAsidePinnedVisibleSide() -> EdgeDockSide? {
+        for side in [EdgeDockSide.left, .right] {
+            let cfg = preferences.config(for: side)
+            if cfg.enabled && cfg.pinned && isDrawerVisible(on: side) {
+                return side
+            }
+        }
+        return nil
+    }
+
+    func pushAsideReservedWidth(for side: EdgeDockSide) -> CGFloat {
+        guard let sideController = drawerControllers[side] else { return 0 }
+        if let panel = sideController.panel, panel.isVisible {
+            return panel.frame.width
+        }
+        return sideController.currentBodyWidth
+    }
+
+    func isPushAsideActive() -> Bool {
+        preferences.pinBehaviorMode == .pushAside && pushAsidePinnedVisibleSide() != nil
+    }
+
+    private func startPushAsideManager() {
+        EdgePushAsideManager.shared.start(
+            sideProvider: { [weak self] in
+                self?.pushAsidePinnedVisibleSide() ?? .right
+            },
+            reservedWidthProvider: { [weak self] in
+                guard let self, let side = self.pushAsidePinnedVisibleSide() else { return 0 }
+                return self.pushAsideReservedWidth(for: side)
+            },
+            isEnabledProvider: { [weak self] in
+                self?.isPushAsideActive() ?? false
+            },
+            screenProvider: { [weak self] in
+                guard let self, let side = self.pushAsidePinnedVisibleSide() else { return nil }
+                return self.drawerControllers[side]?.panel?.screen
+            }
+        )
+
+        preferences.$pinBehaviorMode
+            .dropFirst()
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.adjustPushAsideNowIfNeeded() }
+            }
+            .store(in: &cancellables)
+
+        preferences.$sideConfigs
+            .dropFirst()
+            .map { configs in
+                [EdgeDockSide.left, .right].map { configs[$0]?.pinned ?? false }
+            }
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.adjustPushAsideNowIfNeeded() }
+            }
+            .store(in: &cancellables)
+    }
+
+    private func pushAsideSideVisibilityChanged() {
+        guard started else { return }
+        adjustPushAsideNowIfNeeded()
+    }
+
+    /// Re-checks trust silently (never prompts) and nudges the frontmost window clear of the pinned panel.
+    func adjustPushAsideNowIfNeeded() {
+        guard started, isPushAsideActive(), EdgePushAsideManager.isAccessibilityTrusted() else { return }
+        EdgePushAsideManager.shared.adjustFrontmostWindowNow()
     }
 
     func applyAppAppearance(for mode: EdgeAppearanceMode) {
@@ -1619,15 +1710,19 @@ final class EdgeDeckCoordinator: ObservableObject {
         }
 
         // Seed a synthetic multi-image layered stack in Imported/ for Retina QA.
-        let batchDir = paths.screenshotsImportedDirectory.appendingPathComponent("Batch-20261207-demo", isDirectory: true)
+        // Two of the three layers are tall portrait (300x480) so the fan-stack containment
+        // inside the fixed outer thumbnail box is strictly exercised.
+        let batchDir = paths.screenshotsImportedDirectory.appendingPathComponent("Batch-Snapshot-01", isDirectory: true)
         try? fm.createDirectory(at: batchDir, withIntermediateDirectories: true)
-        let stackSpecs: [(String, NSColor, NSColor, String)] = [
-            ("WeChat-01.png", NSColor(calibratedRed: 0.16, green: 0.34, blue: 0.62, alpha: 1), NSColor(calibratedRed: 0.08, green: 0.16, blue: 0.30, alpha: 1), "Layer 1"),
-            ("WeChat-02.png", NSColor(calibratedRed: 0.24, green: 0.45, blue: 0.36, alpha: 1), NSColor(calibratedRed: 0.10, green: 0.20, blue: 0.16, alpha: 1), "Layer 2"),
-            ("WeChat-03.png", NSColor(calibratedRed: 0.48, green: 0.24, blue: 0.34, alpha: 1), NSColor(calibratedRed: 0.18, green: 0.08, blue: 0.14, alpha: 1), "Layer 3"),
+        let portrait = NSSize(width: 300, height: 480)
+        let landscape = NSSize(width: 480, height: 300)
+        let stackSpecs: [(String, NSColor, NSColor, String, NSSize)] = [
+            ("WeChat-01.png", NSColor(calibratedRed: 0.16, green: 0.34, blue: 0.62, alpha: 1), NSColor(calibratedRed: 0.08, green: 0.16, blue: 0.30, alpha: 1), "Layer 1", portrait),
+            ("WeChat-02.png", NSColor(calibratedRed: 0.86, green: 0.52, blue: 0.18, alpha: 1), NSColor(calibratedRed: 0.38, green: 0.14, blue: 0.10, alpha: 1), "Layer 2", portrait),
+            ("WeChat-03.png", NSColor(calibratedRed: 0.24, green: 0.55, blue: 0.40, alpha: 1), NSColor(calibratedRed: 0.08, green: 0.20, blue: 0.16, alpha: 1), "Layer 3", landscape),
         ]
-        for (name, top, bottom, label) in stackSpecs {
-            writeSyntheticTestScreenshotPNG(to: batchDir.appendingPathComponent(name), top: top, bottom: bottom, label: label)
+        for (name, top, bottom, label, size) in stackSpecs {
+            writeSyntheticTestScreenshotPNG(to: batchDir.appendingPathComponent(name), top: top, bottom: bottom, label: label, size: size)
         }
     }
 
@@ -1635,13 +1730,15 @@ final class EdgeDeckCoordinator: ObservableObject {
         to url: URL,
         top: NSColor,
         bottom: NSColor,
-        label: String
+        label: String,
+        size: NSSize = NSSize(width: 480, height: 300)
     ) {
-        let size = NSSize(width: 480, height: 300)
+        let w = size.width
+        let h = size.height
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
-            pixelsWide: 480,
-            pixelsHigh: 300,
+            pixelsWide: Int(w),
+            pixelsHigh: Int(h),
             bitsPerSample: 8,
             samplesPerPixel: 4,
             hasAlpha: true,
@@ -1654,18 +1751,32 @@ final class EdgeDeckCoordinator: ObservableObject {
         NSGraphicsContext.saveGraphicsState()
         if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
             NSGraphicsContext.current = ctx
-            NSGradient(starting: top, ending: bottom)?.draw(in: NSRect(origin: .zero, size: size), angle: -90)
+            NSGradient(starting: top, ending: bottom)?.draw(in: NSRect(x: 0, y: 0, width: w, height: h), angle: -90)
+            let inset: CGFloat = 24
+            let panel = NSRect(x: inset, y: 32, width: w - inset * 2, height: h - 80)
             NSColor.white.withAlphaComponent(0.14).setFill()
-            NSBezierPath(roundedRect: NSRect(x: 24, y: 32, width: 432, height: 220), xRadius: 16, yRadius: 16).fill()
+            NSBezierPath(roundedRect: panel, xRadius: 16, yRadius: 16).fill()
             NSColor.white.withAlphaComponent(0.24).setFill()
-            NSBezierPath(roundedRect: NSRect(x: 42, y: 158, width: 170, height: 66), xRadius: 10, yRadius: 10).fill()
-            NSBezierPath(roundedRect: NSRect(x: 226, y: 158, width: 212, height: 66), xRadius: 10, yRadius: 10).fill()
-            NSBezierPath(roundedRect: NSRect(x: 42, y: 54, width: 396, height: 86), xRadius: 10, yRadius: 10).fill()
+            let inner = panel.insetBy(dx: 18, dy: 18)
+            let topBlockHeight = min(66, inner.height * 0.32)
+            let halfWidth = (inner.width - 14) / 2
+            NSBezierPath(roundedRect: NSRect(x: inner.minX, y: inner.maxY - topBlockHeight, width: halfWidth, height: topBlockHeight), xRadius: 10, yRadius: 10).fill()
+            NSBezierPath(roundedRect: NSRect(x: inner.minX + halfWidth + 14, y: inner.maxY - topBlockHeight, width: halfWidth, height: topBlockHeight), xRadius: 10, yRadius: 10).fill()
+            NSBezierPath(roundedRect: NSRect(x: inner.minX, y: inner.minY, width: inner.width, height: max(40, inner.height - topBlockHeight - 18)), xRadius: 10, yRadius: 10).fill()
+            if h > w {
+                // Portrait: add horizontal stripe pattern so stacked layers are visually distinct.
+                NSColor.white.withAlphaComponent(0.10).setFill()
+                var stripeY = inner.minY + 14
+                while stripeY < inner.maxY - topBlockHeight - 30 {
+                    NSBezierPath(roundedRect: NSRect(x: inner.minX + 14, y: stripeY, width: inner.width - 28, height: 10), xRadius: 5, yRadius: 5).fill()
+                    stripeY += 26
+                }
+            }
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 22, weight: .semibold),
                 .foregroundColor: NSColor.white.withAlphaComponent(0.92),
             ]
-            (label as NSString).draw(at: NSPoint(x: 42, y: 262), withAttributes: attrs)
+            (label as NSString).draw(at: NSPoint(x: inset + 18, y: h - 38), withAttributes: attrs)
             ctx.flushGraphics()
         }
         NSGraphicsContext.restoreGraphicsState()
@@ -1809,26 +1920,51 @@ private struct EdgeMenuBarPopoverView: View {
             for: appearanceMode,
             colorScheme: colorScheme
         )
-        return HStack(spacing: 6) {
-            Circle()
-                .fill(healthColor)
-                .frame(width: 6, height: 6)
+        let recommendations = snap.reclaimRecommendations
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(healthColor)
+                    .frame(width: 6, height: 6)
 
-            Text("自身内存 \(snap.formattedFootprint) · \(snap.health.displayLabel)")
-                .font(.system(size: 11, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .accessibilityIdentifier("edgedeck.menubar.selffootprint")
+                Text("自身内存 \(snap.formattedFootprint) · \(snap.health.displayLabel)")
+                    .font(.system(size: 11, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("edgedeck.menubar.selffootprint")
 
-            Spacer(minLength: 4)
+                Spacer(minLength: 4)
 
-            Button("释放闲置缓存") {
-                _ = coordinator.reclaimIdleMemory()
+                Button("释放闲置缓存") {
+                    _ = coordinator.reclaimIdleMemory()
+                }
+                .buttonStyle(EdgeTextActionButtonStyle(prominent: snap.health != .optimal || snap.activeWebViewCount > 0))
+                .help(snap.needsOptimizationHint ?? "清理 URLCache 并休眠隐藏中的网页工作台（保留登录态）")
+                .accessibilityIdentifier("edgedeck.menubar.reclaim")
             }
-            .buttonStyle(EdgeTextActionButtonStyle(prominent: snap.health != .optimal || snap.activeWebViewCount > 0))
-            .help(snap.needsOptimizationHint ?? "清理 URLCache 并休眠隐藏中的网页工作台（保留登录态）")
-            .accessibilityIdentifier("edgedeck.menubar.reclaim")
+
+            if let first = recommendations.first {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Image(systemName: "lightbulb")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(healthColor.opacity(0.85))
+                    Text(first)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if recommendations.count > 1 {
+                        Text("+\(recommendations.count - 1)")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .padding(.leading, 12)
+                .help(recommendations.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"))
+                .accessibilityIdentifier("edgedeck.menubar.reclaimrecommendation")
+            }
         }
     }
 

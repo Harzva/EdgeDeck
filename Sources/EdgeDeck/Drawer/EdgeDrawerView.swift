@@ -272,7 +272,12 @@ public struct EdgeDrawerView: View {
                     Text(Image(systemName: pinnedState ? "pin.fill" : "pin"))
                 }
                 .buttonStyle(EdgeIconButtonStyle(isActive: pinnedState, size: 26))
-                .help(pinnedState ? "取消固定抽屉" : "固定抽屉（鼠标移开不自动收起）")
+                .help((pinnedState ? "取消固定抽屉" : "固定抽屉（鼠标移开不自动收起）") + "\n" + EdgePinBehaviorContextMenu.helpSuffix)
+                .edgePinBehaviorContextMenu(preferences: preferences) {
+                    if !effectivePinned {
+                        toggleEffectivePin()
+                    }
+                }
 
                 if isTopShelf {
                     Button {

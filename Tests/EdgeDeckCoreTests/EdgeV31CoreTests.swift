@@ -314,9 +314,14 @@ final class EdgeV31CoreTests: XCTestCase {
     // MARK: - 4. Marketplace Categories, Curated Catalog & 1-Click Safe Uninstall
 
     func testMarketplaceCategoriesCuratedCatalogAndSafeUninstall() throws {
-        // 10 official widgets including mac-activity-heatmap, proxy-rules-radar, mac-task-manager, html-workbench-radar & agent-sessions-radar.
+        // 14 official widgets including the v0.7 multi-home, clipboard, GitHub radar and Spaces/windows plugins.
         let curated = EdgeMarketplaceCatalog.curatedItems
-        XCTAssertEqual(curated.count, 10)
+        XCTAssertEqual(curated.count, 14)
+        XCTAssertTrue(curated.contains(where: { $0.id == "multi-home-accounts" && $0.category == "ai" }))
+        XCTAssertTrue(curated.contains(where: { $0.id == "clipboard-history" && $0.category == "workspace" }))
+        XCTAssertTrue(curated.contains(where: { $0.id == "github-repo-radar" && $0.category == "workspace" }))
+        XCTAssertTrue(curated.contains(where: { $0.id == "mac-spaces-windows" && $0.category == "system" }))
+        XCTAssertEqual(Set(curated.map(\.id)).count, curated.count)
         XCTAssertTrue(curated.contains(where: { $0.id == "mac-activity-heatmap" && $0.category == "system" }))
         XCTAssertTrue(curated.contains(where: { $0.id == "proxy-rules-radar" && $0.category == "connector" }))
         XCTAssertTrue(curated.contains(where: { $0.id == "agent-sessions-radar" && $0.category == "connector" }))

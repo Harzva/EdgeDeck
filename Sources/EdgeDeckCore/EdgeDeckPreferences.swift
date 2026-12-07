@@ -54,6 +54,28 @@ public enum EdgeMediaAutoCopyMode: String, CaseIterable, Codable, Identifiable, 
     }
 }
 
+/// Window behavior when an EdgeDeck drawer is pinned open on the left or right edge.
+public enum EdgePinBehaviorMode: String, CaseIterable, Codable, Identifiable, Sendable {
+    case floatingOverlay
+    case pushAside
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .floatingOverlay: return "普通固定置顶"
+        case .pushAside: return "固定并排推开（共用一屏）"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .floatingOverlay: return "rectangle.on.rectangle"
+        case .pushAside: return "rectangle.split.2x1"
+        }
+    }
+}
+
 /// Safe macOS Carbon hotkey presets for Drawer and Quick Search (zero Accessibility/TCC required).
 public enum EdgeHotkeyPreset: String, CaseIterable, Codable, Identifiable, Sendable {
     case controlOptionE
@@ -256,6 +278,7 @@ public final class EdgeDeckPreferences: ObservableObject {
         static let edgeTriggerEnabled = "EdgeDeck.edgeTriggerEnabled"
         static let edgeTriggerDwellMs = "EdgeDeck.edgeTriggerDwellMs"
         static let pinned = "EdgeDeck.pinned"
+        static let pinBehaviorMode = "EdgeDeck.pinBehaviorMode"
         static let ambientEdgeIndicator = "EdgeDeck.ambientEdgeIndicator"
         static let drawerShortcut = "EdgeDeck.drawerShortcut"
         static let searchShortcut = "EdgeDeck.searchShortcut"
@@ -390,6 +413,14 @@ public final class EdgeDeckPreferences: ObservableObject {
                 sideConfigs = updated
                 persistSideConfigs()
                 isSyncingLegacySideProperties = false
+            }
+        }
+    }
+
+    @Published public var pinBehaviorMode: EdgePinBehaviorMode {
+        didSet {
+            persistIfReady {
+                defaults.set(pinBehaviorMode.rawValue, forKey: Keys.pinBehaviorMode)
             }
         }
     }
@@ -673,6 +704,8 @@ public final class EdgeDeckPreferences: ObservableObject {
         let storedTriggerObj = defaults.object(forKey: Keys.edgeTriggerEnabled) as? Bool
         let storedDwell = defaults.object(forKey: Keys.edgeTriggerDwellMs) as? Int ?? 180
         let storedPinnedObj = defaults.object(forKey: Keys.pinned) as? Bool
+        let storedPinBehaviorMode = defaults.string(forKey: Keys.pinBehaviorMode)
+            .flatMap(EdgePinBehaviorMode.init(rawValue:)) ?? .floatingOverlay
         let storedAmbient = defaults.object(forKey: Keys.ambientEdgeIndicator) as? Bool ?? true
         let storedDrawerKey = defaults.string(forKey: Keys.drawerShortcut)
             .flatMap(EdgeHotkeyPreset.init(rawValue:)) ?? .controlOptionE
@@ -765,6 +798,7 @@ public final class EdgeDeckPreferences: ObservableObject {
         self.edgeTriggerEnabled = primarySideCfg.edgeTriggerEnabled
         self.edgeTriggerDwellMs = Self.clampDwell(storedDwell)
         self.pinned = primarySideCfg.pinned
+        self.pinBehaviorMode = storedPinBehaviorMode
         self.appearanceMode = storedAppearanceMode
         self.activeSkinID = storedActiveSkinID
         self.surfaceStyleOverride = storedSurfaceStyleOverride

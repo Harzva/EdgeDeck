@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 2,
+  "id": "mac-spaces-windows",
+  "name": "多屏与窗口速切",
+  "subtitle": "零权限查看桌面空间、运行中应用窗口与一键切换工作区场景",
+  "version": "1.0.0",
+  "icon": "macwindow.on.rectangle",
+  "order": 15,
+  "entry": "workbench/index.html",
+  "pinTo": ["drawer"],
+  "statusAction": "status",
+  "hasWorkbench": true,
+  "quickActionIDs": ["mission_control"],
+  "configSchema": [
+    {
+      "key": "hideBackgroundAgents",
+      "type": "boolean",
+      "title": "隐藏后台常驻代理应用",
+      "description": "开启后仅展示前台常规应用，隐藏菜单栏/UIElement 后台代理",
+      "defaultValue": true
+    }
+  ],
+  "actions": [
+    {
+      "id": "status",
+      "title": "获取桌面空间与运行应用状态",
+      "icon": "macwindow.on.rectangle",
+      "path": "spaces_windows.py",
+      "args": ["status"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 6
+    },
+    {
+      "id": "refresh",
+      "title": "刷新空间与应用列表",
+      "icon": "arrow.clockwise",
+      "path": "spaces_windows.py",
+      "args": ["status"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 6
+    },
+    {
+      "id": "workbench",
+      "title": "加载多屏与工作区场景控制台",
+      "icon": "rectangle.3.group",
+      "path": "spaces_windows.py",
+      "args": ["status", "--mode", "workbench"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 6
+    },
+    {
+      "id": "activate_app",
+      "title": "切换到指定应用",
+      "icon": "arrow.up.forward.app",
+      "path": "spaces_windows.py",
+      "args": ["activate_app"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5
+    },
+    {
+      "id": "mission_control",
+      "title": "打开调度中心 (Mission Control)",
+      "icon": "rectangle.grid.2x2",
+      "path": "spaces_windows.py",
+      "args": ["mission_control"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5
+    },
+    {
+      "id": "save_scene",
+      "title": "保存工作区场景",
+      "icon": "square.and.arrow.down",
+      "path": "spaces_windows.py",
+      "args": ["save_scene"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5
+    },
+    {
+      "id": "activate_scene",
+      "title": "一键切换工作区场景",
+      "icon": "play.rectangle",
+      "path": "spaces_windows.py",
+      "args": ["activate_scene"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 8
+    },
+    {
+      "id": "delete_scene",
+      "title": "删除工作区场景",
+      "icon": "trash",
+      "path": "spaces_windows.py",
+      "args": ["delete_scene"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 5
+    }
+  ]
+}

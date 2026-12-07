@@ -261,6 +261,54 @@ public enum EdgeMarketplaceCatalog {
             isOfficial: true
         ),
         EdgeMarketplaceItem(
+            id: "multi-home-accounts",
+            name: "多 Home 账号管理",
+            subtitle: "扫描默认与隔离 Home 多账号，多账号缩进展示 CLI / APP（Google 三按钮）",
+            version: "1.0.0",
+            author: "EdgeDeck Official",
+            icon: "person.2.badge.key.fill",
+            category: "ai",
+            tags: ["多账号", "Multi-Home", "CLI", "APP", "零TCC"],
+            bundledTemplateName: "multi-home-accounts",
+            isOfficial: true
+        ),
+        EdgeMarketplaceItem(
+            id: "clipboard-history",
+            name: "剪贴板历史",
+            subtitle: "零定时器事件驱动文本/链接/路径历史记录、置顶收藏与一键回填（自动跳过密码）",
+            version: "1.0.0",
+            author: "EdgeDeck Official",
+            icon: "clipboard.fill",
+            category: "workspace",
+            tags: ["剪贴板", "历史", "零轮询", "隐私保护"],
+            bundledTemplateName: "clipboard-history",
+            isOfficial: true
+        ),
+        EdgeMarketplaceItem(
+            id: "github-repo-radar",
+            name: "GitHub 仓库雷达",
+            subtitle: "基于 gh CLI 透视本地/远端仓库状态、PR/Issue 与语言分布（零凭据自持）",
+            version: "1.0.0",
+            author: "EdgeDeck Official",
+            icon: "chevron.left.forwardslash.chevron.right",
+            category: "workspace",
+            tags: ["GitHub", "Git", "仓库", "gh"],
+            bundledTemplateName: "github-repo-radar",
+            isOfficial: true
+        ),
+        EdgeMarketplaceItem(
+            id: "mac-spaces-windows",
+            name: "窗口与空间切换",
+            subtitle: "零 TCC 列出多桌面空间与当前可见窗口，一键置前聚焦应用（不触发录屏）",
+            version: "1.0.0",
+            author: "EdgeDeck Official",
+            icon: "macwindow.on.rectangle",
+            category: "system",
+            tags: ["多屏", "Spaces", "窗口切换", "零TCC"],
+            bundledTemplateName: "mac-spaces-windows",
+            isOfficial: true
+        ),
+        EdgeMarketplaceItem(
             id: "html-workbench-radar",
             name: "HTML 工作台雷达",
             subtitle: "按自定义关键字索引 index.html / main.html 与本地工作台，一键打开或钉入左侧",

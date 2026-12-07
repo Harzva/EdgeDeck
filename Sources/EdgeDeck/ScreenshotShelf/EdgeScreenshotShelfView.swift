@@ -1250,77 +1250,80 @@ private struct EdgeScreenshotStackCard: View {
 
     @State private var frontThumb: NSImage?
     @State private var secondThumb: NSImage?
+    @State private var thirdThumb: NSImage?
     @State private var isHovered: Bool = false
 
     var body: some View {
-        let backStroke = tokens.hairline
+        let backBorder = tokens.isDark ? Color.white.opacity(0.18) : Color.white.opacity(0.92)
+        let frontBorder = tokens.isDark ? Color.white.opacity(0.32) : Color.white
 
         VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .topTrailing) {
-                Color.clear
-                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 86, maxHeight: 86)
-                    .overlay {
-                        ZStack {
-                            if items.count >= 3 {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(tokens.isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.06))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .strokeBorder(backStroke, lineWidth: 0.75)
-                                    )
-                                    .scaleEffect(0.88)
-                                    .offset(y: -7)
-                                    .rotationEffect(.degrees(-3.5))
-                            }
+                GeometryReader { geo in
+                    let cardW = min(max(geo.size.width * 0.50, 52), 72)
+                    let cardH: CGFloat = 66
 
-                            ZStack {
-                                if let secondThumb {
-                                    Image(nsImage: secondThumb)
-                                        .resizable()
-                                        .interpolation(.high)
-                                        .aspectRatio(contentMode: .fill)
-                                } else {
-                                    tokens.subtleSurface
-                                }
-                            }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(backStroke, lineWidth: 0.75)
+                    ZStack {
+                        if items.count >= 3 {
+                            fanCard(
+                                image: thirdThumb,
+                                width: cardW,
+                                height: cardH,
+                                borderColor: backBorder,
+                                shadowRadius: 2.5
                             )
-                            .shadow(color: Color.black.opacity(tokens.isDark ? 0.35 : 0.12), radius: 3, y: 1)
-                            .scaleEffect(0.94)
-                            .offset(y: -3.5)
-                            .rotationEffect(.degrees(2.5))
+                            .rotationEffect(.degrees(-12), anchor: .bottom)
+                            .offset(x: -cardW * 0.34, y: 3)
 
-                            ZStack {
-                                if let frontThumb {
-                                    Image(nsImage: frontThumb)
-                                        .resizable()
-                                        .interpolation(.high)
-                                        .aspectRatio(contentMode: .fill)
-                                } else {
-                                    ZStack {
-                                        tokens.subtleSurface
-                                        Image(systemName: "photo.stack")
-                                            .font(.system(size: 16, weight: .medium))
-                                            .foregroundStyle(tokens.tertiaryText)
-                                    }
-                                }
-                            }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(backStroke, lineWidth: 0.75)
+                            fanCard(
+                                image: secondThumb,
+                                width: cardW,
+                                height: cardH,
+                                borderColor: backBorder,
+                                shadowRadius: 2.5
                             )
+                            .rotationEffect(.degrees(12), anchor: .bottom)
+                            .offset(x: cardW * 0.34, y: 3)
+
+                            fanCard(
+                                image: frontThumb,
+                                width: cardW,
+                                height: cardH,
+                                borderColor: frontBorder,
+                                shadowRadius: 4
+                            )
+                            .rotationEffect(.degrees(0))
+                            .offset(x: 0, y: 1)
+                        } else {
+                            fanCard(
+                                image: secondThumb,
+                                width: cardW,
+                                height: cardH,
+                                borderColor: backBorder,
+                                shadowRadius: 2.5
+                            )
+                            .rotationEffect(.degrees(10), anchor: .bottom)
+                            .offset(x: cardW * 0.22, y: 3)
+
+                            fanCard(
+                                image: frontThumb,
+                                width: cardW,
+                                height: cardH,
+                                borderColor: frontBorder,
+                                shadowRadius: 4
+                            )
+                            .rotationEffect(.degrees(-6), anchor: .bottom)
+                            .offset(x: -cardW * 0.16, y: 1)
                         }
-                        .padding(.top, 7)
-                        .padding(.horizontal, 4)
                     }
-                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .onTapGesture(perform: onTap)
+                    .frame(width: geo.size.width, height: geo.size.height)
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 86, maxHeight: 86)
+                .background(tokens.subtleSurface.opacity(0.65))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipped()
+                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .onTapGesture(perform: onTap)
 
                 HStack(spacing: 3) {
                     if isSelecting {
@@ -1346,6 +1349,9 @@ private struct EdgeScreenshotStackCard: View {
                 .padding(5)
                 .allowsHitTesting(false)
             }
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 86, maxHeight: 86)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .clipped()
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("图集 · \(items.count) 张")
@@ -1408,15 +1414,52 @@ private struct EdgeScreenshotStackCard: View {
                 Label("删除整个图集", systemImage: "trash")
             }
         }
-        .task(id: "\(batchID)|\(items.count)") {
+        .task(id: "\(batchID)|\(items.count)|\(items.prefix(3).map(\.id).joined(separator: ","))") {
             if let first = items.first {
                 frontThumb = await store.thumbnail(for: first, maxPixelSize: EdgeScreenshotShelfStore.defaultThumbnailMaxPixelSize)
+            } else {
+                frontThumb = nil
             }
             if items.count >= 2 {
                 secondThumb = await store.thumbnail(for: items[1], maxPixelSize: EdgeScreenshotShelfStore.defaultThumbnailMaxPixelSize)
+            } else {
+                secondThumb = nil
+            }
+            if items.count >= 3 {
+                thirdThumb = await store.thumbnail(for: items[2], maxPixelSize: EdgeScreenshotShelfStore.defaultThumbnailMaxPixelSize)
+            } else {
+                thirdThumb = nil
             }
         }
         .accessibilityIdentifier("edgedeck.screenshots.stack.\(batchID)")
+    }
+
+    private func fanCard(
+        image: NSImage?,
+        width: CGFloat,
+        height: CGFloat,
+        borderColor: Color,
+        shadowRadius: CGFloat
+    ) -> some View {
+        Color.clear
+            .frame(width: width, height: height)
+            .overlay {
+                if let image {
+                    Image(nsImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fill)
+                } else {
+                    tokens.subtleSurface
+                }
+            }
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(borderColor, lineWidth: 1.0)
+            )
+            .shadow(color: Color.black.opacity(tokens.isDark ? 0.42 : 0.16), radius: shadowRadius, y: 2)
     }
 
     private func stackMiniAction(
@@ -1451,25 +1494,42 @@ private struct EdgeScreenshotStackFilmstripCard: View {
     let onDeleteStack: @MainActor () -> Void
 
     @State private var frontThumb: NSImage?
+    @State private var secondThumb: NSImage?
     @State private var isHovered: Bool = false
 
     var body: some View {
+        let backBorder = tokens.isDark ? Color.white.opacity(0.18) : Color.white.opacity(0.92)
+        let frontBorder = tokens.isDark ? Color.white.opacity(0.32) : Color.white
+
         HStack(spacing: 10) {
             ZStack(alignment: .topTrailing) {
-                Color.clear
-                    .frame(width: 82, height: 56)
-                    .overlay {
-                        if let frontThumb {
-                            Image(nsImage: frontThumb)
-                                .resizable()
-                                .interpolation(.high)
-                                .aspectRatio(contentMode: .fill)
-                        } else {
-                            tokens.subtleSurface
-                        }
+                ZStack {
+                    if items.count >= 2 {
+                        miniFanCard(
+                            image: secondThumb,
+                            width: 42,
+                            height: 42,
+                            borderColor: backBorder,
+                            shadowRadius: 2
+                        )
+                        .rotationEffect(.degrees(10), anchor: .bottom)
+                        .offset(x: 9, y: 2)
                     }
-                    .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                    miniFanCard(
+                        image: frontThumb,
+                        width: 42,
+                        height: 42,
+                        borderColor: frontBorder,
+                        shadowRadius: 3
+                    )
+                    .rotationEffect(.degrees(items.count >= 2 ? -6 : 0), anchor: .bottom)
+                    .offset(x: items.count >= 2 ? -7 : 0, y: 1)
+                }
+                .frame(width: 82, height: 56)
+                .background(tokens.subtleSurface.opacity(0.65))
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .clipped()
 
                 HStack(spacing: 2) {
                     Image(systemName: "square.stack.3d.up.fill")
@@ -1483,7 +1543,11 @@ private struct EdgeScreenshotStackFilmstripCard: View {
                 .padding(.vertical, 2)
                 .background(Capsule(style: .continuous).fill(Color.black.opacity(0.68)))
                 .padding(4)
+                .allowsHitTesting(false)
             }
+            .frame(width: 82, height: 56)
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .clipped()
             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             .onTapGesture(perform: onTap)
 
@@ -1576,11 +1640,46 @@ private struct EdgeScreenshotStackFilmstripCard: View {
             Divider()
             Button(role: .destructive, action: onDeleteStack) { Label("删除整个图集", systemImage: "trash") }
         }
-        .task(id: batchID) {
+        .task(id: "\(batchID)|\(items.count)|\(items.prefix(2).map(\.id).joined(separator: ","))") {
             if let first = items.first {
                 frontThumb = await store.thumbnail(for: first, maxPixelSize: EdgeScreenshotShelfStore.defaultThumbnailMaxPixelSize)
+            } else {
+                frontThumb = nil
+            }
+            if items.count >= 2 {
+                secondThumb = await store.thumbnail(for: items[1], maxPixelSize: EdgeScreenshotShelfStore.defaultThumbnailMaxPixelSize)
+            } else {
+                secondThumb = nil
             }
         }
+    }
+
+    private func miniFanCard(
+        image: NSImage?,
+        width: CGFloat,
+        height: CGFloat,
+        borderColor: Color,
+        shadowRadius: CGFloat
+    ) -> some View {
+        Color.clear
+            .frame(width: width, height: height)
+            .overlay {
+                if let image {
+                    Image(nsImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fill)
+                } else {
+                    tokens.subtleSurface
+                }
+            }
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(borderColor, lineWidth: 0.9)
+            )
+            .shadow(color: Color.black.opacity(tokens.isDark ? 0.42 : 0.16), radius: shadowRadius, y: 1.5)
     }
 }
 
