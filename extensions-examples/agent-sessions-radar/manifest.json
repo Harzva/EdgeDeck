@@ -56,7 +56,7 @@
       "id": "status",
       "title": "刷新会话雷达",
       "icon": "arrow.clockwise",
-      "path": "radar.py",
+      "path": "bin/edgedeck-agent-sessions",
       "args": ["status"],
       "readOnly": true,
       "allowURLTrigger": false,

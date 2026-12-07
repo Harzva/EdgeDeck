@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>zh_CN</string>
+	<key>CFBundleDisplayName</key>
+	<string>EdgeDeck</string>
+	<key>CFBundleExecutable</key>
+	<string>EdgeDeck</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.edgedeck.app</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>EdgeDeck</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>__VERSION__</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>io.edgedeck.app.url</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>edgedeck</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>__BUILD__</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>SUFeedURL</key>
+	<string>__SU_FEED_URL__</string>
+	<key>SUPublicEDKey</key>
+	<string>__SU_PUBLIC_ED_KEY__</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>43200</integer>
+	<key>SUAllowsAutomaticUpdates</key>
+	<true/>
+	<key>SUAutomaticallyUpdate</key>
+	<false/>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>EdgeDeck 仅在你主动使用窗口录屏、截图暂存架预览或窗口识别时访问屏幕画面，所有数据均保留在本机。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>EdgeDeck 仅在你开启「录制麦克风」选项进行窗口录屏时使用麦克风，未开启录屏时绝不访问麦克风。</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>EdgeDeck 仅在你主动触发应用联动、窗口控制或扩展操作时向目标应用发送系统事件。</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>EdgeDeck 仅在你主动授权桌面截图目录作为「截图暂存架」来源时读取桌面截图文件。</string>
+</dict>
+</plist>

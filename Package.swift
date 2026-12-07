@@ -16,6 +16,9 @@ let package = Package(
             targets: ["EdgeDeck"]
         ),
     ],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.6.4"),
+    ],
     targets: [
         .target(
             name: "EdgeDeckCore",
@@ -23,7 +26,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "EdgeDeck",
-            dependencies: ["EdgeDeckCore"],
+            dependencies: [
+                "EdgeDeckCore",
+                .product(name: "Sparkle", package: "Sparkle"),
+            ],
             path: "Sources/EdgeDeck"
         ),
         .testTarget(

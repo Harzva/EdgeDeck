@@ -12,6 +12,7 @@ public enum EdgeScreenshotFilter: String, CaseIterable, Identifiable, Sendable {
     case screenshots
     case imported
     case pinned
+    case recordings
 
     public var id: String { rawValue }
 
@@ -21,6 +22,7 @@ public enum EdgeScreenshotFilter: String, CaseIterable, Identifiable, Sendable {
         case .screenshots: return "截图"
         case .imported: return "导入"
         case .pinned: return "收藏"
+        case .recordings: return "录屏"
         }
     }
 
@@ -30,6 +32,7 @@ public enum EdgeScreenshotFilter: String, CaseIterable, Identifiable, Sendable {
         case .screenshots: return "camera.viewfinder"
         case .imported: return "photo.stack"
         case .pinned: return "pin.fill"
+        case .recordings: return "record.circle"
         }
     }
 }
@@ -146,35 +149,6 @@ public final class EdgeQuickLookController: NSObject, QLPreviewPanelDataSource, 
     }
 }
 
-// MARK: - Thread-Safe Multi-File Drop Collector
-
-private final class EdgeDroppedURLCollector: @unchecked Sendable {
-    private let lock = NSLock()
-    private var remaining: Int
-    private var collected: [URL] = []
-    private let completion: @Sendable ([URL]) -> Void
-
-    init(expectedCount: Int, completion: @escaping @Sendable ([URL]) -> Void) {
-        self.remaining = expectedCount
-        self.completion = completion
-    }
-
-    func record(_ url: URL?) {
-        lock.lock()
-        if let url, url.isFileURL {
-            collected.append(url.standardizedFileURL)
-        }
-        remaining -= 1
-        let finished = remaining <= 0
-        let snapshot = finished ? collected : []
-        lock.unlock()
-
-        if finished {
-            completion(snapshot)
-        }
-    }
-}
-
 // MARK: - Left-Edge Screenshot Clothesline / Shelf View
 
 public struct EdgeScreenshotShelfView: View {
@@ -184,9 +158,12 @@ public struct EdgeScreenshotShelfView: View {
 
     @ObservedObject public var store: EdgeScreenshotShelfStore
     @ObservedObject public var preferences: EdgeDeckPreferences
+    @ObservedObject private var recorder = EdgeScreenRecorderEngine.shared
+    @ObservedObject private var recordingStore = EdgeScreenRecordingStore.shared
     public let onAuthorizedFolderChanged: (@MainActor () -> Void)?
     public let onDropCompleted: (@MainActor () -> Void)?
     public let onRouteNonImageDrop: (@MainActor ([URL]) -> Void)?
+    public let onRouteDroppedPayload: (@MainActor ([URL], [String]) -> Bool)?
 
     @State private var selectedFilter: EdgeScreenshotFilter
     @State private var layout: EdgeScreenshotLayout
@@ -209,13 +186,15 @@ public struct EdgeScreenshotShelfView: View {
         initialLayout: EdgeScreenshotLayout = .grid,
         onAuthorizedFolderChanged: (@MainActor () -> Void)? = nil,
         onDropCompleted: (@MainActor () -> Void)? = nil,
-        onRouteNonImageDrop: (@MainActor ([URL]) -> Void)? = nil
+        onRouteNonImageDrop: (@MainActor ([URL]) -> Void)? = nil,
+        onRouteDroppedPayload: (@MainActor ([URL], [String]) -> Bool)? = nil
     ) {
         self.store = store
         self.preferences = preferences
         self.onAuthorizedFolderChanged = onAuthorizedFolderChanged
         self.onDropCompleted = onDropCompleted
         self.onRouteNonImageDrop = onRouteNonImageDrop
+        self.onRouteDroppedPayload = onRouteDroppedPayload
         self._selectedFilter = State(initialValue: initialFilter)
         self._layout = State(initialValue: initialLayout)
     }
@@ -241,6 +220,8 @@ public struct EdgeScreenshotShelfView: View {
             return store.importedItems
         case .pinned:
             return store.pinnedItems
+        case .recordings:
+            return []
         }
     }
 
@@ -293,7 +274,7 @@ public struct EdgeScreenshotShelfView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .html], isTargeted: $isDropTargeted) { providers in
                 handleFileDrop(providers)
             }
             .onChange(of: isDropTargeted) { targeted in
@@ -306,26 +287,41 @@ public struct EdgeScreenshotShelfView: View {
         .onAppear {
             store.cancelScheduledPurge()
             store.refreshNow()
+            recordingStore.refresh()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: EdgeScreenRecorderEngine.didFinishRecordingRevealNotification)) { _ in
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.92)) {
+                selectedFilter = .recordings
+                expandedBatchID = nil
+                isSelecting = false
+                selectedIDs.removeAll()
+            }
+            recordingStore.refresh()
         }
     }
 
     // MARK: - Header Action Strip (Zero Nested Bordered Banners)
 
     private var headerActionStrip: some View {
-        HStack(spacing: 6) {
+        let isRecording: Bool = {
+            if case .recording = recorder.state { return true }
+            return false
+        }()
+        return HStack(spacing: 5) {
             Button {
                 captureClipboard()
             } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Image(systemName: "doc.on.clipboard.fill")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 10.5, weight: .semibold))
                     Text("抓剪贴板")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
                 .foregroundStyle(tokens.activePillText)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 9.5)
+                .padding(.vertical, 5.5)
                 .background(
                     Capsule(style: .continuous)
                         .fill(tokens.activePillFill)
@@ -335,7 +331,45 @@ public struct EdgeScreenshotShelfView: View {
             .help("手动抓取剪贴板图片（自动跳过密码管理器隐私内容）")
             .accessibilityIdentifier("edgedeck.screenshots.captureClipboard")
 
-            Spacer(minLength: 4)
+            Button {
+                if isRecording {
+                    Task { @MainActor in
+                        await recorder.stopRecording(cancelled: false)
+                    }
+                } else {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.92)) {
+                        selectedFilter = .recordings
+                        expandedBatchID = nil
+                        isSelecting = false
+                        selectedIDs.removeAll()
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: isRecording ? "stop.circle.fill" : "record.circle")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text(isRecording ? "停止" : "录屏")
+                        .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .foregroundStyle(isRecording ? .white : (selectedFilter == .recordings ? tokens.activePillText : tokens.primaryText))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5.5)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(
+                            isRecording
+                                ? Color(red: 0.90, green: 0.24, blue: 0.24)
+                                : (selectedFilter == .recordings ? tokens.accent : tokens.subtleSurface)
+                        )
+                )
+            }
+            .buttonStyle(.plain)
+            .help("打开窗口/终端录屏面板（或按 \(preferences.recordShortcut.displayName) 直接点选窗口开录）")
+            .accessibilityIdentifier("edgedeck.screenshots.recordToggle")
+
+            Spacer(minLength: 2)
 
             layoutToggleButton
 
@@ -423,6 +457,32 @@ public struct EdgeScreenshotShelfView: View {
                 }
             }
 
+            Section("录屏与 GIF") {
+                let isRecNow: Bool = {
+                    if case .recording = recorder.state { return true }
+                    return false
+                }()
+                Button(isRecNow ? "停止窗口录屏" : "点选窗口录屏 (\(preferences.recordShortcut.displayName))") {
+                    launchInteractiveWindowPicker()
+                }
+                Menu("录屏时长上限") {
+                    ForEach(EdgeRecordingDurationPreset.allCases) { preset in
+                        Button {
+                            preferences.recordingMaxDurationSeconds = preset.rawValue
+                        } label: {
+                            if preferences.recordingMaxDurationSeconds == preset.rawValue {
+                                Label(preset.displayName, systemImage: "checkmark")
+                            } else {
+                                Text(preset.displayName)
+                            }
+                        }
+                    }
+                }
+                Toggle("录制系统声音", isOn: $preferences.recordingCaptureSystemAudio)
+                Toggle("录完自动导出 GIF", isOn: $preferences.recordingAutoExportGIF)
+                Toggle("录完自动复制视频路径", isOn: $preferences.recordingAutoCopyPath)
+            }
+
             Section("路径设置") {
                 Button("自定义截图目录…") {
                     promptSystemFolderAuthorization()
@@ -430,12 +490,25 @@ public struct EdgeScreenshotShelfView: View {
                 Button("自定义图片导入目录…") {
                     promptCustomImportedFolderAuthorization()
                 }
+                Button("自定义录屏保存目录…") {
+                    promptCustomRecordingFolderAuthorization()
+                }
                 Button("在访达打开导入目录") {
                     openImportedDirectory()
+                }
+                Button("在访达打开录屏目录") {
+                    _ = try? recordingStore.ensureOutputDirectory()
+                    NSWorkspace.shared.open(recordingStore.effectiveOutputDirectory)
                 }
                 if store.customImportedFolderURL != nil {
                     Button("恢复默认导入目录") {
                         resetCustomImportedFolder()
+                    }
+                }
+                if recordingStore.customOutputFolderURL != nil {
+                    Button("恢复默认录屏目录") {
+                        recordingStore.clearCustomOutputFolder()
+                        showFeedback("已恢复默认录屏保存目录", tone: "info")
                     }
                 }
                 if store.authorizedFolderURL != nil {
@@ -558,62 +631,70 @@ public struct EdgeScreenshotShelfView: View {
 
     private var filterBar: some View {
         HStack(spacing: 4) {
-            ForEach(EdgeScreenshotFilter.allCases) { filter in
-                let isSelected = selectedFilter == filter
-                let count = countForFilter(filter)
-                Button {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.92)) {
-                        selectedFilter = filter
-                        expandedBatchID = nil
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(EdgeScreenshotFilter.allCases) { filter in
+                        let isSelected = selectedFilter == filter
+                        let count = countForFilter(filter)
+                        Button {
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.92)) {
+                                selectedFilter = filter
+                                expandedBatchID = nil
+                                if filter == .recordings {
+                                    isSelecting = false
+                                    selectedIDs.removeAll()
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text(filter.displayName)
+                                    .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                                    .fixedSize(horizontal: true, vertical: false)
+                                if count > 0 {
+                                    Text("\(count)")
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .monospacedDigit()
+                                        .opacity(isSelected ? 0.78 : 0.65)
+                                }
+                            }
+                            .foregroundStyle(isSelected ? tokens.activePillText : tokens.secondaryText)
+                            .padding(.horizontal, 7.5)
+                            .padding(.vertical, 4.5)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(isSelected ? tokens.activePillFill : tokens.inactivePillFill)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("edgedeck.screenshots.filter.\(filter.rawValue)")
                     }
-                } label: {
-                    HStack(spacing: 3.5) {
-                        Text(filter.displayName)
-                            .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
-                            .fixedSize(horizontal: true, vertical: false)
-                        if count > 0 {
-                            Text("\(count)")
-                                .font(.system(size: 9, weight: .semibold))
-                                .monospacedDigit()
-                                .opacity(isSelected ? 0.78 : 0.65)
+                }
+            }
+
+            if selectedFilter != .recordings {
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        isSelecting.toggle()
+                        if !isSelecting {
+                            selectedIDs.removeAll()
                         }
                     }
-                    .foregroundStyle(isSelected ? tokens.activePillText : tokens.secondaryText)
-                    .padding(.horizontal, 8.5)
-                    .padding(.vertical, 4.5)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(isSelected ? tokens.activePillFill : tokens.inactivePillFill)
-                    )
+                } label: {
+                    Text(isSelecting ? "完成" : "多选")
+                        .font(.system(size: 10, weight: .semibold))
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(isSelecting ? tokens.activePillText : tokens.secondaryText)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4.5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isSelecting ? tokens.accent : tokens.subtleSurface)
+                        )
                 }
                 .buttonStyle(.plain)
-                .accessibilityIdentifier("edgedeck.screenshots.filter.\(filter.rawValue)")
+                .help(isSelecting ? "退出多选模式" : "多选批量复制图片或路径")
+                .accessibilityIdentifier("edgedeck.screenshots.multiselect")
             }
-
-            Spacer(minLength: 2)
-
-            Button {
-                withAnimation(.easeOut(duration: 0.16)) {
-                    isSelecting.toggle()
-                    if !isSelecting {
-                        selectedIDs.removeAll()
-                    }
-                }
-            } label: {
-                Text(isSelecting ? "完成" : "多选")
-                    .font(.system(size: 10, weight: .semibold))
-                    .fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(isSelecting ? tokens.activePillText : tokens.secondaryText)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4.5)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(isSelecting ? tokens.accent : tokens.subtleSurface)
-                    )
-            }
-            .buttonStyle(.plain)
-            .help(isSelecting ? "退出多选模式" : "多选批量复制图片或路径")
-            .accessibilityIdentifier("edgedeck.screenshots.multiselect")
         }
     }
 
@@ -740,10 +821,11 @@ public struct EdgeScreenshotShelfView: View {
 
     private func countForFilter(_ filter: EdgeScreenshotFilter) -> Int {
         switch filter {
-        case .all: return store.items.count
+        case .all: return store.items.count + recordingStore.items.count
         case .screenshots: return store.screenshotCategoryItems.count
         case .imported: return store.importedItems.count
         case .pinned: return store.pinnedItems.count
+        case .recordings: return recordingStore.items.count
         }
     }
 
@@ -751,7 +833,23 @@ public struct EdgeScreenshotShelfView: View {
 
     @ViewBuilder
     private var contentBody: some View {
-        if let expanded = expandedStackInfo {
+        if selectedFilter == .recordings {
+            ScrollView(.vertical, showsIndicators: false) {
+                EdgeScreenRecorderPanelView(
+                    preferences: preferences,
+                    recordingStore: recordingStore,
+                    recorder: recorder,
+                    onLaunchWindowPicker: {
+                        launchInteractiveWindowPicker()
+                    },
+                    onStatusFeedback: { message, tone in
+                        showFeedback(message, tone: tone)
+                    }
+                )
+                .padding(.bottom, 16)
+            }
+            .edgeScrollBottomFade(height: 14)
+        } else if let expanded = expandedStackInfo {
             let stackItems = expanded.items
             ScrollView(.vertical, showsIndicators: false) {
                 itemsCollectionView(stackItems)
@@ -760,16 +858,112 @@ public struct EdgeScreenshotShelfView: View {
             .edgeScrollBottomFade(height: 14)
         } else {
             let entries = displayedEntries
-            if entries.isEmpty {
+            let showRecentRecordingsStrip = (selectedFilter == .all && !recordingStore.items.isEmpty)
+            if entries.isEmpty && !showRecentRecordingsStrip {
                 emptyStateView
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
-                    entriesCollectionView(entries, flatItems: displayedItems)
-                        .padding(.bottom, isSelecting && !selectedIDs.isEmpty ? 54 : 16)
+                    VStack(alignment: .leading, spacing: 8) {
+                        if showRecentRecordingsStrip {
+                            recentRecordingsAllShelfStrip
+                        }
+                        if !entries.isEmpty {
+                            entriesCollectionView(entries, flatItems: displayedItems)
+                        }
+                    }
+                    .padding(.bottom, isSelecting && !selectedIDs.isEmpty ? 54 : 16)
                 }
                 .edgeScrollBottomFade(height: 14)
             }
         }
+    }
+
+    private var recentRecordingsAllShelfStrip: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Image(systemName: "record.circle.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.94, green: 0.30, blue: 0.30))
+                Text("最近录屏与 GIF")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(tokens.secondaryText)
+                Text("\(recordingStore.items.count)")
+                    .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(tokens.tertiaryText)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Capsule(style: .continuous).fill(tokens.subtleSurface))
+                Spacer()
+                Button("管理录屏 →") {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.92)) {
+                        selectedFilter = .recordings
+                        expandedBatchID = nil
+                        isSelecting = false
+                        selectedIDs.removeAll()
+                    }
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(tokens.accent)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(recordingStore.items.prefix(4)) { clip in
+                        HStack(spacing: 6) {
+                            Button {
+                                EdgeMediaPreviewWindowController.shared.preview(
+                                    url: clip.gifURL ?? clip.videoURL,
+                                    title: clip.title
+                                )
+                            } label: {
+                                HStack(spacing: 5) {
+                                    EdgeMediaThumbnailView(
+                                        url: clip.gifURL ?? clip.videoURL,
+                                        cornerRadius: 6,
+                                        showPlayBadge: true,
+                                        badgeLabel: clip.gifURL != nil ? "GIF" : clip.formattedDuration
+                                    )
+                                    .frame(width: 88, height: 52)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(clip.title)
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(tokens.primaryText)
+                                            .lineLimit(1)
+                                            .frame(maxWidth: 96, alignment: .leading)
+                                        Text("\(clip.formattedDuration) · \(clip.gifURL != nil ? "MP4+GIF" : "MP4")")
+                                            .font(.system(size: 8.5, design: .monospaced))
+                                            .foregroundStyle(tokens.tertiaryText)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .help("点击预览：\(clip.title)")
+
+                            Button {
+                                let pb = NSPasteboard.general
+                                pb.clearContents()
+                                pb.setString(clip.videoPath, forType: .string)
+                                showFeedback("已复制录屏路径", tone: "ok")
+                            } label: {
+                                Image(systemName: "link")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(tokens.secondaryText)
+                            }
+                            .buttonStyle(.plain)
+                            .help("复制 MP4 路径")
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(tokens.subtleSurface.opacity(0.75))
+                        )
+                    }
+                }
+            }
+        }
+        .padding(.bottom, 2)
     }
 
     @ViewBuilder
@@ -989,7 +1183,7 @@ public struct EdgeScreenshotShelfView: View {
                 Image(systemName: "arrow.down.doc.fill")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(tokens.accent)
-                Text("松手暂存截图到左侧架")
+                Text("松手暂存截图，或自动收藏链接与文件")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(tokens.primaryText)
             }
@@ -1073,6 +1267,35 @@ public struct EdgeScreenshotShelfView: View {
     private func openStagingDirectory() {
         try? store.paths.ensureCoreDirectories()
         NSWorkspace.shared.open(store.paths.screenshotsStagingDirectory)
+    }
+
+    private func launchInteractiveWindowPicker() {
+        recorder.toggleInteractiveWindowRecording(
+            preferences: preferences,
+            store: recordingStore,
+            onPermissionMissing: {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.92)) {
+                    selectedFilter = .recordings
+                }
+            },
+            onStatusNotice: { notice in
+                showFeedback(notice, tone: "warn")
+            }
+        )
+    }
+
+    private func promptCustomRecordingFolderAuthorization() {
+        let panel = NSOpenPanel()
+        panel.title = "选择录屏 / GIF 保存目录"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = recordingStore.effectiveOutputDirectory
+        if panel.runModal() == .OK, let url = panel.url {
+            recordingStore.setCustomOutputFolder(url)
+            showFeedback("已设置录屏目录：\(url.lastPathComponent)", tone: "ok")
+        }
     }
 
     private func copyScreenshotToPasteboard(_ item: EdgeScreenshotItem) {
@@ -1161,74 +1384,64 @@ public struct EdgeScreenshotShelfView: View {
     }
 
     private func handleFileDrop(_ providers: [NSItemProvider]) -> Bool {
-        let typeID = UTType.fileURL.identifier
-        let matching = providers.filter { $0.hasItemConformingToTypeIdentifier(typeID) }
-        guard !matching.isEmpty else { return false }
-
-        isDropTargeted = false
-        onDropCompleted?()
-
-        let collector = EdgeDroppedURLCollector(expectedCount: matching.count) { urls in
-            Task { @MainActor in
-                guard !urls.isEmpty else { return }
-                var imageURLs: [URL] = []
-                var otherURLs: [URL] = []
-                for url in urls {
+        let accepted = EdgePinnedDropHelper.extractPayload(providers: providers) { urls, strings in
+            var imageURLs: [URL] = []
+            var otherURLs: [URL] = []
+            for url in urls {
+                if url.isFileURL {
                     let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
                     if !isDir && EdgeScreenshotShelfStore.supportedExtensions.contains(url.pathExtension.lowercased()) {
                         imageURLs.append(url)
                     } else {
                         otherURLs.append(url)
                     }
+                } else {
+                    otherURLs.append(url)
                 }
+            }
 
-                var stagedCount = 0
-                if !imageURLs.isEmpty {
-                    do {
-                        let staged = try store.stageDroppedImageURLs(imageURLs)
-                        stagedCount = staged.count
-                    } catch {
-                        showFeedback(error.localizedDescription, tone: "error")
-                    }
+            var stagedCount = 0
+            if !imageURLs.isEmpty {
+                do {
+                    let staged = try store.stageDroppedImageURLs(imageURLs)
+                    stagedCount = staged.count
+                } catch {
+                    showFeedback(error.localizedDescription, tone: "error")
                 }
+            }
 
-                if !otherURLs.isEmpty {
-                    if let onRouteNonImageDrop {
-                        onRouteNonImageDrop(otherURLs)
-                        if stagedCount > 0 {
-                            showFeedback("已暂存 \(stagedCount) 张截图，其余文件已自动归类", tone: "ok")
-                        }
-                    } else if stagedCount == 0 {
-                        showFeedback("未识别到完整图片文件（支持 PNG / JPG / HEIC / WebP）", tone: "warn")
-                    } else {
+            if !otherURLs.isEmpty || !strings.isEmpty {
+                if let onRouteDroppedPayload {
+                    let routed = onRouteDroppedPayload(otherURLs, strings)
+                    if stagedCount > 0 && routed {
+                        showFeedback("已暂存 \(stagedCount) 张截图，其余内容已自动归类", tone: "ok")
+                    } else if stagedCount > 0 {
                         showFeedback("已暂存 \(stagedCount) 张截图", tone: "ok")
+                    } else if !routed {
+                        showFeedback("未识别到可暂存图片或可收藏链接", tone: "warn")
                     }
-                } else if stagedCount > 0 {
-                    showFeedback("已暂存 \(stagedCount) 张截图", tone: "ok")
-                } else {
+                } else if !otherURLs.isEmpty, let onRouteNonImageDrop {
+                    onRouteNonImageDrop(otherURLs)
+                    if stagedCount > 0 {
+                        showFeedback("已暂存 \(stagedCount) 张截图，其余文件已自动归类", tone: "ok")
+                    }
+                } else if stagedCount == 0 {
                     showFeedback("未识别到完整图片文件（支持 PNG / JPG / HEIC / WebP）", tone: "warn")
+                } else {
+                    showFeedback("已暂存 \(stagedCount) 张截图", tone: "ok")
                 }
+            } else if stagedCount > 0 {
+                showFeedback("已暂存 \(stagedCount) 张截图", tone: "ok")
+            } else {
+                showFeedback("未识别到完整图片文件（支持 PNG / JPG / HEIC / WebP）", tone: "warn")
             }
         }
 
-        for provider in matching {
-            provider.loadItem(forTypeIdentifier: typeID, options: nil) { rawItem, _ in
-                let resolvedURL: URL?
-                if let data = rawItem as? Data {
-                    resolvedURL = URL(dataRepresentation: data, relativeTo: nil)
-                } else if let url = rawItem as? URL {
-                    resolvedURL = url
-                } else if let nsURL = rawItem as? NSURL {
-                    resolvedURL = nsURL as URL
-                } else if let pathString = rawItem as? String {
-                    resolvedURL = URL(string: pathString) ?? URL(fileURLWithPath: pathString)
-                } else {
-                    resolvedURL = nil
-                }
-                collector.record(resolvedURL)
-            }
+        if accepted {
+            isDropTargeted = false
+            onDropCompleted?()
         }
-        return true
+        return accepted
     }
 
     private func showFeedback(_ text: String, tone: String) {

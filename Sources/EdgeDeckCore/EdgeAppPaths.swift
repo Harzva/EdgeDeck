@@ -59,6 +59,18 @@ public struct EdgeAppPaths: Equatable, Sendable {
         screenshotsDirectory.appendingPathComponent("Pinned", isDirectory: true)
     }
 
+    public var recordingsDirectory: URL {
+        baseURL.appendingPathComponent("Recordings", isDirectory: true)
+    }
+
+    public var mediaDownloadsDirectory: URL {
+        baseURL.appendingPathComponent("MediaDownloads", isDirectory: true)
+    }
+
+    public var dropRelayDirectory: URL {
+        baseURL.appendingPathComponent("DropRelay", isDirectory: true)
+    }
+
     public var schemasDirectory: URL {
         baseURL.appendingPathComponent("Schemas", isDirectory: true)
     }
@@ -95,6 +107,8 @@ public struct EdgeAppPaths: Equatable, Sendable {
             screenshotsStagingDirectory,
             screenshotsImportedDirectory,
             screenshotsPinnedDirectory,
+            recordingsDirectory,
+            mediaDownloadsDirectory,
             schemasDirectory,
         ]
         for directory in directories {

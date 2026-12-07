@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import stat
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -157,7 +158,6 @@ class TestRadarDiscovery(unittest.TestCase):
             res2 = radar.scan_workbenches(cfg_no_idx)["workbenches"]
             self.assertEqual({w["filename"] for w in res2}, {"overview.htm", "媒体素材总览.html"})
 
-
     def test_skips_heavy_dirs_and_symlinks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -297,6 +297,88 @@ class TestRadarActionsAndSecurity(unittest.TestCase):
             bad_code, bad_payload = radar.action_pin_to_edgedeck({"path": str(sh_file), "dryRun": True})
             self.assertEqual(bad_code, 2)
             self.assertFalse(bad_payload["ok"])
+
+
+class TestRustL1RadarParity(unittest.TestCase):
+    def test_rust_native_binary_manifest_and_contract_parity(self) -> None:
+        manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+        bin_path = EXT_ROOT / "bin" / "edgedeck-html-radar"
+        self.assertTrue(bin_path.exists(), "Rust L1 binary bin/edgedeck-html-radar must exist")
+        self.assertFalse(bin_path.is_symlink(), "Extension binary must be a regular file, never a symlink")
+        self.assertTrue(bool(bin_path.stat().st_mode & stat.S_IXUSR), "Binary must be chmod +x")
+        self.assertLess(bin_path.stat().st_size, 1_048_576, "Stripped LTO binary must stay < 1 MB")
+
+        for action in manifest["actions"]:
+            self.assertEqual(action["path"], "bin/edgedeck-html-radar")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "proj-alpha").mkdir()
+            wb = root / "proj-alpha" / "index.html"
+            wb.write_text(
+                "<!doctype html><html><head><title>素材工作台 &amp; 预览</title></head><body></body></html>",
+                encoding="utf-8",
+            )
+            os.chmod(wb, 0o644)
+
+            (root / "proj-gamma").mkdir()
+            (root / "proj-gamma" / "overview.htm").write_text(
+                "<html><head><title>Ops Studio Console</title></head></html>",
+                encoding="utf-8",
+            )
+
+            cfg_dict = {
+                "scanDirectories": str(root),
+                "filenameKeywords": "素材,workbench.html",
+                "titleKeywords": "工作台,console",
+                "maxDepth": 3,
+                "maxResults": 30,
+                "includeIndexHTML": True,
+            }
+            env = {
+                **os.environ,
+                "HOME": str(root),
+                "EDGEDECK_EXT_CONFIG_JSON": json.dumps(cfg_dict, ensure_ascii=False),
+            }
+            proc = subprocess.run([str(bin_path), "status"], env=env, capture_output=True, text=True, timeout=5.0, check=False)
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            rust_snap = json.loads(proc.stdout)
+
+            _, py_snap = radar.action_status(radar.sanitize_config(cfg_dict))
+            self.assertEqual(rust_snap["badge"], py_snap["badge"])
+            self.assertEqual(rust_snap["tone"], py_snap["tone"])
+            self.assertEqual(rust_snap["items"], py_snap["items"])
+
+            r_wbs = {w["filename"]: w for w in rust_snap["state"]["workbenches"]}
+            p_wbs = {w["filename"]: w for w in py_snap["state"]["workbenches"]}
+            self.assertEqual(set(r_wbs.keys()), set(p_wbs.keys()))
+            for fname in r_wbs:
+                self.assertEqual(r_wbs[fname]["title"], p_wbs[fname]["title"])
+                self.assertEqual(r_wbs[fname]["matchSource"], p_wbs[fname]["matchSource"])
+                self.assertEqual(r_wbs[fname]["filenameMatches"], p_wbs[fname]["filenameMatches"])
+                self.assertEqual(r_wbs[fname]["titleMatches"], p_wbs[fname]["titleMatches"])
+
+            # Verify pin-to-edgedeck URL encoding parity
+            pin_env = {
+                **os.environ,
+                "HOME": str(root),
+                "EDGEDECK_EXT_PARAMS_JSON": json.dumps({
+                    "path": str(wb),
+                    "title": "素材工作台 & 预览",
+                    "side": "left",
+                    "dryRun": True,
+                }, ensure_ascii=False),
+            }
+            pin_proc = subprocess.run([str(bin_path), "pin-to-edgedeck"], env=pin_env, capture_output=True, text=True, check=False)
+            self.assertEqual(pin_proc.returncode, 0)
+            pin_res = json.loads(pin_proc.stdout)
+            _, py_pin_res = radar.action_pin_to_edgedeck({
+                "path": str(wb),
+                "title": "素材工作台 & 预览",
+                "side": "left",
+                "dryRun": True,
+            })
+            self.assertEqual(pin_res["url"], py_pin_res["url"])
 
 
 if __name__ == "__main__":

@@ -1,0 +1,97 @@
+name: Publish Official Plugin Marketplace Index
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "extensions-examples/**"
+      - "scripts/generate-market-index.py"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-market-index
+  cancel-in-progress: false
+
+jobs:
+  publish-market:
+    name: Package Official Extensions & Update market-latest Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Generate market-index.json and deterministic .edgedeckext archives
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python3 -B scripts/generate-market-index.py \
+            --output-dir dist-market \
+            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/market-latest"
+
+      - name: Verify generated marketplace index and archive integrity
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python3 -B - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+
+          out = Path("dist-market")
+          index_path = out / "market-index.json"
+          raw = index_path.read_bytes()
+          assert len(raw) <= 524_288, f"market-index.json exceeds 512 KB: {len(raw)}"
+          payload = json.loads(raw.decode("utf-8"))
+          items = payload.get("items", [])
+          assert len(items) > 0, "market-index.json has no items"
+          for item in items:
+              assert item["downloadURL"].startswith("https://"), f"Non-HTTPS URL: {item['downloadURL']}"
+              assert item["isOfficial"] is True, f"Expected isOfficial=true for {item['id']}"
+              archive_name = f"{item['id']}-{item['version']}.edgedeckext"
+              archive_path = out / archive_name
+              assert archive_path.is_file(), f"Missing archive: {archive_name}"
+              digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+              assert digest == item["sha256"], f"SHA-256 mismatch for {archive_name}"
+          print(f"Verified {len(items)} official plugin archives and market-index.json ({len(raw)} bytes).")
+          PY
+
+      - name: Update rolling market-latest tag and GitHub Release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f market-latest "${GITHUB_SHA}"
+          git push origin refs/tags/market-latest --force
+
+          NOTES="Automated rolling index for EdgeDeck official plugins (commit \`${GITHUB_SHA::8}\`).
+
+          - Feed URL: \`https://github.com/${GITHUB_REPOSITORY}/releases/download/market-latest/market-index.json\`
+          - All \`.edgedeckext\` archives are deterministic ZIPs verified with SHA-256."
+
+          if gh release view market-latest >/dev/null 2>&1; then
+            gh release edit market-latest \
+              --title "EdgeDeck Official Plugin Marketplace Index" \
+              --notes "${NOTES}" \
+              --latest=false
+            gh release upload market-latest \
+              dist-market/market-index.json \
+              dist-market/*.edgedeckext \
+              --clobber
+          else
+            gh release create market-latest \
+              dist-market/market-index.json \
+              dist-market/*.edgedeckext \
+              --title "EdgeDeck Official Plugin Marketplace Index" \
+              --notes "${NOTES}" \
+              --latest=false
+          fi

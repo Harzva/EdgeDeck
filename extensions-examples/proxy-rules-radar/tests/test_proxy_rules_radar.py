@@ -106,7 +106,10 @@ class MihomoProbeTests(unittest.TestCase):
             def log_message(self, *a):
                 pass
 
-        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        try:
+            server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        except PermissionError:
+            self.skipTest("loopback socket bind blocked in restricted sandbox")
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -193,6 +196,103 @@ class OpenAppAllowlistTests(unittest.TestCase):
         self.assertNotEqual(code, 0)
         code, out = pr.dispatch(["proxy_radar.py", "bogus"], {})
         self.assertEqual(code, 2)
+
+    def test_rust_l1_native_binary_manifest_and_contract_parity(self):
+        import os
+        import subprocess
+
+        ext_root = MODULE_PATH.parent
+        manifest = json.loads((ext_root / "manifest.json").read_text(encoding="utf-8"))
+        bin_rel = "bin/edgedeck-proxy-radar"
+        for action in manifest["actions"]:
+            self.assertEqual(action["path"], bin_rel, action["id"])
+        bin_path = ext_root / bin_rel
+        self.assertTrue(bin_path.is_file() and not bin_path.is_symlink())
+        self.assertTrue(os.access(bin_path, os.X_OK))
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            cfg_bytes = json.dumps(
+                [{"id": "a", "name": "clash", "type": "http", "host": "127.0.0.1", "port": 7890}]
+            ).encode()
+            bplist_file = base / "pb_bin.plist"
+            bplist_file.write_bytes(
+                plistlib.dumps(
+                    {
+                        "activeProfile": "P1",
+                        "profiles": ["P1"],
+                        "profile.P1.proxyRules": [
+                            RULE,
+                            dict(RULE, name="Off", enabled=False, action="DIRECT"),
+                        ],
+                        "profile.P1.proxyConfigs": cfg_bytes,
+                    },
+                    fmt=plistlib.FMT_BINARY,
+                )
+            )
+            apps_dir = base / "Apps"
+            (apps_dir / "ProxyBridge.app" / "Contents").mkdir(parents=True)
+            (apps_dir / "ProxyBridge.app" / "Contents" / "Info.plist").write_bytes(
+                plistlib.dumps({}, fmt=plistlib.FMT_BINARY)
+            )
+
+            raw_cfg = {"controllerPort": 19090, "showConnectionsCount": True, "maxRulesInWorkbench": 120}
+            env = {
+                **os.environ,
+                "EDGEDECK_EXT_CONFIG_JSON": json.dumps(raw_cfg),
+            }
+            py_cfg = pr.sanitize_config(raw_cfg)
+
+            for mode in ("card", "workbench"):
+                py_snap = pr.build_snapshot(
+                    py_cfg,
+                    mode=mode,
+                    plist_path=bplist_file,
+                    targets=[],
+                    getter=lambda t, p: None,
+                    search_dirs=[apps_dir],
+                )
+                proc = subprocess.run(
+                    [
+                        str(bin_path),
+                        "status",
+                        "--mode",
+                        mode,
+                        "--plist-path",
+                        str(bplist_file),
+                        "--no-default-targets",
+                        "--app-dir",
+                        str(apps_dir),
+                    ],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=True,
+                )
+                rs_snap = json.loads(proc.stdout)
+                py_snap.pop("updatedAt", None)
+                rs_snap.pop("updatedAt", None)
+                self.assertEqual(rs_snap, py_snap, f"Parity mismatch in mode={mode}")
+
+            bad_proc = subprocess.run(
+                [str(bin_path), "open_app", "--app-dir", str(apps_dir), "--dry-run"],
+                env={**env, "EDGEDECK_EXT_PARAMS_JSON": json.dumps({"app": "../Calculator.app"})},
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            self.assertEqual(bad_proc.returncode, 2)
+
+            ok_proc = subprocess.run(
+                [str(bin_path), "open_app", "--app-dir", str(apps_dir), "--dry-run"],
+                env={**env, "EDGEDECK_EXT_PARAMS_JSON": json.dumps({"app": "ProxyBridge.app"})},
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            self.assertEqual(ok_proc.returncode, 0)
+            self.assertEqual(json.loads(ok_proc.stdout)["app"], "proxybridge")
 
 
 if __name__ == "__main__":

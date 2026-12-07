@@ -1076,6 +1076,148 @@ public struct EdgeExtensionCardHeatmap: Codable, Equatable, Sendable {
     }
 }
 
+public struct EdgeExtensionQuotaRing: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let name: String
+    public let usedPercent: Double?
+    public let remainingPercent: Double?
+    public let fiveHourLimit: String?
+    public let weeklyLimit: String?
+    public let resetsAt: String?
+    public let updatedAt: String?
+    public let statusLabel: String?
+    public let tone: String?
+    public let appBundleID: String?
+    public let appName: String?
+
+    public init(
+        id: String,
+        name: String,
+        usedPercent: Double? = nil,
+        remainingPercent: Double? = nil,
+        fiveHourLimit: String? = nil,
+        weeklyLimit: String? = nil,
+        resetsAt: String? = nil,
+        updatedAt: String? = nil,
+        statusLabel: String? = nil,
+        tone: String? = nil,
+        appBundleID: String? = nil,
+        appName: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        let clampedUsed = usedPercent.flatMap { $0.isFinite ? min(max($0, 0), 100) : nil }
+        let clampedRem = remainingPercent.flatMap { $0.isFinite ? min(max($0, 0), 100) : nil }
+        if let u = clampedUsed {
+            self.usedPercent = u
+            self.remainingPercent = clampedRem ?? max(0, 100 - u)
+        } else if let r = clampedRem {
+            self.remainingPercent = r
+            self.usedPercent = max(0, 100 - r)
+        } else {
+            self.usedPercent = nil
+            self.remainingPercent = nil
+        }
+        self.fiveHourLimit = fiveHourLimit
+        self.weeklyLimit = weeklyLimit
+        self.resetsAt = resetsAt
+        self.updatedAt = updatedAt
+        self.statusLabel = statusLabel
+        self.tone = tone
+        self.appBundleID = appBundleID
+        self.appName = appName
+    }
+
+    public func displayPercent(showRemaining: Bool) -> Double? {
+        showRemaining ? remainingPercent : usedPercent
+    }
+
+    public func formattedPercentText(showRemaining: Bool) -> String {
+        guard let value = displayPercent(showRemaining: showRemaining) else {
+            return "—"
+        }
+        return "\(Int(value.rounded()))%"
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, tone
+        case usedPercent
+        case usedPercentSnake = "used_percent"
+        case remainingPercent
+        case remainingPercentSnake = "remaining_percent"
+        case fiveHourLimit
+        case fiveHourLimitSnake = "five_hour_limit"
+        case weeklyLimit
+        case weeklyLimitSnake = "weekly_limit"
+        case resetsAt
+        case resetsAtSnake = "resets_at"
+        case updatedAt
+        case updatedAtSnake = "updated_at"
+        case statusLabel
+        case statusLabelSnake = "status_label"
+        case appBundleID
+        case appBundleIDSnake = "app_bundle_id"
+        case appName
+        case appNameSnake = "app_name"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedID = try values.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        let decodedName = try values.decodeIfPresent(String.self, forKey: .name) ?? decodedID
+        let rawUsed = try values.decodeIfPresent(Double.self, forKey: .usedPercent)
+            ?? values.decodeIfPresent(Double.self, forKey: .usedPercentSnake)
+        let rawRem = try values.decodeIfPresent(Double.self, forKey: .remainingPercent)
+            ?? values.decodeIfPresent(Double.self, forKey: .remainingPercentSnake)
+        let fiveH = try values.decodeIfPresent(String.self, forKey: .fiveHourLimit)
+            ?? values.decodeIfPresent(String.self, forKey: .fiveHourLimitSnake)
+        let weekL = try values.decodeIfPresent(String.self, forKey: .weeklyLimit)
+            ?? values.decodeIfPresent(String.self, forKey: .weeklyLimitSnake)
+        let resets = try values.decodeIfPresent(String.self, forKey: .resetsAt)
+            ?? values.decodeIfPresent(String.self, forKey: .resetsAtSnake)
+        let updated = try values.decodeIfPresent(String.self, forKey: .updatedAt)
+            ?? values.decodeIfPresent(String.self, forKey: .updatedAtSnake)
+        let status = try values.decodeIfPresent(String.self, forKey: .statusLabel)
+            ?? values.decodeIfPresent(String.self, forKey: .statusLabelSnake)
+        let toneVal = try values.decodeIfPresent(String.self, forKey: .tone)
+        let bundleID = try values.decodeIfPresent(String.self, forKey: .appBundleID)
+            ?? values.decodeIfPresent(String.self, forKey: .appBundleIDSnake)
+        let appNameVal = try values.decodeIfPresent(String.self, forKey: .appName)
+            ?? values.decodeIfPresent(String.self, forKey: .appNameSnake)
+
+        self.init(
+            id: decodedID,
+            name: decodedName,
+            usedPercent: rawUsed,
+            remainingPercent: rawRem,
+            fiveHourLimit: fiveH,
+            weeklyLimit: weekL,
+            resetsAt: resets,
+            updatedAt: updated,
+            statusLabel: status,
+            tone: toneVal,
+            appBundleID: bundleID,
+            appName: appNameVal
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(id, forKey: .id)
+        try values.encode(name, forKey: .name)
+        try values.encodeIfPresent(usedPercent, forKey: .usedPercent)
+        try values.encodeIfPresent(remainingPercent, forKey: .remainingPercent)
+        try values.encodeIfPresent(fiveHourLimit, forKey: .fiveHourLimit)
+        try values.encodeIfPresent(weeklyLimit, forKey: .weeklyLimit)
+        try values.encodeIfPresent(resetsAt, forKey: .resetsAt)
+        try values.encodeIfPresent(updatedAt, forKey: .updatedAt)
+        try values.encodeIfPresent(statusLabel, forKey: .statusLabel)
+        try values.encodeIfPresent(tone, forKey: .tone)
+        try values.encodeIfPresent(appBundleID, forKey: .appBundleID)
+        try values.encodeIfPresent(appName, forKey: .appName)
+    }
+}
+
 public struct EdgeExtensionCardSnapshot: Codable, Equatable, Sendable {
     public let badge: String?
     public let tone: String?
@@ -1084,6 +1226,7 @@ public struct EdgeExtensionCardSnapshot: Codable, Equatable, Sendable {
     public let items: [EdgeExtensionCardRow]?
     public let appBadges: [EdgeExtensionAppBadge]?
     public let heatmap: EdgeExtensionCardHeatmap?
+    public let quotas: [EdgeExtensionQuotaRing]?
     public let updatedAt: String?
 
     public init(
@@ -1094,6 +1237,7 @@ public struct EdgeExtensionCardSnapshot: Codable, Equatable, Sendable {
         items: [EdgeExtensionCardRow]? = nil,
         appBadges: [EdgeExtensionAppBadge]? = nil,
         heatmap: EdgeExtensionCardHeatmap? = nil,
+        quotas: [EdgeExtensionQuotaRing]? = nil,
         updatedAt: String? = nil
     ) {
         self.badge = badge
@@ -1103,11 +1247,14 @@ public struct EdgeExtensionCardSnapshot: Codable, Equatable, Sendable {
         self.items = items
         self.appBadges = appBadges
         self.heatmap = heatmap
+        self.quotas = quotas
         self.updatedAt = updatedAt
     }
 
     private enum CodingKeys: String, CodingKey {
-        case badge, tone, summary, metrics, items, rows, heatmap
+        case badge, tone, summary, metrics, items, rows, heatmap, quotas
+        case aiQuotas
+        case aiQuotasSnake = "ai_quotas"
         case appBadges
         case appBadgesSnake = "app_badges"
         case updatedAt
@@ -1125,6 +1272,9 @@ public struct EdgeExtensionCardSnapshot: Codable, Equatable, Sendable {
         appBadges = try values.decodeIfPresent([EdgeExtensionAppBadge].self, forKey: .appBadges)
             ?? values.decodeIfPresent([EdgeExtensionAppBadge].self, forKey: .appBadgesSnake)
         heatmap = try values.decodeIfPresent(EdgeExtensionCardHeatmap.self, forKey: .heatmap)
+        quotas = try values.decodeIfPresent([EdgeExtensionQuotaRing].self, forKey: .quotas)
+            ?? values.decodeIfPresent([EdgeExtensionQuotaRing].self, forKey: .aiQuotas)
+            ?? values.decodeIfPresent([EdgeExtensionQuotaRing].self, forKey: .aiQuotasSnake)
         updatedAt = try values.decodeIfPresent(String.self, forKey: .updatedAt)
             ?? values.decodeIfPresent(String.self, forKey: .updatedAtSnake)
     }
@@ -1138,6 +1288,7 @@ public struct EdgeExtensionCardSnapshot: Codable, Equatable, Sendable {
         try values.encodeIfPresent(items, forKey: .items)
         try values.encodeIfPresent(appBadges, forKey: .appBadges)
         try values.encodeIfPresent(heatmap, forKey: .heatmap)
+        try values.encodeIfPresent(quotas, forKey: .quotas)
         try values.encodeIfPresent(updatedAt, forKey: .updatedAt)
     }
 }

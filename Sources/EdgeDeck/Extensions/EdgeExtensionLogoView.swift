@@ -1,23 +1,33 @@
 import AppKit
 import EdgeDeckCore
+import ImageIO
 import SwiftUI
 
-/// Main-actor in-memory cache of plugin `logo.png` images with fast miss tracking
-/// so scroll passes never re-probe missing files on disk.
+/// Main-actor in-memory cache of plugin `logo.png` images downsampled to Retina 2x (`96×96` px)
+/// with bounded `NSCache` cost limits and fast miss tracking.
 @MainActor
 public final class EdgeExtensionLogoCache {
     public static let shared = EdgeExtensionLogoCache()
 
+    nonisolated public static let maxThumbnailPixelSize: Int = 96
+    nonisolated public static let totalCostLimitBytes: Int = 2 * 1024 * 1024
+
     private let cache = NSCache<NSString, NSImage>()
     private var missingKeys: Set<String> = []
+    private let reclaimID = UUID()
 
     public init() {
-        cache.countLimit = 64
+        cache.name = "io.edgedeck.extensions.logos"
+        cache.countLimit = 48
+        cache.totalCostLimit = Self.totalCostLimitBytes
+        EdgeMemoryRegistry.shared.registerReclaimHandler(id: reclaimID) { [weak self] in
+            self?.invalidate()
+        }
     }
 
     public func invalidate() {
         cache.removeAllObjects()
-        missingKeys.removeAll()
+        missingKeys.removeAll(keepingCapacity: false)
     }
 
     public func image(
@@ -40,9 +50,9 @@ public final class EdgeExtensionLogoCache {
 
         if let rootURL,
            let directURL = safeChildURL(relativePath: safeLogoName, inside: rootURL),
-           let loaded = loadImage(at: directURL) {
-            cache.setObject(loaded, forKey: nsKey)
-            return loaded
+           let loaded = loadDownsampledImage(at: directURL) {
+            cache.setObject(loaded.image, forKey: nsKey, cost: loaded.cost)
+            return loaded.image
         }
 
         let candidateFolder = bundledTemplateName?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -51,13 +61,16 @@ public final class EdgeExtensionLogoCache {
             for searchRoot in EdgePluginMarketplaceView.defaultBundledTemplateSearchRoots() {
                 let candidateDir = searchRoot.appendingPathComponent(folderName, isDirectory: true)
                 if let bundledURL = safeChildURL(relativePath: safeLogoName, inside: candidateDir),
-                   let loaded = loadImage(at: bundledURL) {
-                    cache.setObject(loaded, forKey: nsKey)
-                    return loaded
+                   let loaded = loadDownsampledImage(at: bundledURL) {
+                    cache.setObject(loaded.image, forKey: nsKey, cost: loaded.cost)
+                    return loaded.image
                 }
             }
         }
 
+        if missingKeys.count > 256 {
+            missingKeys.removeAll(keepingCapacity: false)
+        }
         missingKeys.insert(cacheKey)
         return nil
     }
@@ -72,15 +85,31 @@ public final class EdgeExtensionLogoCache {
         return candidate
     }
 
-    private func loadImage(at url: URL) -> NSImage? {
-        guard FileManager.default.isReadableFile(atPath: url.path),
-              let data = try? Data(contentsOf: url),
-              let image = NSImage(data: data),
-              image.size.width > 0,
-              image.size.height > 0 else {
+    private func loadDownsampledImage(at url: URL) -> (image: NSImage, cost: Int)? {
+        guard FileManager.default.isReadableFile(atPath: url.path) else { return nil }
+        let srcOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, srcOpts as CFDictionary),
+              CGImageSourceGetCount(source) > 0 else {
             return nil
         }
-        return image
+        let thumbOpts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceShouldCache: false,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: Self.maxThumbnailPixelSize,
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts as CFDictionary),
+              cgImage.width > 0,
+              cgImage.height > 0 else {
+            return nil
+        }
+        let cost = max(1, cgImage.bytesPerRow * cgImage.height)
+        let image = NSImage(
+            cgImage: cgImage,
+            size: NSSize(width: CGFloat(cgImage.width) / 2.0, height: CGFloat(cgImage.height) / 2.0)
+        )
+        return (image, cost)
     }
 }
 

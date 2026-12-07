@@ -511,6 +511,7 @@ def build_snapshot(
     summary = (
         f"监控 {len(results)} 个智能体 · {running_agents} 个进程在线 · {total_active} 个近 {config['activeWindowMinutes']} 分钟活跃会话"
     )
+    quotas = _build_ai_quotas(home, current_ts)
 
     return {
         "badge": badge,
@@ -523,6 +524,7 @@ def build_snapshot(
         ],
         "items": items,
         "appBadges": app_badges,
+        "quotas": quotas,
         "updatedAt": _now_iso(),
         "config": config,
         "state": {
@@ -531,6 +533,252 @@ def build_snapshot(
             "runningAgents": running_agents,
         },
     }
+
+
+def _clamp_pct(val: Any) -> float | None:
+    if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val):
+        return round(max(0.0, min(100.0, float(val))), 1)
+    return None
+
+
+def _format_reset_delta(seconds_left: float) -> str:
+    sec = max(0, int(round(seconds_left)))
+    if sec <= 0:
+        return "即将重置"
+    hours = sec // 3600
+    mins = (sec % 3600) // 60
+    if hours >= 24:
+        days = hours // 24
+        rem_h = hours % 24
+        return f"{days}d {rem_h}h 后"
+    if hours > 0:
+        return f"{hours}h {mins}m 后"
+    return f"{mins}m 后"
+
+
+def _read_local_quota_json(paths: list[Path]) -> dict[str, Any] | None:
+    """Reads optional local quota summary JSON (never touches auth/token files)."""
+    for p in paths:
+        try:
+            if not p.is_file() or p.is_symlink():
+                continue
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return raw
+        except (OSError, json.JSONDecodeError):
+            continue
+    return None
+
+
+def _extract_codex_jsonl_rate_limits(codex_sessions_root: Path, now_ts: float) -> dict[str, Any] | None:
+    """Scans the newest Codex session .jsonl tail (<=16 KB) for `rate_limits` telemetry."""
+    recent = _scan_recent_files(
+        codex_sessions_root,
+        now_ts - 7 * 86400.0,
+        suffixes=(".jsonl",),
+        max_depth=3,
+        max_entries=120,
+    )
+    for file_path_str, _mtime in recent[:4]:
+        p = Path(file_path_str)
+        try:
+            size = p.stat().st_size
+            with p.open("rb") as fh:
+                if size > 16384:
+                    fh.seek(size - 16384)
+                chunk = fh.read().decode("utf-8", errors="ignore")
+        except OSError:
+            continue
+        lines = [ln.strip() for ln in chunk.splitlines() if ln.strip() and "rate_limits" in ln]
+        for ln in reversed(lines):
+            try:
+                obj = json.loads(ln)
+            except json.JSONDecodeError:
+                continue
+            payload = obj.get("payload") if isinstance(obj, dict) else None
+            rl = (
+                (payload.get("rate_limits") if isinstance(payload, dict) else None)
+                or (obj.get("rate_limits") if isinstance(obj, dict) else None)
+            )
+            if not isinstance(rl, dict):
+                continue
+            primary = rl.get("primary") if isinstance(rl.get("primary"), dict) else {}
+            secondary = rl.get("secondary") if isinstance(rl.get("secondary"), dict) else {}
+            used_5h = _clamp_pct(primary.get("used_percent"))
+            used_week = _clamp_pct(secondary.get("used_percent"))
+            if used_5h is None and used_week is None:
+                continue
+            resets_label = "—"
+            resets_in = primary.get("resets_in_seconds")
+            resets_at = primary.get("resets_at")
+            if isinstance(resets_in, (int, float)) and not isinstance(resets_in, bool):
+                resets_label = _format_reset_delta(float(resets_in))
+            elif isinstance(resets_at, (int, float)) and not isinstance(resets_at, bool):
+                resets_label = _format_reset_delta(float(resets_at) - now_ts)
+            elif isinstance(resets_at, str) and resets_at.strip():
+                resets_label = resets_at.strip()[:24]
+            primary_pct = used_5h if used_5h is not None else used_week
+            return {
+                "usedPercent": primary_pct,
+                "fiveHourLimit": f"{int(round(used_5h))}% 已用" if used_5h is not None else "—",
+                "weeklyLimit": f"{int(round(used_week))}% 已用" if used_week is not None else "—",
+                "resetsAt": resets_label,
+                "statusLabel": "本地账本",
+            }
+    return None
+
+
+def _build_provider_quota_entry(
+    *,
+    provider_id: str,
+    name: str,
+    tone: str,
+    bundle_id: str,
+    quota_files: list[Path],
+    sessions_5h: int,
+    sessions_7d: int,
+    extra_probe: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    explicit = _read_local_quota_json(quota_files)
+    source_data = explicit if explicit is not None else extra_probe
+
+    used_pct: float | None = None
+    rem_pct: float | None = None
+    five_h = f"本地 {sessions_5h} 会话" if sessions_5h > 0 else "—"
+    weekly = f"本地 {sessions_7d} 会话" if sessions_7d > 0 else "—"
+    resets = "—"
+    updated_at: str | None = None
+    status = "活跃中" if sessions_5h > 0 else ("近7天活跃" if sessions_7d > 0 else "未配置")
+
+    if isinstance(source_data, dict):
+        used_pct = _clamp_pct(source_data.get("usedPercent", source_data.get("used_percent")))
+        rem_pct = _clamp_pct(source_data.get("remainingPercent", source_data.get("remaining_percent")))
+        if used_pct is None and rem_pct is not None:
+            used_pct = round(max(0.0, 100.0 - rem_pct), 1)
+        if rem_pct is None and used_pct is not None:
+            rem_pct = round(max(0.0, 100.0 - used_pct), 1)
+        raw_5h = source_data.get("fiveHourLimit", source_data.get("five_hour_limit"))
+        if isinstance(raw_5h, str) and raw_5h.strip():
+            five_h = raw_5h.strip()
+        elif used_pct is not None and five_h == "—":
+            five_h = f"{int(round(used_pct))}% 已用"
+        raw_wk = source_data.get("weeklyLimit", source_data.get("weekly_limit"))
+        if isinstance(raw_wk, str) and raw_wk.strip():
+            weekly = raw_wk.strip()
+        raw_resets = source_data.get("resetsAt", source_data.get("resets_at"))
+        if isinstance(raw_resets, str) and raw_resets.strip():
+            resets = raw_resets.strip()
+        raw_upd = source_data.get("updatedAt", source_data.get("updated_at"))
+        if isinstance(raw_upd, str) and raw_upd.strip():
+            updated_at = raw_upd.strip()
+        raw_status = source_data.get("statusLabel", source_data.get("status_label"))
+        if isinstance(raw_status, str) and raw_status.strip():
+            status = raw_status.strip()
+        elif used_pct is not None:
+            status = "本地账本"
+
+    entry: dict[str, Any] = {
+        "id": provider_id,
+        "name": name,
+        "usedPercent": used_pct,
+        "remainingPercent": rem_pct,
+        "fiveHourLimit": five_h,
+        "weeklyLimit": weekly,
+        "resetsAt": resets,
+        "statusLabel": status,
+        "tone": tone,
+    }
+    if bundle_id:
+        entry["appBundleID"] = bundle_id
+    if updated_at:
+        entry["updatedAt"] = updated_at
+    return entry
+
+
+def _count_antigravity_sessions_since(brain_dir: Path, cutoff_ts: float) -> int:
+    if not brain_dir.is_dir():
+        return 0
+    count = 0
+    try:
+        with os.scandir(brain_dir) as it:
+            for entry in it:
+                if entry.name.startswith(".") or not entry.is_dir(follow_symlinks=False):
+                    continue
+                ep = Path(entry.path)
+                mtimes = [
+                    _safe_mtime(ep),
+                    _safe_mtime(ep / ".system_generated" / "logs" / "transcript.jsonl"),
+                ]
+                valid = [m for m in mtimes if m is not None]
+                if valid and max(valid) >= cutoff_ts:
+                    count += 1
+    except OSError:
+        return 0
+    return count
+
+
+def _build_ai_quotas(home: Path, now_ts: float) -> list[dict[str, Any]]:
+    cutoff_5h = now_ts - 5 * 3600.0
+    cutoff_7d = now_ts - 7 * 86400.0
+
+    claude_5h = len(_scan_recent_files(home / ".claude" / "projects", cutoff_5h, suffixes=(".jsonl",), max_depth=2))
+    claude_7d = len(_scan_recent_files(home / ".claude" / "projects", cutoff_7d, suffixes=(".jsonl",), max_depth=2))
+
+    codex_root = home / ".codex" / "sessions"
+    codex_5h = len(_scan_recent_files(codex_root, cutoff_5h, suffixes=(".jsonl", ".json"), max_depth=3))
+    codex_7d = len(_scan_recent_files(codex_root, cutoff_7d, suffixes=(".jsonl", ".json"), max_depth=3))
+    codex_rl = _extract_codex_jsonl_rate_limits(codex_root, now_ts)
+
+    brain_dir = home / ".gemini" / "antigravity" / "brain"
+    gemini_5h = _count_antigravity_sessions_since(brain_dir, cutoff_5h)
+    gemini_7d = _count_antigravity_sessions_since(brain_dir, cutoff_7d)
+
+    kimi_5h = len(_scan_recent_files(home / ".kimi" / "sessions", cutoff_5h, suffixes=(".jsonl", ".json"), max_depth=2)) + len(
+        _scan_recent_files(home / ".kimi-code" / "sessions", cutoff_5h, suffixes=(".jsonl", ".json"), max_depth=2)
+    )
+    kimi_7d = len(_scan_recent_files(home / ".kimi" / "sessions", cutoff_7d, suffixes=(".jsonl", ".json"), max_depth=2)) + len(
+        _scan_recent_files(home / ".kimi-code" / "sessions", cutoff_7d, suffixes=(".jsonl", ".json"), max_depth=2)
+    )
+
+    return [
+        _build_provider_quota_entry(
+            provider_id="claude",
+            name="Claude",
+            tone="warn",
+            bundle_id="com.anthropic.claudefordesktop",
+            quota_files=[home / ".claude" / "quota.json"],
+            sessions_5h=claude_5h,
+            sessions_7d=claude_7d,
+        ),
+        _build_provider_quota_entry(
+            provider_id="codex",
+            name="Codex",
+            tone="ok",
+            bundle_id="com.openai.codex",
+            quota_files=[home / ".codex" / "quota.json"],
+            sessions_5h=codex_5h,
+            sessions_7d=codex_7d,
+            extra_probe=codex_rl,
+        ),
+        _build_provider_quota_entry(
+            provider_id="gemini",
+            name="Gemini",
+            tone="accent",
+            bundle_id="com.google.antigravity",
+            quota_files=[home / ".gemini" / "quota.json"],
+            sessions_5h=gemini_5h,
+            sessions_7d=gemini_7d,
+        ),
+        _build_provider_quota_entry(
+            provider_id="kimi",
+            name="Kimi",
+            tone="violet",
+            bundle_id="",
+            quota_files=[home / ".kimi-code" / "quota.json", home / ".kimi" / "quota.json"],
+            sessions_5h=kimi_5h,
+            sessions_7d=kimi_7d,
+        ),
+    ]
 
 
 def main(argv: list[str] | None = None) -> int:

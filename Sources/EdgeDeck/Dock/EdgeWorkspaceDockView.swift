@@ -83,6 +83,10 @@ public struct EdgeWorkspaceDockView: View {
     @ObservedObject private var memoryRegistry = EdgeMemoryRegistry.shared
     @ObservedObject private var runningAppsMonitor = EdgeRunningAppsMonitor.shared
     @ObservedObject private var serviceHealthMonitor = EdgeLocalServiceHealthMonitor.shared
+    @ObservedObject private var mediaDownloader = EdgeMediaDownloader.shared
+    @ObservedObject private var recorder = EdgeScreenRecorderEngine.shared
+    @ObservedObject private var appUpdater = EdgeAppUpdateManager.shared
+    @ObservedObject private var marketplaceUpdates = EdgeMarketplaceUpdateCoordinator.shared
 
     public let activeItemID: UUID?
     public let currentBodyWidth: CGFloat
@@ -116,6 +120,7 @@ public struct EdgeWorkspaceDockView: View {
     @State private var isScanningServices: Bool = false
     @State private var hasLoadedDockApps: Bool = false
     @State private var hasAutoScannedServices: Bool = false
+    @State private var multiHomeProviders: [EdgeMultiHomeProviderGroup] = []
 
     public init(
         side: EdgeDockSide,
@@ -217,6 +222,7 @@ public struct EdgeWorkspaceDockView: View {
                 || item.target.lowercased().contains(query)
                 || item.subtitleText.lowercased().contains(query)
                 || item.resolvedGroup.displayName.lowercased().contains(query)
+                || (item.mediaPlatform?.displayName.lowercased().contains(query) ?? false)
                 || item.kind.displayName.lowercased().contains(query)
                 || item.kind.shortBadge.lowercased().contains(query)
         }
@@ -307,7 +313,7 @@ public struct EdgeWorkspaceDockView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onDrop(
-            of: [UTType.fileURL, UTType.url, UTType.utf8PlainText, UTType.plainText],
+            of: [UTType.fileURL, UTType.url, UTType.utf8PlainText, UTType.plainText, UTType.html],
             isTargeted: $isLocalSwiftUIDropTargeted
         ) { providers in
             isLocalSwiftUIDropTargeted = false
@@ -321,6 +327,11 @@ public struct EdgeWorkspaceDockView: View {
             if let notice = dropNotice, !notice.isEmpty {
                 if railMode == .add || railMode == .settings || railMode == .aiCollector || railMode == .workbenchCollector {
                     railMode = .list
+                }
+                if selectedTab == .screenshots || selectedTab == .projects {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 1.0)) {
+                        selectedTab = .pinned(.all)
+                    }
                 }
                 flashStatus(notice)
             }
@@ -347,6 +358,7 @@ public struct EdgeWorkspaceDockView: View {
         .onChange(of: selectedTab) { nextTab in
             if nextTab == .pinned(.all) || nextTab == .pinned(.web) {
                 serviceHealthMonitor.refresh(items: sortedSideItems)
+                refreshWeChatWindowsIfPermitted()
             } else if nextTab == .projects {
                 refreshProjectsCardIfNeeded()
             }
@@ -358,6 +370,12 @@ public struct EdgeWorkspaceDockView: View {
             if isEmpty && railMode == .list {
                 triggerDiscoveryIfNeeded()
             }
+        }
+        .onChange(of: preferences.multiHomeAgentDiscoveryEnabled) { _ in
+            refreshMultiHomeCardIfNeeded()
+        }
+        .onChange(of: preferences.multiHomeExtraDirectories) { _ in
+            refreshMultiHomeCardIfNeeded()
         }
         .onChange(of: screenshotStore.highlightedScreenshotID) { highlightedID in
             if highlightedID != nil && preferences.autoRevealDrawerOnNewScreenshot {
@@ -371,6 +389,14 @@ public struct EdgeWorkspaceDockView: View {
             withAnimation(.spring(response: 0.24, dampingFraction: 1.0)) {
                 railMode = .list
                 selectedTab = .screenshots
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: EdgeDrawerController.didRequestPasteClipboardNotification)) { notification in
+            if let rawSide = notification.userInfo?["side"] as? String, rawSide != side.rawValue {
+                return
+            }
+            if railMode == .list {
+                pasteFromClipboard()
             }
         }
     }
@@ -405,12 +431,16 @@ public struct EdgeWorkspaceDockView: View {
                         },
                         onRouteNonImageDrop: { urls in
                             handleNonImageDropFromScreenshotShelf(urls)
+                        },
+                        onRouteDroppedPayload: { urls, strings in
+                            handleDroppedPayloadFromScreenshotShelf(urls: urls, strings: strings)
                         }
                     )
                     .padding(.horizontal, 12)
                     .padding(.bottom, 8)
                 } else if selectedTab == .projects {
                     EdgeWorkspaceDockProjectsSection(
+                        preferences: preferences,
                         extensionManager: extensionManager,
                         pinnedStore: pinnedStore,
                         side: side,
@@ -466,6 +496,12 @@ public struct EdgeWorkspaceDockView: View {
                         },
                         onTogglePinProject: { project in
                             togglePinDiscoveredProject(project)
+                        },
+                        onPreviewWorkbench: { project, workbench in
+                            previewDiscoveredProjectWorkbench(project: project, workbench: workbench)
+                        },
+                        onStatusNotice: { notice in
+                            flashStatus(notice)
                         },
                         onTrustExtension: {
                             extensionManager.trust(EdgeWorkspaceDockProjectsSection.extensionID)
@@ -563,6 +599,7 @@ public struct EdgeWorkspaceDockView: View {
                     skinStore: skinStore,
                     memoryRegistry: memoryRegistry,
                     onOpenHub: onOpenHub,
+                    onScreenshotFolderChanged: onScreenshotFolderChanged,
                     onStatusNotice: { notice in flashStatus(notice) }
                 )
             }
@@ -596,6 +633,8 @@ public struct EdgeWorkspaceDockView: View {
 
             Spacer(minLength: 4)
 
+            EdgeUpdateArrowButton(updateManager: appUpdater, size: 24)
+
             if railMode != .list {
                 Button("返回") {
                     withAnimation(.easeOut(duration: 0.16)) {
@@ -610,7 +649,20 @@ public struct EdgeWorkspaceDockView: View {
                     Text(Image(systemName: "square.grid.2x2"))
                 }
                 .buttonStyle(EdgeIconButtonStyle(size: 24))
-                .help("打开插件市场（直接搜索与下载插件）")
+                .overlay(alignment: .topTrailing) {
+                    if marketplaceUpdates.updateCount > 0 {
+                        Circle()
+                            .fill(tokens.accent)
+                            .frame(width: 6.5, height: 6.5)
+                            .offset(x: -1, y: 1)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .help(
+                    marketplaceUpdates.updateCount > 0
+                        ? "打开插件市场（有 \(marketplaceUpdates.updateCount) 个插件可更新）"
+                        : "打开插件市场（直接搜索与下载插件）"
+                )
                 .accessibilityIdentifier("edgedeck.dock.openMarketplace")
 
                 Button {
@@ -770,6 +822,36 @@ public struct EdgeWorkspaceDockView: View {
                     }
                 }
 
+                Section("录屏与 GIF") {
+                    let isRecNow: Bool = {
+                        if case .recording = EdgeScreenRecorderEngine.shared.state { return true }
+                        return false
+                    }()
+                    Button(isRecNow ? "停止窗口录屏" : "点选窗口录屏 (\(preferences.recordShortcut.displayName))") {
+                        EdgeScreenRecorderEngine.shared.toggleInteractiveWindowRecording(
+                            preferences: preferences,
+                            store: .shared,
+                            onStatusNotice: { notice in flashStatus(notice) }
+                        )
+                    }
+                    Menu("录屏时长上限") {
+                        ForEach(EdgeRecordingDurationPreset.allCases) { preset in
+                            Button {
+                                preferences.recordingMaxDurationSeconds = preset.rawValue
+                            } label: {
+                                if preferences.recordingMaxDurationSeconds == preset.rawValue {
+                                    Label(preset.displayName, systemImage: "checkmark")
+                                } else {
+                                    Text(preset.displayName)
+                                }
+                            }
+                        }
+                    }
+                    Toggle("录制系统声音", isOn: $preferences.recordingCaptureSystemAudio)
+                    Toggle("录完自动导出 GIF", isOn: $preferences.recordingAutoExportGIF)
+                    Toggle("录完自动复制视频路径", isOn: $preferences.recordingAutoCopyPath)
+                }
+
                 Section("路径设置") {
                     Button("自定义截图目录…") {
                         promptCustomScreenshotFolderFromPill()
@@ -777,15 +859,29 @@ public struct EdgeWorkspaceDockView: View {
                     Button("自定义图片导入目录…") {
                         promptCustomImportedFolderFromPill()
                     }
+                    Button("自定义录屏保存目录…") {
+                        promptCustomRecordingFolderFromPill()
+                    }
                     Button("在访达打开导入目录") {
                         try? screenshotStore.paths.ensureCoreDirectories()
                         NSWorkspace.shared.open(screenshotStore.effectiveImportedDirectory)
+                    }
+                    Button("在访达打开录屏目录") {
+                        let recStore = EdgeScreenRecordingStore.shared
+                        _ = try? recStore.ensureOutputDirectory()
+                        NSWorkspace.shared.open(recStore.effectiveOutputDirectory)
                     }
                     if screenshotStore.customImportedFolderURL != nil {
                         Button("恢复默认导入目录") {
                             screenshotStore.clearCustomImportedFolder()
                             onScreenshotFolderChanged?()
                             flashStatus("已恢复默认图片导入目录")
+                        }
+                    }
+                    if EdgeScreenRecordingStore.shared.customOutputFolderURL != nil {
+                        Button("恢复默认录屏目录") {
+                            EdgeScreenRecordingStore.shared.clearCustomOutputFolder()
+                            flashStatus("已恢复默认录屏保存目录")
                         }
                     }
                 }
@@ -869,7 +965,7 @@ public struct EdgeWorkspaceDockView: View {
                     )
             }
             .buttonStyle(.plain)
-            .help("读取剪贴板并自动分类固定（网页 / HTML / 应用 / 零拷贝软链 / 常用文本）")
+            .help("从剪贴板收藏 B 站 / 微信链接、网页、文件或文本（快捷键 ⌘V）")
             .accessibilityIdentifier("edgedeck.dock.action.pasteClipboard")
 
             Spacer(minLength: 2)
@@ -951,76 +1047,93 @@ public struct EdgeWorkspaceDockView: View {
         }
     }
 
-    private var showMultiHomeSectionInCurrentTab: Bool {
-        guard extensionManager.item(for: EdgeWorkspaceDockMultiHomeSection.extensionID) != nil else {
+    private var filteredMultiHomeProviders: [EdgeMultiHomeProviderGroup] {
+        guard preferences.multiHomeAgentDiscoveryEnabled else { return [] }
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return multiHomeProviders }
+        return multiHomeProviders.filter { provider in
+            provider.displayName.lowercased().contains(query)
+                || provider.providerKey.lowercased().contains(query)
+                || provider.cliBinaryName.lowercased().contains(query)
+                || provider.accounts.contains {
+                    $0.name.lowercased().contains(query)
+                        || $0.displayPath.lowercased().contains(query)
+                }
+        }
+    }
+
+    private var showsFusedMultiHomeInCurrentTab: Bool {
+        guard preferences.multiHomeAgentDiscoveryEnabled, !filteredMultiHomeProviders.isEmpty else {
             return false
         }
         return selectedTab == .pinned(.all) || selectedTab == .pinned(.apps)
     }
 
-    @ViewBuilder
-    private var multiHomeDockSectionView: some View {
-        EdgeWorkspaceDockMultiHomeSection(
-            extensionManager: extensionManager,
-            searchQuery: searchText,
-            onInvokeAction: { actionID, params in
-                Task { @MainActor in
-                    do {
-                        let payload: [String: Any] = params
-                        let result = try await extensionManager.invoke(
-                            extensionID: EdgeWorkspaceDockMultiHomeSection.extensionID,
-                            actionID: actionID,
-                            params: payload
-                        )
-                        if let dict = result as? [String: Any],
-                           let msg = dict["message"] as? String, !msg.isEmpty {
-                            flashStatus(msg)
-                        } else if let dict = result as? [String: Any],
-                                  let err = dict["error"] as? String, !err.isEmpty {
-                            flashStatus(err)
-                        }
-                    } catch {
-                        flashStatus("执行失败：\(error.localizedDescription)")
-                    }
-                }
-            },
-            onRefresh: {
-                Task { @MainActor in
-                    await extensionManager.refreshCard(extensionID: EdgeWorkspaceDockMultiHomeSection.extensionID)
-                }
-            },
-            onManageHomes: {
-                if let onOpenHub {
-                    onOpenHub(.marketplace)
-                } else {
-                    EdgeWorkbenchWindowController.shared.show(
-                        extensionManager: extensionManager,
-                        preferences: preferences,
-                        skinStore: skinStore,
-                        selectedExtensionID: EdgeWorkspaceDockMultiHomeSection.extensionID,
-                        section: .marketplace,
-                        marketplaceTab: .installed
-                    )
-                }
-            },
-            onTrustExtension: {
-                extensionManager.trust(EdgeWorkspaceDockMultiHomeSection.extensionID)
-                Task { @MainActor in
-                    await extensionManager.refreshCard(extensionID: EdgeWorkspaceDockMultiHomeSection.extensionID)
-                }
+    private var deduplicatedGroupedSections: [(group: EdgePinnedGroup, items: [EdgePinnedItem])] {
+        let baseSections = groupedSections
+        let fuseActive = preferences.multiHomeAgentDiscoveryEnabled
+            && (selectedTab == .pinned(.all) || selectedTab == .pinned(.apps))
+        var buckets: [EdgePinnedGroup: [EdgePinnedItem]] = [:]
+        for section in baseSections {
+            let remaining = EdgeMultiHomeAgentService.filterDeduplicatedItems(
+                section.items,
+                providers: multiHomeProviders,
+                enabled: fuseActive
+            )
+            if !remaining.isEmpty {
+                buckets[section.group] = remaining
             }
+        }
+        if fuseActive && !filteredMultiHomeProviders.isEmpty && buckets[.aiAgents] == nil {
+            buckets[.aiAgents] = []
+        }
+        return EdgePinnedGroup.allCases.compactMap { group in
+            if group == .aiAgents, fuseActive, !filteredMultiHomeProviders.isEmpty {
+                return (group: .aiAgents, items: buckets[.aiAgents] ?? [])
+            }
+            guard let items = buckets[group], !items.isEmpty else { return nil }
+            return (group: group, items: items)
+        }
+    }
+
+    private var deduplicatedFlatItems: [EdgePinnedItem] {
+        let fuseActive = preferences.multiHomeAgentDiscoveryEnabled
+            && (selectedTab == .pinned(.all) || selectedTab == .pinned(.apps))
+        return EdgeMultiHomeAgentService.filterDeduplicatedItems(
+            filteredFlatItems,
+            providers: multiHomeProviders,
+            enabled: fuseActive
         )
     }
 
+    @ViewBuilder
+    private var fusedMultiHomeProviderCardsView: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach(filteredMultiHomeProviders) { provider in
+                EdgeFusedAIAgentProviderCard(
+                    provider: provider,
+                    side: side,
+                    runningAppsMonitor: runningAppsMonitor,
+                    extensionManager: extensionManager,
+                    onStatusNotice: { notice in
+                        flashStatus(notice)
+                    }
+                )
+            }
+        }
+    }
+
     private func refreshMultiHomeCardIfNeeded() {
-        guard let ext = extensionManager.item(for: EdgeWorkspaceDockMultiHomeSection.extensionID),
-              ext.isTrusted,
-              ext.cardSnapshot == nil,
-              !ext.isRefreshingCard else {
+        guard preferences.multiHomeAgentDiscoveryEnabled else {
+            multiHomeProviders = []
             return
         }
-        Task { @MainActor in
-            await extensionManager.refreshCard(extensionID: EdgeWorkspaceDockMultiHomeSection.extensionID)
+        let extraDirs = preferences.multiHomeExtraDirectories
+        Task.detached(priority: .userInitiated) {
+            let discovered = EdgeMultiHomeAgentService.discoverProviders(extraDirectoriesRaw: extraDirs)
+            await MainActor.run {
+                multiHomeProviders = discovered
+            }
         }
     }
 
@@ -1058,28 +1171,63 @@ public struct EdgeWorkspaceDockView: View {
         }
     }
 
+    private func previewDiscoveredProjectWorkbench(
+        project: EdgeLeftDockDiscoveredProject,
+        workbench: EdgeProjectWorkbenchHit
+    ) {
+        let url = URL(fileURLWithPath: workbench.filePath).standardizedFileURL
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            flashStatus("工作台文件不存在：\(workbench.relativeLabel)")
+            return
+        }
+        if let existing = pinnedStore.items(for: side).first(where: {
+            $0.kind == .localHTML && URL(fileURLWithPath: $0.target).standardizedFileURL.path == url.path
+        }) {
+            openInlineWorkbench(existing)
+            return
+        }
+        do {
+            let created = try pinnedStore.pin(
+                fileURL: url,
+                title: "\(project.name) · \(workbench.relativeLabel)",
+                side: side
+            )
+            openInlineWorkbench(created)
+        } catch {
+            NSWorkspace.shared.open(url)
+            flashStatus("已在默认浏览器打开工作台：\(workbench.relativeLabel)")
+        }
+    }
+
     private var pinnedListScrollView: some View {
         let isGridMode = preferences.pinnedLayoutMode == .grid
         return ScrollView(.vertical, showsIndicators: false) {
             if preferences.pinnedGroupedView {
-                let sections = groupedSections
-                if sections.isEmpty && !showMultiHomeSectionInCurrentTab {
+                let sections = deduplicatedGroupedSections
+                if sections.isEmpty {
                     emptyRailState
                         .padding(.horizontal, 14)
                         .padding(.vertical, 16)
                 } else {
                     LazyVStack(alignment: .leading, spacing: isGridMode ? 12 : 10) {
-                        if showMultiHomeSectionInCurrentTab {
-                            multiHomeDockSectionView
-                        }
-                        if sections.isEmpty {
-                            emptyRailState
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 6)
-                        } else {
-                            ForEach(sections, id: \.group) { section in
-                                VStack(alignment: .leading, spacing: isGridMode ? 6 : 3) {
-                                    EdgePinnedGroupHeader(group: section.group, count: section.items.count)
+                        ForEach(sections, id: \.group) { section in
+                            let fusedCount = (section.group == .aiAgents && showsFusedMultiHomeInCurrentTab)
+                                ? filteredMultiHomeProviders.count
+                                : 0
+                            VStack(alignment: .leading, spacing: isGridMode ? 6 : 3) {
+                                EdgePinnedGroupHeader(
+                                    group: section.group,
+                                    count: section.items.count + fusedCount,
+                                    multiHomeDiscoveryEnabled: section.group == .aiAgents
+                                        ? $preferences.multiHomeAgentDiscoveryEnabled
+                                        : nil
+                                )
+
+                                if section.group == .aiAgents && showsFusedMultiHomeInCurrentTab {
+                                    fusedMultiHomeProviderCardsView
+                                }
+
+                                if !section.items.isEmpty {
                                     if isGridMode {
                                         LazyVGrid(columns: Self.gridColumns, spacing: 7) {
                                             ForEach(section.items) { item in
@@ -1100,21 +1248,17 @@ public struct EdgeWorkspaceDockView: View {
                     .padding(.bottom, 22)
                 }
             } else {
-                let flatItems = filteredFlatItems
-                if flatItems.isEmpty && !showMultiHomeSectionInCurrentTab {
+                let flatItems = deduplicatedFlatItems
+                if flatItems.isEmpty && !showsFusedMultiHomeInCurrentTab {
                     emptyRailState
                         .padding(.horizontal, 14)
                         .padding(.vertical, 16)
                 } else if isGridMode {
                     VStack(alignment: .leading, spacing: 10) {
-                        if showMultiHomeSectionInCurrentTab {
-                            multiHomeDockSectionView
+                        if showsFusedMultiHomeInCurrentTab {
+                            fusedMultiHomeProviderCardsView
                         }
-                        if flatItems.isEmpty {
-                            emptyRailState
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 6)
-                        } else {
+                        if !flatItems.isEmpty {
                             LazyVGrid(columns: Self.gridColumns, spacing: 7) {
                                 ForEach(flatItems) { item in
                                     pinnedGridTileView(for: item)
@@ -1127,18 +1271,12 @@ public struct EdgeWorkspaceDockView: View {
                     .padding(.bottom, 22)
                 } else {
                     LazyVStack(alignment: .leading, spacing: 3) {
-                        if showMultiHomeSectionInCurrentTab {
-                            multiHomeDockSectionView
-                                .padding(.bottom, 4)
+                        if showsFusedMultiHomeInCurrentTab {
+                            fusedMultiHomeProviderCardsView
+                                .padding(.bottom, flatItems.isEmpty ? 0 : 2)
                         }
-                        if flatItems.isEmpty {
-                            emptyRailState
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 6)
-                        } else {
-                            ForEach(flatItems) { item in
-                                pinnedRowView(for: item, isGrouped: false)
-                            }
+                        ForEach(flatItems) { item in
+                            pinnedRowView(for: item, isGrouped: false)
                         }
                     }
                     .padding(.horizontal, 10)
@@ -1170,7 +1308,22 @@ public struct EdgeWorkspaceDockView: View {
             onQuickCopy: { quickCopy(item: item) },
             onInlinePreview: item.kind.isEmbeddedWorkbench ? { openInlineWorkbench(item) } : nil,
             onPopout: item.kind.isEmbeddedWorkbench ? { onPopoutWorkbench(item) } : nil,
-            onLaunchService: item.kind == .webURL ? { launchOrConfigureService(item) } : nil
+            onLaunchService: item.kind == .webURL ? { launchOrConfigureService(item) } : nil,
+            onDownloadMedia: item.mediaPlatform?.supportsDirectDownload == true ? { startMediaDownload(for: item) } : nil,
+            onCancelMediaDownload: item.mediaPlatform?.supportsDirectDownload == true ? { cancelMediaDownload(for: item) } : nil,
+            onOpenDownloadedMedia: item.mediaPlatform?.supportsDirectDownload == true ? { filePath in
+                previewDownloadedMedia(at: filePath, item: item)
+            } : nil,
+            onRecordMedia: item.mediaPlatform?.prefersWindowRecording == true ? {
+                startWeChatMediaRecording(for: item)
+            } : nil,
+            liveWeChatWindows: item.mediaPlatform?.prefersWindowRecording == true ? liveWeChatWindows : [],
+            onRefreshWeChatWindows: item.mediaPlatform?.prefersWindowRecording == true ? {
+                Task { _ = await recorder.refreshRecordableWindows() }
+            } : nil,
+            onRecordSpecificWindow: item.mediaPlatform?.prefersWindowRecording == true ? { win in
+                Task { await recorder.startRecording(target: .window(win), preferences: preferences, store: .shared) }
+            } : nil
         )
         .contextMenu {
             itemContextMenu(for: item)
@@ -1213,7 +1366,7 @@ public struct EdgeWorkspaceDockView: View {
 
                 Text(
                     isUnfilteredEmpty
-                        ? "支持一键收拢本机 AI / 智能体软件、粘贴剪贴板自动分类、固定网页与本地 HTML，以及零拷贝文件软链。"
+                        ? "支持拖拽或粘贴 B 站 / 微信视频号与公众号链接、一键收拢 AI 软件、固定网页工作台与零拷贝文件软链。"
                         : "尝试更换搜索关键词或切换到「全部」分类查看。"
                 )
                 .font(.system(size: 11.5))
@@ -1221,12 +1374,21 @@ public struct EdgeWorkspaceDockView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
                 if isUnfilteredEmpty {
-                    HStack(spacing: 8) {
-                        Button("一键收拢 AI 软件", action: openAICollector)
-                            .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Button("一键收拢 AI 软件", action: openAICollector)
+                                .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
 
-                        Button("+ 手动添加", action: beginAddFlow)
-                            .buttonStyle(EdgeTextActionButtonStyle())
+                            Button("+ 手动添加", action: beginAddFlow)
+                                .buttonStyle(EdgeTextActionButtonStyle())
+                        }
+
+                        Button {
+                            pasteFromClipboard()
+                        } label: {
+                            Label("从剪贴板收藏 B 站 / 微信链接", systemImage: "doc.on.clipboard")
+                        }
+                        .buttonStyle(EdgeTextActionButtonStyle())
                     }
                 } else {
                     Button("清空筛选") {
@@ -1371,6 +1533,21 @@ public struct EdgeWorkspaceDockView: View {
                     flashStatus("暂无启动日志，请先点击后台拉起")
                 }
             } : nil,
+            mediaDownloadState: item.mediaPlatform?.supportsDirectDownload == true ? mediaDownloader.state(for: item.id) : nil,
+            onDownloadMedia: item.mediaPlatform?.supportsDirectDownload == true ? { startMediaDownload(for: item) } : nil,
+            onCancelMediaDownload: item.mediaPlatform?.supportsDirectDownload == true ? { cancelMediaDownload(for: item) } : nil,
+            onPreviewDownloadedMedia: item.mediaPlatform?.supportsDirectDownload == true ? { filePath in
+                previewDownloadedMedia(at: filePath, item: item)
+            } : nil,
+            onRevealDownloadedMedia: item.mediaPlatform?.supportsDirectDownload == true ? { filePath in
+                revealDownloadedMedia(at: filePath, item: item)
+            } : nil,
+            onCopyDownloadedMediaPath: item.mediaPlatform?.supportsDirectDownload == true ? { filePath in
+                copyText(filePath, notice: "已复制已下载视频路径")
+            } : nil,
+            onRecordMedia: item.mediaPlatform?.prefersWindowRecording == true ? {
+                startWeChatMediaRecording(for: item)
+            } : nil,
             onEdit: {
                 beginEditFlow(for: item)
                 if activeItemID != nil {
@@ -1454,6 +1631,21 @@ public struct EdgeWorkspaceDockView: View {
         }
     }
 
+    private func promptCustomRecordingFolderFromPill() {
+        let recStore = EdgeScreenRecordingStore.shared
+        let panel = NSOpenPanel()
+        panel.title = "选择录屏 / GIF 保存目录"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = recStore.effectiveOutputDirectory
+        if panel.runModal() == .OK, let url = panel.url {
+            recStore.setCustomOutputFolder(url)
+            flashStatus("已设置录屏目录：\(url.lastPathComponent)")
+        }
+    }
+
     private func beginAddFlow() {
         withAnimation(.spring(response: 0.26, dampingFraction: 1.0)) {
             railMode = .add
@@ -1464,6 +1656,81 @@ public struct EdgeWorkspaceDockView: View {
         withAnimation(.spring(response: 0.26, dampingFraction: 1.0)) {
             railMode = .edit(item.id)
         }
+    }
+
+    private func handleDroppedPayloadFromScreenshotShelf(urls: [URL], strings: [String]) -> Bool {
+        let handled = onDropPayload(urls, strings)
+        guard handled else {
+            return false
+        }
+        let prefersWebTab = urls.contains(where: { !$0.isFileURL })
+            || strings.contains(where: { !EdgePasteboardDropExtractor.extractEmbeddedWebURLs(from: $0).isEmpty })
+        withAnimation(.spring(response: 0.24, dampingFraction: 1.0)) {
+            railMode = .list
+            selectedTab = prefersWebTab ? .pinned(.web) : .pinned(.all)
+        }
+        return true
+    }
+
+    private func startMediaDownload(for item: EdgePinnedItem) {
+        mediaDownloader.download(itemID: item.id, urlString: item.target)
+        flashStatus("开始下载「\(item.title)」…")
+    }
+
+    private func cancelMediaDownload(for item: EdgePinnedItem) {
+        mediaDownloader.cancel(itemID: item.id)
+        flashStatus("已取消下载「\(item.title)」")
+    }
+
+    private func previewDownloadedMedia(at filePath: String, item: EdgePinnedItem) {
+        let url = URL(fileURLWithPath: filePath)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            mediaDownloader.resetState(for: item.id)
+            flashStatus("已下载的视频文件不存在，可点击重新下载")
+            return
+        }
+        EdgeMediaPreviewWindowController.shared.preview(url: url, title: item.title)
+    }
+
+    private func revealDownloadedMedia(at filePath: String, item: EdgePinnedItem) {
+        let url = URL(fileURLWithPath: filePath)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            mediaDownloader.resetState(for: item.id)
+            flashStatus("已下载的视频文件不存在，可点击重新下载")
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    private var liveWeChatWindows: [EdgeRecordableWindow] {
+        Self.filterWeChatWindows(recorder.availableWindows)
+    }
+
+    static func filterWeChatWindows(_ windows: [EdgeRecordableWindow]) -> [EdgeRecordableWindow] {
+        windows
+            .filter {
+                $0.bundleIdentifier == "com.tencent.xinWeChat"
+                    || $0.appName.contains("微信")
+                    || $0.appName.lowercased().contains("wechat")
+            }
+            .sorted { $0.zIndex < $1.zIndex }
+    }
+
+    private func refreshWeChatWindowsIfPermitted() {
+        guard pinnedStore.items.contains(where: { $0.mediaPlatform?.prefersWindowRecording == true }),
+              EdgeScreenRecorderEngine.hasScreenRecordingPermission() else { return }
+        Task { _ = await recorder.refreshRecordableWindows() }
+    }
+
+    private func startWeChatMediaRecording(for item: EdgePinnedItem) {
+        _ = item
+        EdgeScreenRecorderEngine.shared.startWeChatWindowOrRegionRecording(
+            preferences: preferences,
+            store: .shared,
+            onStatusNotice: { notice in
+                flashStatus(notice)
+            }
+        )
     }
 
     private func handleNonImageDropFromScreenshotShelf(_ urls: [URL]) {
@@ -1561,12 +1828,8 @@ public struct EdgeWorkspaceDockView: View {
             return
         }
 
-        let rawURLs = (pasteboard.readObjects(
-            forClasses: [NSURL.self],
-            options: [.urlReadingFileURLsOnly: false]
-        ) as? [URL]) ?? []
-
-        let supportedURLs = rawURLs.filter { url in
+        let extracted = EdgePasteboardDropExtractor.extract(from: pasteboard)
+        let supportedURLs = extracted.urls.filter { url in
             if url.isFileURL { return true }
             let scheme = url.scheme?.lowercased() ?? ""
             return scheme == "https" || scheme == "http"
@@ -1574,11 +1837,9 @@ public struct EdgeWorkspaceDockView: View {
 
         let pinned: [EdgePinnedItem]
         if !supportedURLs.isEmpty {
-            pinned = pinnedStore.pinAutoClassified(urls: supportedURLs, strings: [], side: side)
-        } else if let rawText = pasteboard.string(forType: .string)?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-            !rawText.isEmpty {
-            pinned = pinnedStore.pinAutoClassified(urls: [], strings: [rawText], side: side)
+            pinned = pinnedStore.pin(droppedURLs: supportedURLs, droppedStrings: extracted.strings, side: side)
+        } else if !extracted.strings.isEmpty {
+            pinned = pinnedStore.pinAutoClassified(urls: [], strings: extracted.strings, side: side)
         } else {
             flashStatus("剪贴板暂无可固定的网址、文件或文本")
             return
@@ -1587,7 +1848,16 @@ public struct EdgeWorkspaceDockView: View {
         if pinned.isEmpty {
             flashStatus("剪贴板内容不符合安全固定规则，已跳过")
         } else if pinned.count == 1, let first = pinned.first {
-            flashStatus("已固定为\(first.kind.displayName)「\(first.title)」")
+            if first.resolvedGroup == .mediaMaterials {
+                if selectedTab != .pinned(.all) && selectedTab != .pinned(.web) {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 1.0)) {
+                        selectedTab = .pinned(.web)
+                    }
+                }
+                flashStatus("已收藏至「自媒体素材」：\(first.title)")
+            } else {
+                flashStatus("已固定为\(first.kind.displayName)「\(first.title)」")
+            }
         } else {
             flashStatus("已从剪贴板自动固定 \(pinned.count) 项")
         }

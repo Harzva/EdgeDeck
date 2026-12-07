@@ -8,16 +8,23 @@ public final class EdgeGlobalHotkeyManager {
     public struct RegistrationStatus: Equatable, Sendable {
         public let drawerRegistered: Bool
         public let searchRegistered: Bool
+        public let recordRegistered: Bool
 
-        public init(drawerRegistered: Bool, searchRegistered: Bool) {
+        public init(
+            drawerRegistered: Bool,
+            searchRegistered: Bool,
+            recordRegistered: Bool = false
+        ) {
             self.drawerRegistered = drawerRegistered
             self.searchRegistered = searchRegistered
+            self.recordRegistered = recordRegistered
         }
     }
 
     private static let hotKeySignature: OSType = 0x4544_434B // "EDCK"
     private static let drawerHotKeyID: UInt32 = 1
     private static let searchHotKeyID: UInt32 = 2
+    private static let recordHotKeyID: UInt32 = 3
 
     private final class CallbackBox: @unchecked Sendable {
         weak var manager: EdgeGlobalHotkeyManager?
@@ -26,14 +33,16 @@ public final class EdgeGlobalHotkeyManager {
         }
     }
 
-    public private(set) var status = RegistrationStatus(drawerRegistered: false, searchRegistered: false)
+    public private(set) var status = RegistrationStatus(drawerRegistered: false, searchRegistered: false, recordRegistered: false)
 
     private var eventHandlerRef: EventHandlerRef?
     private var drawerHotKeyRef: EventHotKeyRef?
     private var searchHotKeyRef: EventHotKeyRef?
+    private var recordHotKeyRef: EventHotKeyRef?
     private var callbackBox: CallbackBox?
     private var onToggleDrawer: (@MainActor () -> Void)?
     private var onToggleSearch: (@MainActor () -> Void)?
+    private var onToggleRecord: (@MainActor () -> Void)?
     private var cancellables: Set<AnyCancellable> = []
 
     public init() {}
@@ -45,25 +54,35 @@ public final class EdgeGlobalHotkeyManager {
     public func start(
         preferences: EdgeDeckPreferences,
         onToggleDrawer: @escaping @MainActor () -> Void,
-        onToggleSearch: @escaping @MainActor () -> Void
+        onToggleSearch: @escaping @MainActor () -> Void,
+        onToggleRecord: (@MainActor () -> Void)? = nil
     ) {
         stop()
         self.onToggleDrawer = onToggleDrawer
         self.onToggleSearch = onToggleSearch
+        self.onToggleRecord = onToggleRecord
 
         installCarbonHandler()
-        reregister(drawer: preferences.drawerShortcut, search: preferences.searchShortcut)
+        reregister(
+            drawer: preferences.drawerShortcut,
+            search: preferences.searchShortcut,
+            record: preferences.recordShortcut
+        )
 
         preferences.$drawerShortcut
-            .combineLatest(preferences.$searchShortcut)
+            .combineLatest(preferences.$searchShortcut, preferences.$recordShortcut)
             .dropFirst()
-            .sink { [weak self] drawerPreset, searchPreset in
-                self?.reregister(drawer: drawerPreset, search: searchPreset)
+            .sink { [weak self] drawerPreset, searchPreset, recordPreset in
+                self?.reregister(drawer: drawerPreset, search: searchPreset, record: recordPreset)
             }
             .store(in: &cancellables)
     }
 
-    public func reregister(drawer: EdgeHotkeyPreset, search: EdgeHotkeyPreset) {
+    public func reregister(
+        drawer: EdgeHotkeyPreset,
+        search: EdgeHotkeyPreset,
+        record: EdgeHotkeyPreset = .disabled
+    ) {
         unregisterAllHotKeys()
 
         let drawerOK = register(preset: drawer, id: Self.drawerHotKeyID, targetRef: &drawerHotKeyRef)
@@ -78,7 +97,22 @@ public final class EdgeGlobalHotkeyManager {
             searchOK = register(preset: search, id: Self.searchHotKeyID, targetRef: &searchHotKeyRef)
         }
 
-        status = RegistrationStatus(drawerRegistered: drawerOK, searchRegistered: searchOK)
+        let recordCollidesWithDrawer = record != .disabled
+            && drawer != .disabled
+            && record.carbonKeyCode == drawer.carbonKeyCode
+            && record.carbonModifiers == drawer.carbonModifiers
+        let recordCollidesWithSearch = record != .disabled
+            && search != .disabled
+            && record.carbonKeyCode == search.carbonKeyCode
+            && record.carbonModifiers == search.carbonModifiers
+        let recordOK: Bool
+        if record == .disabled || recordCollidesWithDrawer || recordCollidesWithSearch {
+            recordOK = false
+        } else {
+            recordOK = register(preset: record, id: Self.recordHotKeyID, targetRef: &recordHotKeyRef)
+        }
+
+        status = RegistrationStatus(drawerRegistered: drawerOK, searchRegistered: searchOK, recordRegistered: recordOK)
     }
 
     public func stop() {
@@ -91,7 +125,8 @@ public final class EdgeGlobalHotkeyManager {
         callbackBox = nil
         onToggleDrawer = nil
         onToggleSearch = nil
-        status = RegistrationStatus(drawerRegistered: false, searchRegistered: false)
+        onToggleRecord = nil
+        status = RegistrationStatus(drawerRegistered: false, searchRegistered: false, recordRegistered: false)
     }
 
     private func installCarbonHandler() {
@@ -175,6 +210,10 @@ public final class EdgeGlobalHotkeyManager {
             UnregisterEventHotKey(ref)
             searchHotKeyRef = nil
         }
+        if let ref = recordHotKeyRef {
+            UnregisterEventHotKey(ref)
+            recordHotKeyRef = nil
+        }
     }
 
     private func dispatchHotKey(id: UInt32) {
@@ -183,6 +222,8 @@ public final class EdgeGlobalHotkeyManager {
             onToggleDrawer?()
         case Self.searchHotKeyID:
             onToggleSearch?()
+        case Self.recordHotKeyID:
+            onToggleRecord?()
         default:
             break
         }

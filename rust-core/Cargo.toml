@@ -1,0 +1,24 @@
+[package]
+name = "edgedeck-rs"
+version = "0.7.3"
+edition = "2021"
+description = "MicroShell-RS L1 zero-dependency performance core for EdgeDeck (deterministic tree SHA-256, static validator, and millisecond native directory radars)"
+license = "MIT"
+
+[lib]
+name = "edgedeck_rs"
+path = "src/lib.rs"
+
+[[bin]]
+name = "edgedeck-rs"
+path = "src/bin/edgedeck-rs.rs"
+
+[dependencies]
+# Strictly zero external crates: deterministic offline builds, minimal binary footprint, zero supply-chain surface.
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

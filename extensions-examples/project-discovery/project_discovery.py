@@ -837,12 +837,60 @@ def build_snapshot(
 
     items: list[dict[str, Any]] = []
     for proj in projects:
+        proj_path = Path(proj["path"])
+        git_meta = _inspect_project_git(proj_path)
+        wb_hit = _detect_project_workbench_html(proj_path)
+
         agent_badges: list[dict[str, str]] = []
+        if git_meta is not None:
+            git_lbl = f"⎇ {git_meta['branch']} · ✓" if git_meta["dirtyCount"] == 0 else f"⎇ {git_meta['branch']} · ●{git_meta['dirtyCount']}"
+            agent_badges.append({"label": git_lbl, "tone": "ok" if git_meta["dirtyCount"] == 0 else "warn"})
+        if wb_hit is not None:
+            agent_badges.append({"label": "工作台", "tone": "info"})
+
         for a in proj["agents"]:
             lbl = f"{a['name']} · {a['sessions']}" if a["sessions"] > 1 else a["name"]
             agent_badges.append({"label": lbl, "tone": a["tone"]})
-        if not agent_badges:
+        if not proj["agents"]:
             agent_badges.append({"label": "Git 工程", "tone": "neutral"})
+
+        row_params: dict[str, str] = {"path": proj["path"]}
+        if git_meta is not None:
+            row_params["gitBranch"] = git_meta["branch"]
+            row_params["gitDirtyCount"] = str(git_meta["dirtyCount"])
+            if git_meta["remoteURL"]:
+                row_params["gitRemote"] = git_meta["remoteURL"]
+            if git_meta["repoSlug"]:
+                row_params["gitRepoSlug"] = git_meta["repoSlug"]
+        if wb_hit is not None:
+            row_params["workbenchPath"] = wb_hit["filePath"]
+            row_params["workbenchLabel"] = wb_hit["relativeLabel"]
+
+        buttons: list[dict[str, Any]] = []
+        if wb_hit is not None:
+            buttons.append({
+                "label": "工作台",
+                "kind": "web",
+                "action": "open_workbench",
+                "params": {"path": wb_hit["filePath"]},
+                "enabled": True,
+            })
+        buttons.extend([
+            {
+                "label": "打开",
+                "kind": "app",
+                "action": "open_finder",
+                "params": {"path": proj["path"]},
+                "enabled": True,
+            },
+            {
+                "label": "终端",
+                "kind": "cli",
+                "action": "open_terminal",
+                "params": {"path": proj["path"]},
+                "enabled": True,
+            },
+        ])
 
         items.append({
             "id": proj["path"],
@@ -850,24 +898,9 @@ def build_snapshot(
             "detail": f"{proj['displayPath']} · {proj['lastActiveRelative']}",
             "tone": "accent" if proj["agentCount"] >= 2 else ("ok" if proj["hasAgents"] else "neutral"),
             "action": "open_finder",
-            "params": {"path": proj["path"]},
+            "params": row_params,
             "badges": agent_badges,
-            "buttons": [
-                {
-                    "label": "打开",
-                    "kind": "app",
-                    "action": "open_finder",
-                    "params": {"path": proj["path"]},
-                    "enabled": True,
-                },
-                {
-                    "label": "终端",
-                    "kind": "cli",
-                    "action": "open_terminal",
-                    "params": {"path": proj["path"]},
-                    "enabled": True,
-                },
-            ],
+            "buttons": buttons,
         })
 
     payload: dict[str, Any] = {
@@ -882,6 +915,161 @@ def build_snapshot(
     if mode == "workbench":
         payload["state"] = scan
     return payload
+
+
+def _canonical_repo_slug(raw_url: str | None) -> str | None:
+    if not raw_url:
+        return None
+    s = raw_url.strip().rstrip("/")
+    if s.lower().endswith(".git"):
+        s = s[:-4]
+    if "://" not in s and ":" in s:
+        host_part, path_part = s.split(":", 1)
+        if "github" in host_part.lower() or host_part.lower().startswith("git@"):
+            parts = [p for p in path_part.strip("/").split("/") if p]
+            if len(parts) >= 2:
+                return f"{parts[-2]}/{parts[-1]}"
+    if "://" in s:
+        after_scheme = s.split("://", 1)[1]
+        slash_idx = after_scheme.find("/")
+        if slash_idx >= 0:
+            parts = [p for p in after_scheme[slash_idx + 1 :].strip("/").split("/") if p]
+            if len(parts) >= 2:
+                return f"{parts[-2]}/{parts[-1]}"
+    return None
+
+
+def _resolve_git_dir(proj_path: Path) -> Path | None:
+    dot_git = proj_path / ".git"
+    try:
+        if dot_git.is_dir():
+            return dot_git if (dot_git / "HEAD").is_file() else None
+        if dot_git.is_file():
+            for ln in dot_git.read_text(encoding="utf-8", errors="ignore").splitlines():
+                t = ln.strip()
+                if t.lower().startswith("gitdir:"):
+                    rel = t[7:].strip()
+                    cand = Path(rel) if rel.startswith("/") else (proj_path / rel).resolve()
+                    if (cand / "HEAD").is_file():
+                        return cand
+    except OSError:
+        return None
+    return None
+
+
+def _parse_origin_remote(config_file: Path) -> str | None:
+    try:
+        lines = config_file.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return None
+    in_origin = False
+    fallback: str | None = None
+    for raw in lines:
+        ln = raw.strip()
+        if not ln or ln.startswith(("#", ";")):
+            continue
+        if ln.startswith("[") and ln.endswith("]"):
+            in_origin = 'remote "origin"' in ln.lower()
+            continue
+        if "=" in ln:
+            k, v = ln.split("=", 1)
+            if k.strip().lower() == "url":
+                val = v.strip().strip('"')
+                if val:
+                    if in_origin:
+                        return val
+                    if fallback is None:
+                        fallback = val
+    return fallback
+
+
+def _inspect_project_git(proj_path: Path) -> dict[str, Any] | None:
+    git_dir = _resolve_git_dir(proj_path)
+    if git_dir is None:
+        return None
+    try:
+        raw_head = (git_dir / "HEAD").read_text(encoding="utf-8", errors="ignore").strip()
+    except OSError:
+        return None
+    if not raw_head:
+        return None
+    if raw_head.startswith("ref: refs/heads/"):
+        branch = raw_head[len("ref: refs/heads/") :]
+    elif raw_head.startswith("ref: "):
+        branch = Path(raw_head[5:]).name
+    else:
+        branch = raw_head[:7]
+
+    cfg_path = git_dir / "config"
+    commondir = git_dir / "commondir"
+    if commondir.is_file():
+        try:
+            rel = commondir.read_text(encoding="utf-8", errors="ignore").strip()
+            if rel:
+                cdir = Path(rel) if rel.startswith("/") else (git_dir / rel).resolve()
+                if (cdir / "config").is_file():
+                    cfg_path = cdir / "config"
+        except OSError:
+            pass
+    remote_url = _parse_origin_remote(cfg_path)
+    slug = _canonical_repo_slug(remote_url)
+
+    dirty_count = 0
+    if Path("/usr/bin/git").is_file():
+        try:
+            env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C.UTF-8"}
+            res = subprocess.run(
+                ["/usr/bin/git", "-C", str(proj_path), "status", "--porcelain", "--untracked-files=normal"],
+                capture_output=True,
+                text=True,
+                timeout=1.2,
+                env=env,
+                check=False,
+            )
+            if res.returncode == 0:
+                dirty_count = sum(1 for ln in res.stdout.splitlines() if ln.strip())
+        except (OSError, subprocess.TimeoutExpired):
+            dirty_count = 0
+
+    return {
+        "branch": branch,
+        "dirtyCount": dirty_count,
+        "remoteURL": remote_url,
+        "repoSlug": slug,
+    }
+
+
+def _detect_project_workbench_html(proj_path: Path) -> dict[str, str] | None:
+    subdirs = ("", "docs", "public", "workbench", "site", "website", "dist")
+    root_resolved = str(proj_path.resolve())
+    for rel in subdirs:
+        cur = proj_path if not rel else (proj_path / rel)
+        try:
+            if not cur.is_dir() or cur.is_symlink():
+                continue
+            entries = [e for e in os.scandir(cur) if not e.name.startswith(".") and not e.is_symlink() and e.is_file(follow_symlinks=False)]
+        except OSError:
+            continue
+        entries.sort(
+            key=lambda e: (
+                0 if e.name.lower() == "index.html" else (1 if "workbench" in e.name.lower() else 2),
+                e.name.lower(),
+            )
+        )
+        for entry in entries:
+            low = entry.name.lower()
+            if not (low.endswith(".html") or low.endswith(".htm")):
+                continue
+            if low in ("index.html", "index.htm") or "workbench" in low or "dashboard" in low:
+                try:
+                    full = str(Path(entry.path).resolve())
+                except OSError:
+                    continue
+                if not full.startswith(root_resolved + "/"):
+                    continue
+                rel_lbl = entry.name if not rel else f"{rel}/{entry.name}"
+                return {"filePath": full, "relativeLabel": rel_lbl}
+    return None
 
 
 def _run_open(args: list[str], dry: bool, dry_msg: str, ok_msg: str) -> tuple[int, dict[str, Any]]:
@@ -922,13 +1110,31 @@ def action_open_terminal(params: dict[str, Any], env: dict[str, str] | None = No
     )
 
 
+def action_open_workbench(params: dict[str, Any], env: dict[str, str] | None = None) -> tuple[int, dict[str, Any]]:
+    raw = params.get("path")
+    if not isinstance(raw, str) or not raw.strip() or "\x00" in raw or len(raw) > 1024:
+        return 2, {"ok": False, "error": "缺少有效的 HTML 工作台文件路径"}
+    try:
+        target = Path(raw.strip()).expanduser().resolve(strict=True)
+    except (OSError, RuntimeError):
+        return 2, {"ok": False, "error": "目标工作台 HTML 文件不存在"}
+    if not target.is_file() or target.suffix.lower() not in (".html", ".htm"):
+        return 2, {"ok": False, "error": "仅允许打开 .html / .htm 工作台文件"}
+    return _run_open(
+        ["/usr/bin/open", str(target)],
+        is_dry_run(params, env),
+        f"试运行：打开工作台 {target.name}",
+        f"已打开工作台「{target.name}」",
+    )
+
+
 def dispatch(argv: list[str], env: dict[str, str] | None = None) -> tuple[int, dict[str, Any]]:
     parser = argparse.ArgumentParser(description="EdgeDeck Project Discovery extension")
     parser.add_argument(
         "command",
         nargs="?",
         default="status",
-        choices=["status", "refresh", "open_finder", "open_terminal"],
+        choices=["status", "refresh", "open_finder", "open_terminal", "open_workbench"],
     )
     parser.add_argument("--mode", default="card", choices=["card", "workbench"])
     args = parser.parse_args(argv[1:])
@@ -942,6 +1148,8 @@ def dispatch(argv: list[str], env: dict[str, str] | None = None) -> tuple[int, d
         return action_open_finder(params, env=env)
     if args.command == "open_terminal":
         return action_open_terminal(params, env=env)
+    if args.command == "open_workbench":
+        return action_open_workbench(params, env=env)
     return 2, {"ok": False, "error": f"Unknown command: {args.command}"}
 
 

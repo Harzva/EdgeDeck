@@ -104,10 +104,93 @@ public enum EdgePinnedSortMode: String, CaseIterable, Codable, Identifiable, Sen
     }
 }
 
+/// Detected creator / media material platform for pinned web URLs.
+public enum EdgeMediaMaterialPlatform: String, CaseIterable, Equatable, Codable, Identifiable, Sendable {
+    case bilibili
+    case wechatChannels
+    case wechatArticle
+    case youtube
+    case xiaohongshu
+    case douyin
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .bilibili: return "B 站"
+        case .wechatChannels: return "微信视频号"
+        case .wechatArticle: return "微信公众号"
+        case .youtube: return "YouTube"
+        case .xiaohongshu: return "小红书"
+        case .douyin: return "抖音"
+        }
+    }
+
+    public var supportsDirectDownload: Bool {
+        switch self {
+        case .bilibili, .youtube:
+            return true
+        case .wechatChannels, .wechatArticle, .xiaohongshu, .douyin:
+            return false
+        }
+    }
+
+    public var prefersWindowRecording: Bool {
+        switch self {
+        case .wechatChannels, .wechatArticle:
+            return true
+        case .bilibili, .youtube, .xiaohongshu, .douyin:
+            return false
+        }
+    }
+
+    public static func detect(urlString: String) -> EdgeMediaMaterialPlatform? {
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let rawHost = url.host else {
+            return nil
+        }
+        return detect(host: rawHost)
+    }
+
+    public static func detect(host rawHost: String) -> EdgeMediaMaterialPlatform? {
+        let host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !host.isEmpty else { return nil }
+
+        if hostMatches(host, domain: "bilibili.com") || hostMatches(host, domain: "b23.tv") {
+            return .bilibili
+        }
+        if hostMatches(host, domain: "channels.weixin.qq.com") || hostMatches(host, domain: "finder.video.qq.com") {
+            return .wechatChannels
+        }
+        if hostMatches(host, domain: "mp.weixin.qq.com") {
+            return .wechatArticle
+        }
+        if hostMatches(host, domain: "youtube.com") || hostMatches(host, domain: "youtu.be") {
+            return .youtube
+        }
+        if hostMatches(host, domain: "xiaohongshu.com") || hostMatches(host, domain: "xhslink.com") {
+            return .xiaohongshu
+        }
+        if hostMatches(host, domain: "douyin.com") {
+            return .douyin
+        }
+        return nil
+    }
+
+    private static func hostMatches(_ host: String, domain: String) -> Bool {
+        host == domain || host.hasSuffix("." + domain)
+    }
+}
+
 /// Logical presentation groups for the Workspace & Dock rail.
 public enum EdgePinnedGroup: String, CaseIterable, Identifiable, Sendable {
     case aiAgents
     case cliAgents
+    case mediaMaterials
     case webWorkbenches
     case apps
     case files
@@ -119,6 +202,7 @@ public enum EdgePinnedGroup: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .aiAgents: return "AI 智能体"
         case .cliAgents: return "AI 终端 CLI"
+        case .mediaMaterials: return "自媒体素材"
         case .webWorkbenches: return "网页工作台"
         case .apps: return "常用应用"
         case .files: return "文件软链"
@@ -130,6 +214,7 @@ public enum EdgePinnedGroup: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .aiAgents: return "sparkles"
         case .cliAgents: return "terminal.fill"
+        case .mediaMaterials: return "play.rectangle.on.rectangle"
         case .webWorkbenches: return "globe"
         case .apps: return "square.grid.2x2"
         case .files: return "folder"
@@ -145,6 +230,8 @@ public enum EdgePinnedGroup: String, CaseIterable, Identifiable, Sendable {
                 return .aiAgents
             case "cli-agent", "cliagents", "cli":
                 return .cliAgents
+            case "media", "mediamaterials", "media-materials":
+                return .mediaMaterials
             case "web", "webworkbenches":
                 return .webWorkbenches
             case "app", "apps":
@@ -159,7 +246,12 @@ public enum EdgePinnedGroup: String, CaseIterable, Identifiable, Sendable {
         }
 
         switch item.kind {
-        case .webURL, .localHTML:
+        case .webURL:
+            if EdgeMediaMaterialPlatform.detect(urlString: item.target) != nil {
+                return .mediaMaterials
+            }
+            return .webWorkbenches
+        case .localHTML:
             return .webWorkbenches
         case .application:
             if EdgeLocalDiscovery.isAIAgentApp(name: item.title, bundleIdentifier: nil, path: item.target) {
@@ -396,6 +488,11 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
 
     public var resolvedGroup: EdgePinnedGroup {
         EdgePinnedGroup.classify(self)
+    }
+
+    public var mediaPlatform: EdgeMediaMaterialPlatform? {
+        guard kind == .webURL else { return nil }
+        return EdgeMediaMaterialPlatform.detect(urlString: target)
     }
 
     public var targetURL: URL? {
@@ -785,6 +882,15 @@ public enum EdgeWeChatLinkExtractor {
         "isappinstalled",
     ]
 
+    public static let bilibiliTrackingQueryKeys: Set<String> = [
+        "spm_id_from",
+        "vd_source",
+        "share_source",
+        "share_medium",
+        "bbid",
+        "ts",
+    ]
+
     public static let trailingCJKPunctuation: Set<Character> = Set("。，、；：！？）】》」』")
 
     private static let trailingStripCharacters: Set<Character> = Set("。，、；：！？）】》」』”’")
@@ -814,7 +920,10 @@ public enum EdgeWeChatLinkExtractor {
 
     public static func isWeChatChannelHost(_ host: String) -> Bool {
         let lower = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return lower == "channels.weixin.qq.com" || lower.hasSuffix(".channels.weixin.qq.com")
+        return lower == "channels.weixin.qq.com"
+            || lower.hasSuffix(".channels.weixin.qq.com")
+            || lower == "finder.video.qq.com"
+            || lower.hasSuffix(".finder.video.qq.com")
     }
 
     public static func isWeChatHost(_ host: String) -> Bool {
@@ -850,10 +959,17 @@ public enum EdgeWeChatLinkExtractor {
             components.fragment = nil
         }
 
+        let isBilibili = EdgeMediaMaterialPlatform.detect(host: host) == .bilibili
         if let encodedItems = components.percentEncodedQueryItems {
             let filtered = encodedItems.filter { item in
                 let decodedName = (item.name.removingPercentEncoding ?? item.name).lowercased()
-                return !trackingQueryKeys.contains(decodedName)
+                if trackingQueryKeys.contains(decodedName) {
+                    return false
+                }
+                if isBilibili && bilibiliTrackingQueryKeys.contains(decodedName) {
+                    return false
+                }
+                return true
             }
             components.percentEncodedQueryItems = filtered.isEmpty ? nil : filtered
         }
@@ -1024,13 +1140,28 @@ public enum EdgeWeChatLinkExtractor {
 
 /// Parsed deep-link route for pinning web workbenches or local files/apps onto an EdgeDeck dock.
 public enum EdgeDockURLRoute: Equatable, Sendable {
-    case pinWebURL(urlString: String, side: EdgeDockSide, title: String?, preferredWidth: CGFloat?)
-    case pinFilePath(path: String, side: EdgeDockSide, title: String?, preferFolderLink: Bool, preferredWidth: CGFloat?)
+    case pinWebURL(
+        urlString: String,
+        side: EdgeDockSide,
+        title: String?,
+        preferredWidth: CGFloat?,
+        handoff: EdgePinnedHandoffMetadata? = nil,
+        groupTag: String? = nil
+    )
+    case pinFilePath(
+        path: String,
+        side: EdgeDockSide,
+        title: String?,
+        preferFolderLink: Bool,
+        preferredWidth: CGFloat?,
+        handoff: EdgePinnedHandoffMetadata? = nil,
+        groupTag: String? = nil
+    )
 }
 
 /// Parses `edgedeck://workbench/pin?...` and `edgedeck://dock/pin?...` URL scheme commands.
 public enum EdgeDockURLRouter {
-    public static func parse(_ url: URL) throws -> EdgeDockURLRoute {
+    public static func parse(_ url: URL, now: Date = Date()) throws -> EdgeDockURLRoute {
         guard url.scheme?.lowercased() == "edgedeck",
               let host = url.host?.lowercased(),
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
@@ -1045,8 +1176,22 @@ public enum EdgeDockURLRouter {
         }
 
         let queryItems = components.queryItems ?? []
-        func queryValue(_ name: String) -> String? {
-            queryItems.first(where: { $0.name.lowercased() == name.lowercased() })?.value
+        func queryValue(_ names: String...) -> String? {
+            for name in names {
+                if let hit = queryItems.first(where: { $0.name.lowercased() == name.lowercased() })?.value {
+                    return hit
+                }
+            }
+            return nil
+        }
+
+        func cleanQueryField(_ raw: String?, maxLength: Int) -> String? {
+            guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !trimmed.isEmpty,
+                  !trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+                return nil
+            }
+            return String(trimmed.prefix(maxLength))
         }
 
         let side: EdgeDockSide
@@ -1060,14 +1205,7 @@ public enum EdgeDockURLRouter {
             side = .left
         }
 
-        let title: String? = {
-            guard let raw = queryValue("title")?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !raw.isEmpty,
-                  !raw.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
-                return nil
-            }
-            return String(raw.prefix(80))
-        }()
+        let title = cleanQueryField(queryValue("title"), maxLength: 80)
 
         let preferredWidth: CGFloat?
         if let rawWidth = queryValue("width")?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -1080,29 +1218,39 @@ public enum EdgeDockURLRouter {
             preferredWidth = nil
         }
 
-        switch host {
-        case "workbench":
-            guard let rawURL = queryValue("url")?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !rawURL.isEmpty else {
-                throw EdgePinError.invalidRoute(url.absoluteString)
+        let groupTag = cleanQueryField(queryValue("groupTag", "group_tag", "group"), maxLength: 32)
+        let handoff: EdgePinnedHandoffMetadata? = {
+            guard let sourceAgent = cleanQueryField(queryValue("sourceAgent", "source_agent"), maxLength: 64) else {
+                return nil
             }
-            let resolved = try EdgePinInputResolver.resolve(urlString: rawURL, title: title)
-            return .pinWebURL(
-                urlString: resolved.target,
-                side: side,
-                title: title,
-                preferredWidth: preferredWidth
+            let sessionID = cleanQueryField(queryValue("sessionID", "session_id", "botId", "bot_id"), maxLength: 120)
+            let projectName = cleanQueryField(queryValue("projectName", "project_name"), maxLength: 80)
+            let projectPath: String? = {
+                guard let rawProj = cleanQueryField(queryValue("projectPath", "project_path"), maxLength: 512),
+                      rawProj.hasPrefix("/") || rawProj.hasPrefix("~/") else {
+                    return nil
+                }
+                return (rawProj as NSString).expandingTildeInPath
+            }()
+            let summaryNote = cleanQueryField(queryValue("summaryNote", "summary_note", "note"), maxLength: 160)
+            return EdgePinnedHandoffMetadata(
+                sourceAgent: sourceAgent,
+                sessionID: sessionID,
+                projectName: projectName,
+                projectPath: projectPath,
+                handedOffAt: now,
+                summaryNote: summaryNote
             )
+        }()
 
-        case "dock":
-            guard let rawPath = queryValue("path")?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !rawPath.isEmpty,
+        func buildFilePathRoute(rawPath: String) throws -> EdgeDockURLRoute {
+            guard !rawPath.isEmpty,
                   !rawPath.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
                   rawPath.hasPrefix("/") || rawPath.hasPrefix("~/") else {
                 throw EdgePinError.invalidRoute(url.absoluteString)
             }
             let expanded = (rawPath as NSString).expandingTildeInPath
-            let rawFolder = (queryValue("preferFolder") ?? queryValue("asFolder") ?? "")
+            let rawFolder = (queryValue("preferFolder", "asFolder") ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .lowercased()
             let preferFolderLink = rawFolder == "1" || rawFolder == "true" || rawFolder == "yes"
@@ -1111,8 +1259,37 @@ public enum EdgeDockURLRouter {
                 side: side,
                 title: title,
                 preferFolderLink: preferFolderLink,
-                preferredWidth: preferredWidth
+                preferredWidth: preferredWidth,
+                handoff: handoff,
+                groupTag: groupTag
             )
+        }
+
+        switch host {
+        case "workbench":
+            if let rawURL = queryValue("url")?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !rawURL.isEmpty {
+                let resolved = try EdgePinInputResolver.resolve(urlString: rawURL, title: title)
+                return .pinWebURL(
+                    urlString: resolved.target,
+                    side: side,
+                    title: title,
+                    preferredWidth: preferredWidth,
+                    handoff: handoff,
+                    groupTag: groupTag
+                )
+            }
+            if let rawPath = queryValue("path")?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !rawPath.isEmpty {
+                return try buildFilePathRoute(rawPath: rawPath)
+            }
+            throw EdgePinError.invalidRoute(url.absoluteString)
+
+        case "dock":
+            guard let rawPath = queryValue("path")?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+                throw EdgePinError.invalidRoute(url.absoluteString)
+            }
+            return try buildFilePathRoute(rawPath: rawPath)
 
         default:
             throw EdgePinError.invalidRoute(url.absoluteString)
@@ -1234,18 +1411,23 @@ public final class EdgePinnedDockStore: ObservableObject {
     ) -> [EdgePinnedItem] {
         var pinnedItems: [EdgePinnedItem] = []
         var seenTargets: Set<String> = []
+        let derivedTitles = Self.extractTitlesByURL(from: droppedStrings)
 
         for url in droppedURLs {
             let result: EdgePinnedItem?
             if url.isFileURL {
                 result = try? pin(fileURL: url, side: side)
-            } else if let host = url.host,
-                      EdgeWeChatLinkExtractor.isWeChatHost(host),
-                      let cleaned = EdgeWeChatLinkExtractor.cleanURLString(url.absoluteString) {
-                let fallbackTitle = EdgeWeChatLinkExtractor.fallbackTitle(for: url)
-                result = try? pin(urlString: cleaned, title: fallbackTitle, side: side)
             } else {
-                result = try? pin(urlString: url.absoluteString, side: side)
+                let rawAbsolute = url.absoluteString
+                let isMediaOrWeChat = (url.host.map { EdgeWeChatLinkExtractor.isWeChatHost($0) } ?? false)
+                    || EdgeMediaMaterialPlatform.detect(urlString: rawAbsolute) != nil
+                let targetURLString = isMediaOrWeChat
+                    ? (EdgeWeChatLinkExtractor.cleanURLString(rawAbsolute) ?? rawAbsolute)
+                    : rawAbsolute
+                let resolvedTitle = derivedTitles[targetURLString]
+                    ?? derivedTitles[rawAbsolute]
+                    ?? EdgeWeChatLinkExtractor.fallbackTitle(for: url)
+                result = try? pin(urlString: targetURLString, title: resolvedTitle, side: side)
             }
             if let item = result, seenTargets.insert(item.target).inserted {
                 pinnedItems.append(item)
@@ -1276,6 +1458,7 @@ public final class EdgePinnedDockStore: ObservableObject {
         var pinnedItems: [EdgePinnedItem] = []
         var seenTargets: Set<String> = []
         var seenRawStrings: Set<String> = []
+        let derivedTitles = Self.extractTitlesByURL(from: strings)
 
         for url in urls {
             seenRawStrings.insert(url.absoluteString)
@@ -1287,14 +1470,18 @@ public final class EdgePinnedDockStore: ObservableObject {
             let result: EdgePinnedItem?
             if url.isFileURL {
                 result = try? pin(fileURL: url, side: side)
-            } else if let host = url.host,
-                      EdgeWeChatLinkExtractor.isWeChatHost(host),
-                      let cleaned = EdgeWeChatLinkExtractor.cleanURLString(url.absoluteString) {
-                seenRawStrings.insert(cleaned)
-                let fallbackTitle = EdgeWeChatLinkExtractor.fallbackTitle(for: url)
-                result = try? pin(urlString: cleaned, title: fallbackTitle, side: side)
             } else {
-                result = try? pin(urlString: url.absoluteString, side: side)
+                let rawAbsolute = url.absoluteString
+                let isMediaOrWeChat = (url.host.map { EdgeWeChatLinkExtractor.isWeChatHost($0) } ?? false)
+                    || EdgeMediaMaterialPlatform.detect(urlString: rawAbsolute) != nil
+                let targetURLString = isMediaOrWeChat
+                    ? (EdgeWeChatLinkExtractor.cleanURLString(rawAbsolute) ?? rawAbsolute)
+                    : rawAbsolute
+                seenRawStrings.insert(targetURLString)
+                let resolvedTitle = derivedTitles[targetURLString]
+                    ?? derivedTitles[rawAbsolute]
+                    ?? EdgeWeChatLinkExtractor.fallbackTitle(for: url)
+                result = try? pin(urlString: targetURLString, title: resolvedTitle, side: side)
             }
             if let item = result, seenTargets.insert(item.target).inserted {
                 pinnedItems.append(item)
@@ -1306,6 +1493,10 @@ public final class EdgePinnedDockStore: ObservableObject {
             guard !trimmed.isEmpty,
                   !seenRawStrings.contains(trimmed),
                   !seenTargets.contains(trimmed) else {
+                continue
+            }
+            if let extracted = EdgeWeChatLinkExtractor.extract(from: trimmed),
+               seenTargets.contains(extracted.urlString) {
                 continue
             }
             guard let item = pinAutoClassifiedString(trimmed, side: side),
@@ -1508,6 +1699,7 @@ public final class EdgePinnedDockStore: ObservableObject {
                 || item.target.lowercased().contains(trimmedQuery)
                 || item.subtitleText.lowercased().contains(trimmedQuery)
                 || item.resolvedGroup.displayName.lowercased().contains(trimmedQuery)
+                || (item.mediaPlatform?.displayName.lowercased().contains(trimmedQuery) ?? false)
                 || item.kind.displayName.lowercased().contains(trimmedQuery)
                 || item.kind.shortBadge.lowercased().contains(trimmedQuery)
         }
@@ -1526,21 +1718,33 @@ public final class EdgePinnedDockStore: ObservableObject {
     @discardableResult
     public func apply(_ route: EdgeDockURLRoute) throws -> EdgePinnedItem {
         switch route {
-        case let .pinWebURL(urlString, side, title, preferredWidth):
-            return try pin(
+        case let .pinWebURL(urlString, side, title, preferredWidth, handoff, groupTag):
+            let pinned = try pin(
                 urlString: urlString,
                 title: title,
                 side: side,
-                preferredWidth: preferredWidth ?? EdgePinnedItem.defaultPreferredWidth
+                preferredWidth: preferredWidth ?? EdgePinnedItem.defaultPreferredWidth,
+                handoff: handoff
             )
-        case let .pinFilePath(path, side, title, preferFolderLink, preferredWidth):
-            return try pin(
+            if let groupTag {
+                update(id: pinned.id, groupTag: groupTag)
+                return item(for: pinned.id) ?? pinned
+            }
+            return pinned
+        case let .pinFilePath(path, side, title, preferFolderLink, preferredWidth, handoff, groupTag):
+            let pinned = try pin(
                 fileURL: URL(fileURLWithPath: path),
                 title: title,
                 side: side,
                 preferFolderLink: preferFolderLink,
-                preferredWidth: preferredWidth ?? EdgePinnedItem.defaultPreferredWidth
+                preferredWidth: preferredWidth ?? EdgePinnedItem.defaultPreferredWidth,
+                handoff: handoff
             )
+            if let groupTag {
+                update(id: pinned.id, groupTag: groupTag)
+                return item(for: pinned.id) ?? pinned
+            }
+            return pinned
         }
     }
 
@@ -1688,9 +1892,10 @@ public final class EdgePinnedDockStore: ObservableObject {
         }
     }
 
-    // MARK: - Private Storage & Symlink Management
+    // MARK: - Auto-Classified String Pinning & Storage Management
 
-    private func pinAutoClassifiedString(_ raw: String, side: EdgeDockSide) -> EdgePinnedItem? {
+    @discardableResult
+    public func pinAutoClassifiedString(_ raw: String, side: EdgeDockSide = .left) -> EdgePinnedItem? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
@@ -1759,6 +1964,21 @@ public final class EdgePinnedDockStore: ObservableObject {
         } catch {
             return pinTextSnippet(trimmed, title: nil, side: side)
         }
+    }
+
+    private static func extractTitlesByURL(from strings: [String]) -> [String: String] {
+        var result: [String: String] = [:]
+        for raw in strings {
+            guard let extracted = EdgeWeChatLinkExtractor.extract(from: raw),
+                  let title = extracted.title?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !title.isEmpty else {
+                continue
+            }
+            if result[extracted.urlString] == nil {
+                result[extracted.urlString] = title
+            }
+        }
+        return result
     }
 
     private static func cleanSnippetTitle(_ raw: String?) -> String? {

@@ -716,11 +716,13 @@ final class EdgeV3CoreTests: XCTestCase {
 
         // 1) Sync canonical schemas and confirm valid JSON.
         let synced = try EdgeAgentBridge.syncSchemas(to: paths.schemasDirectory)
-        XCTAssertEqual(synced.count, 3)
+        XCTAssertEqual(synced.count, 4)
         let extSchemaData = try Data(contentsOf: paths.schemasDirectory.appendingPathComponent(EdgeAgentBridge.extensionSchemaFilename))
         let skinSchemaData = try Data(contentsOf: paths.schemasDirectory.appendingPathComponent(EdgeAgentBridge.skinSchemaFilename))
+        let registrySchemaData = try Data(contentsOf: paths.schemasDirectory.appendingPathComponent(EdgeAgentBridge.registrySchemaFilename))
         XCTAssertNotNil(try JSONSerialization.jsonObject(with: extSchemaData) as? [String: Any])
         XCTAssertNotNil(try JSONSerialization.jsonObject(with: skinSchemaData) as? [String: Any])
+        XCTAssertNotNil(try JSONSerialization.jsonObject(with: registrySchemaData) as? [String: Any])
 
         // 2) Brief token budget strictly < 800 tokens for all 3 modes (both default and inline).
         for mode in EdgeAgentTaskMode.allCases {

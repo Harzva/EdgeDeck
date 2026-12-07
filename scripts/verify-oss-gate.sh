@@ -84,6 +84,11 @@ ALLOWLIST_LINE_RULES = {
     "extensions-examples/taskline-bridge/tests/test_taskline_bridge.py": [
         re.compile(r"sk-proj-abc1234567890XYZ|ghp_1234567890abcdef1234"),
     ],
+    # Benign token-redaction regex and FIDO2 SSH public-key algorithm prefix (`sk-ssh-*`/`sk-ecdsa-*`)
+    "Sources/EdgeDeckCore/EdgeGitWorkspaceInspector.swift": [
+        re.compile(r'^\s*#"sk-\[A-Za-z0-9_-\]\{16,\}"#,\s*$'),
+        re.compile(r'^\s*guard\s+algo\.hasPrefix\("ssh-"\)\s*\|\|\s*algo\.hasPrefix\("ecdsa-"\)\s*\|\|\s*algo\.hasPrefix\("sk-"\)\s+else\s*\{\s*$'),
+    ],
 }
 
 

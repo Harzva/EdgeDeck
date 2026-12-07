@@ -1,0 +1,293 @@
+name: Release EdgeDeck (Signed + Notarized + Sparkle 2)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading 'v' (e.g. 0.8.0)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark GitHub Release as prerelease"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-sign-notarize-release:
+    name: Build, Sign, Notarize & Publish macOS Release
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release version and build number
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            RAW_VERSION="${{ inputs.version }}"
+          else
+            RAW_VERSION="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${RAW_VERSION#v}"
+          VERSION="${VERSION#V}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid SemVer release version: ${RAW_VERSION}"
+            exit 1
+          fi
+          TAG="v${VERSION}"
+          BUILD_NUMBER="$(git rev-list --count HEAD | tr -d '[:space:]')"
+          IS_PRERELEASE="false"
+          if [[ "$VERSION" == *"-"* ]] || [ "${{ inputs.prerelease }}" = "true" ]; then
+            IS_PRERELEASE="true"
+          fi
+          {
+            echo "version=${VERSION}"
+            echo "tag=${TAG}"
+            echo "build=${BUILD_NUMBER}"
+            echo "prerelease=${IS_PRERELEASE}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved release: ${TAG} (version=${VERSION}, build=${BUILD_NUMBER}, prerelease=${IS_PRERELEASE})"
+
+      - name: Validate required release signing & notarization secrets
+        shell: bash
+        env:
+          APPLE_DEVELOPER_CERT_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_CERT_P12_BASE64 }}
+          APPLE_DEVELOPER_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_CERT_PASSWORD }}
+          APPLE_ASC_KEY_P8_BASE64: ${{ secrets.APPLE_ASC_KEY_P8_BASE64 }}
+          APPLE_ASC_KEY_ID: ${{ secrets.APPLE_ASC_KEY_ID }}
+          APPLE_ASC_ISSUER_ID: ${{ secrets.APPLE_ASC_ISSUER_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          SPARKLE_EDDSA_PUBLIC_KEY: ${{ secrets.SPARKLE_EDDSA_PUBLIC_KEY }}
+          SPARKLE_EDDSA_PRIVATE_KEY: ${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for var_name in \
+            APPLE_DEVELOPER_CERT_P12_BASE64 \
+            APPLE_DEVELOPER_CERT_PASSWORD \
+            SPARKLE_EDDSA_PUBLIC_KEY \
+            SPARKLE_EDDSA_PRIVATE_KEY
+          do
+            if [ -z "${!var_name:-}" ]; then
+              missing+=("$var_name")
+            fi
+          done
+
+          has_asc="false"
+          if [ -n "${APPLE_ASC_KEY_P8_BASE64:-}" ] && [ -n "${APPLE_ASC_KEY_ID:-}" ] && [ -n "${APPLE_ASC_ISSUER_ID:-}" ]; then
+            has_asc="true"
+          fi
+
+          has_apple_id="false"
+          if [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ]; then
+            has_apple_id="true"
+          fi
+
+          if [ "$has_asc" != "true" ] && [ "$has_apple_id" != "true" ]; then
+            for var_name in APPLE_ASC_KEY_P8_BASE64 APPLE_ASC_KEY_ID APPLE_ASC_ISSUER_ID; do
+              if [ -z "${!var_name:-}" ]; then
+                missing+=("$var_name")
+              fi
+            done
+          fi
+
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing required GitHub Actions Secrets: ${missing[*]} (or Apple ID fallback APPLE_ID/APPLE_TEAM_ID/APPLE_APP_SPECIFIC_PASSWORD). See docs/RELEASE-SIGNING-SETUP.md."
+            exit 1
+          fi
+
+      - name: Run OSS hygiene & privacy gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/verify-oss-gate.sh --tracked-only
+
+      - name: Import Apple Developer ID certificate into ephemeral keychain
+        id: keychain
+        shell: bash
+        env:
+          APPLE_DEVELOPER_CERT_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_CERT_P12_BASE64 }}
+          APPLE_DEVELOPER_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_CERT_PASSWORD }}
+          EXPLICIT_SIGN_IDENTITY: ${{ vars.APPLE_SIGN_IDENTITY }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PATH="${RUNNER_TEMP}/edgedeck-signing.keychain-db"
+          P12_PATH="${RUNNER_TEMP}/dev-id.p12"
+          KEYCHAIN_PASS="$(openssl rand -base64 32)"
+          echo "::add-mask::${KEYCHAIN_PASS}"
+
+          printf '%s' "$APPLE_DEVELOPER_CERT_P12_BASE64" | base64 --decode > "$P12_PATH"
+          chmod 600 "$P12_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$P12_PATH" \
+            -P "$APPLE_DEVELOPER_CERT_PASSWORD" \
+            -A -t cert -f pkcs12 \
+            -k "$KEYCHAIN_PATH"
+          rm -f "$P12_PATH"
+
+          EXISTING_KEYCHAINS=()
+          while IFS= read -r kc; do
+            kc="${kc//\"/}"
+            kc="$(echo "$kc" | xargs)"
+            if [ -n "$kc" ]; then
+              EXISTING_KEYCHAINS+=("$kc")
+            fi
+          done < <(security list-keychains -d user)
+
+          security list-keychains -d user -s "$KEYCHAIN_PATH" "${EXISTING_KEYCHAINS[@]}"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+          if [ -n "${EXPLICIT_SIGN_IDENTITY:-}" ]; then
+            SIGN_IDENTITY="$EXPLICIT_SIGN_IDENTITY"
+          else
+            SIGN_IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' '/Developer ID Application:/ {print $2; exit}')"
+          fi
+          if [ -z "$SIGN_IDENTITY" ]; then
+            echo "::error::No 'Developer ID Application' identity found in imported .p12 certificate."
+            exit 1
+          fi
+
+          echo "keychain_path=${KEYCHAIN_PATH}" >> "$GITHUB_OUTPUT"
+          echo "sign_identity=${SIGN_IDENTITY}" >> "$GITHUB_OUTPUT"
+          echo "Loaded signing identity successfully."
+
+      - name: Run Swift unit tests (strict warnings-as-errors)
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift test -Xswiftc -warnings-as-errors
+
+      - name: Package, sign inside-out, notarize, staple & generate Sparkle appcast
+        shell: bash
+        env:
+          APPLE_ASC_KEY_P8_BASE64: ${{ secrets.APPLE_ASC_KEY_P8_BASE64 }}
+          APPLE_ASC_KEY_ID: ${{ secrets.APPLE_ASC_KEY_ID }}
+          APPLE_ASC_ISSUER_ID: ${{ secrets.APPLE_ASC_ISSUER_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          SPARKLE_EDDSA_PUBLIC_KEY: ${{ secrets.SPARKLE_EDDSA_PUBLIC_KEY }}
+          SPARKLE_EDDSA_PRIVATE_KEY: ${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          VERSION="${{ steps.meta.outputs.version }}"
+          BUILD="${{ steps.meta.outputs.build }}"
+
+          if [ -n "${APPLE_ASC_KEY_P8_BASE64:-}" ] && [ -n "${APPLE_ASC_KEY_ID:-}" ]; then
+            ASC_KEY_FILE="${RUNNER_TEMP}/AuthKey_${APPLE_ASC_KEY_ID}.p8"
+            printf '%s' "$APPLE_ASC_KEY_P8_BASE64" | base64 --decode > "$ASC_KEY_FILE"
+            chmod 600 "$ASC_KEY_FILE"
+            export APPLE_ASC_KEY_PATH="$ASC_KEY_FILE"
+          fi
+
+          ./scripts/package-app.sh \
+            --version "$VERSION" \
+            --build "$BUILD" \
+            --sign-identity "${{ steps.keychain.outputs.sign_identity }}" \
+            --su-feed-url "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/appcast.xml" \
+            --su-public-ed-key "$SPARKLE_EDDSA_PUBLIC_KEY" \
+            --download-url-prefix "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/" \
+            --release-link "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}" \
+            --notarize \
+            --create-zip \
+            --create-dmg \
+            --generate-appcast
+
+      - name: Verify appcast.xml and generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          ZIP_NAME="EdgeDeck-${VERSION}.zip"
+          DMG_NAME="EdgeDeck-${VERSION}.dmg"
+
+          test -f "dist/${ZIP_NAME}"
+          test -f "dist/${DMG_NAME}"
+          test -f "dist/appcast.xml"
+
+          # Validate appcast XML, EdDSA signature, and exact GitHub Release download URL.
+          python3 -B - "dist/appcast.xml" "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${ZIP_NAME}" <<'PYEOF'
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          appcast_path = Path(sys.argv[1])
+          expected_url = sys.argv[2]
+          text = appcast_path.read_text(encoding="utf-8")
+          ET.fromstring(text)
+          if "edSignature=" not in text:
+              raise SystemExit("ERROR: appcast.xml is missing sparkle:edSignature attribute")
+          if expected_url not in text:
+              raise SystemExit(f"ERROR: appcast.xml does not contain expected enclosure URL: {expected_url}")
+          print("Verified appcast.xml XML validity, EdDSA signature, and enclosure URL.")
+          PYEOF
+
+          (
+            cd dist
+            shasum -a 256 "$ZIP_NAME" "$DMG_NAME" "appcast.xml" > SHA256SUMS.txt
+          )
+          cat dist/SHA256SUMS.txt
+
+      - name: Create or update GitHub Release with release artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          VERSION="${{ steps.meta.outputs.version }}"
+          IS_PRERELEASE="${{ steps.meta.outputs.prerelease }}"
+
+          ASSETS=(
+            "dist/EdgeDeck-${VERSION}.zip"
+            "dist/EdgeDeck-${VERSION}.dmg"
+            "dist/SHA256SUMS.txt"
+            "dist/appcast.xml"
+          )
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          else
+            EXTRA_FLAGS=()
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              EXTRA_FLAGS+=(--prerelease)
+            fi
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --title "EdgeDeck ${TAG}" \
+              --generate-notes \
+              "${EXTRA_FLAGS[@]}"
+          fi
+
+      - name: Clean up ephemeral signing keychain & temporary secrets
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -f "${RUNNER_TEMP}/dev-id.p12" "${RUNNER_TEMP}/sparkle-ed.key" "${RUNNER_TEMP}"/AuthKey_*.p8
+          if [ -n "${{ steps.keychain.outputs.keychain_path }}" ] && [ -f "${{ steps.keychain.outputs.keychain_path }}" ]; then
+            security delete-keychain "${{ steps.keychain.outputs.keychain_path }}" || true
+          fi

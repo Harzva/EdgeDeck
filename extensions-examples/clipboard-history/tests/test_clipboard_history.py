@@ -189,6 +189,82 @@ class ClipboardHistoryTests(unittest.TestCase):
             self.assertEqual(loaded["items"], [])
             self.assertEqual(stat.S_IMODE(history_file.stat().st_mode), 0o600)
 
+    def test_rust_l1_native_binary_manifest_and_contract_parity(self) -> None:
+        import os
+        import subprocess
+
+        ext_root = MODULE_PATH.parent
+        manifest = json.loads((ext_root / "manifest.json").read_text(encoding="utf-8"))
+        bin_rel = "bin/edgedeck-clipboard-history"
+        for action in manifest["actions"]:
+            self.assertEqual(action["path"], bin_rel, action["id"])
+        bin_path = ext_root / bin_rel
+        self.assertTrue(bin_path.is_file() and not bin_path.is_symlink())
+        self.assertTrue(os.access(bin_path, os.X_OK))
+
+        now_epoch = 1796603100  # 2026-12-07T00:25:00Z
+        now_dt = datetime.fromtimestamp(now_epoch, tz=timezone.utc)
+        cfg = {"maxCardRows": 3, "maxHistoryItems": 100}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            data_dir.mkdir()
+            history_file = data_dir / "history.json"
+            history_file.write_text(
+                json.dumps({"schemaVersion": 1, "updatedAt": "2026-12-07T00:20:00Z", "items": _sample_items()}),
+                encoding="utf-8",
+            )
+            base_env = {
+                **os.environ,
+                "EDGEDECK_WIDGET_DATA_DIR": str(data_dir),
+                "EDGEDECK_EXT_CONFIG_JSON": json.dumps(cfg),
+            }
+
+            for mode in ("card", "workbench"):
+                py_snap = MODULE.build_snapshot(history_file, cfg, mode=mode, now_dt=now_dt)
+                proc = subprocess.run(
+                    [str(bin_path), "status", "--mode", mode, "--now-epoch", str(now_epoch)],
+                    env=base_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=True,
+                )
+                rs_snap = json.loads(proc.stdout)
+                py_snap.pop("updatedAt", None)
+                rs_snap.pop("updatedAt", None)
+                self.assertEqual(rs_snap, py_snap, f"Parity mismatch in mode={mode}")
+
+            cp_proc = subprocess.run(
+                [str(bin_path), "copy_item", "--dry-run"],
+                env={**base_env, "EDGEDECK_EXT_PARAMS_JSON": json.dumps({"id": "item-2"})},
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            self.assertEqual(cp_proc.returncode, 0)
+            self.assertTrue(json.loads(cp_proc.stdout)["ok"])
+
+            pin_proc = subprocess.run(
+                [str(bin_path), "toggle_pin"],
+                env={**base_env, "EDGEDECK_EXT_PARAMS_JSON": json.dumps({"id": "item-1"})},
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            self.assertEqual(pin_proc.returncode, 0)
+            self.assertTrue(json.loads(pin_proc.stdout)["isPinned"])
+            self.assertEqual(stat.S_IMODE(history_file.stat().st_mode), 0o600)
+
+            miss_proc = subprocess.run(
+                [str(bin_path), "delete_item"],
+                env={**base_env, "EDGEDECK_EXT_PARAMS_JSON": json.dumps({"id": "missing-id"})},
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            self.assertEqual(miss_proc.returncode, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,7 +2,7 @@ import AppKit
 import EdgeDeckCore
 import SwiftUI
 
-// MARK: - Left Dock Multi-Home Parsed Model
+// MARK: - Legacy Multi-Home Snapshot Parser (Preserved for Backward Compatibility & Unit Tests)
 
 public struct EdgeLeftDockMultiHomeAccount: Equatable, Identifiable, Sendable {
     public let id: String
@@ -138,314 +138,247 @@ public enum EdgeLeftDockMultiHomeParser {
     }
 }
 
-// MARK: - Provider Icon Cache (Real Installed macOS App Icon with SF Symbol Fallback)
+// MARK: - In-Place Fused AI Agent Provider Card (1+1 > 2 inside "AI 智能体" Group)
 
 @MainActor
-private final class EdgeMultiHomeAppIconCache {
-    static let shared = EdgeMultiHomeAppIconCache()
-
-    private var iconsByProvider: [String: NSImage] = [:]
-    private var missingProviders: Set<String> = []
-
-    func appIcon(for providerKey: String) -> NSImage? {
-        let key = providerKey.lowercased()
-        if let cached = iconsByProvider[key] {
-            return cached
-        }
-        if missingProviders.contains(key) {
-            return nil
-        }
-
-        let appNames: [String]
-        switch key {
-        case "google": appNames = ["Antigravity.app", "Gemini.app"]
-        case "claude": appNames = ["Claude.app"]
-        case "codex": appNames = ["Codex.app", "ChatGPT.app"]
-        case "kimi": appNames = ["Kimi.app"]
-        case "opencode": appNames = ["OpenCode.app"]
-        default: appNames = []
-        }
-
-        let userApps = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true)
-        let roots = [URL(fileURLWithPath: "/Applications", isDirectory: true), userApps]
-        for root in roots {
-            for bundleName in appNames {
-                let candidate = root.appendingPathComponent(bundleName, isDirectory: true)
-                if FileManager.default.fileExists(atPath: candidate.path) {
-                    let icon = NSWorkspace.shared.icon(forFile: candidate.path)
-                    icon.size = NSSize(width: 24, height: 24)
-                    iconsByProvider[key] = icon
-                    return icon
-                }
-            }
-        }
-        missingProviders.insert(key)
-        return nil
-    }
-
-    static func fallbackSymbol(for providerKey: String) -> String {
-        switch providerKey.lowercased() {
-        case "google": return "sparkles"
-        case "claude": return "brain.head.profile"
-        case "codex": return "terminal.fill"
-        case "kimi": return "moon.stars.fill"
-        case "opencode": return "chevron.left.forwardslash.chevron.right"
-        default: return "cpu"
-        }
-    }
-}
-
-// MARK: - Left Dock Multi-Home Agent Account Manager Section
-
-internal struct EdgeWorkspaceDockMultiHomeSection: View {
-    public static let extensionID = "multi-home-accounts"
-
+internal struct EdgeFusedAIAgentProviderCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.edgeAppearanceMode) private var appearanceMode
     @Environment(\.edgeActiveSkin) private var activeSkin
 
+    let provider: EdgeMultiHomeProviderGroup
+    let side: EdgeDockSide
+    @ObservedObject var runningAppsMonitor: EdgeRunningAppsMonitor
     @ObservedObject var extensionManager: EdgeExtensionManager
-    let searchQuery: String
-    let onInvokeAction: @MainActor (String, [String: String]) -> Void
-    let onRefresh: @MainActor () -> Void
-    let onManageHomes: @MainActor () -> Void
-    let onTrustExtension: @MainActor () -> Void
+    let onStatusNotice: @MainActor (String) -> Void
 
-    @State private var collapsedProviderIDs: Set<String> = []
+    @State private var isExpanded: Bool = true
+    @State private var isHovered: Bool = false
 
     private var tokens: EdgeSkinTokens {
         EdgeChromePalette.tokens(for: appearanceMode, activeSkin: activeSkin, colorScheme: colorScheme)
     }
 
-    private var extensionItem: EdgeExtensionItem? {
-        extensionManager.item(for: Self.extensionID)
-    }
-
-    private var allProviders: [EdgeLeftDockMultiHomeProvider] {
-        EdgeLeftDockMultiHomeParser.parse(snapshot: extensionItem?.cardSnapshot)
-    }
-
-    private var filteredProviders: [EdgeLeftDockMultiHomeProvider] {
-        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return allProviders }
-        return allProviders.compactMap { provider in
-            if provider.name.lowercased().contains(q) || provider.providerKey.contains(q) {
-                return provider
-            }
-            let matchingAccounts = provider.accounts.filter {
-                $0.name.lowercased().contains(q) || $0.homeSummary.lowercased().contains(q)
-            }
-            guard !matchingAccounts.isEmpty else { return nil }
-            return EdgeLeftDockMultiHomeProvider(
-                id: provider.id,
-                providerKey: provider.providerKey,
-                name: provider.name,
-                isMultiAccount: provider.isMultiAccount,
-                accounts: matchingAccounts
+    private var syntheticBadgeItem: EdgePinnedItem {
+        if let appPath = provider.primaryInstalledAppPath {
+            return EdgePinnedItem(
+                kind: .application,
+                title: provider.displayName,
+                target: appPath,
+                side: side,
+                groupTag: "ai-agent"
             )
         }
-    }
-
-    var body: some View {
-        let queryEmpty = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if let extItem = extensionItem, (!filteredProviders.isEmpty || (!extItem.isTrusted && queryEmpty) || (extItem.isRefreshingCard && queryEmpty)) {
-            let totalAccounts = filteredProviders.reduce(0) { $0 + $1.accounts.count }
-
-            VStack(alignment: .leading, spacing: 4) {
-                sectionHeader(totalAccounts: totalAccounts, isRefreshing: extItem.isRefreshingCard || extItem.isRunningAction)
-
-                if !extItem.isTrusted {
-                    untrustedBanner
-                } else if filteredProviders.isEmpty {
-                    Text("正在扫描默认与隔离 Home 账号…")
-                        .font(.system(size: 11))
-                        .foregroundStyle(tokens.tertiaryText)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                } else {
-                    VStack(alignment: .leading, spacing: 3) {
-                        ForEach(filteredProviders) { provider in
-                            if provider.isMultiAccount {
-                                multiAccountGroup(provider)
-                            } else if let single = provider.accounts.first {
-                                singleAccountFlatRow(provider: provider, account: single)
-                            }
-                        }
-                    }
-                }
-            }
-            .padding(.bottom, 6)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("edgedeck.dock.multihome.section")
-        }
-    }
-
-    private func sectionHeader(totalAccounts: Int, isRefreshing: Bool) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "person.2.badge.key.fill")
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(tokens.accent)
-
-            Text("多 Home 智能体")
-                .font(.system(size: 11, weight: .semibold))
-                .tracking(-0.1)
-                .foregroundStyle(tokens.secondaryText)
-
-            if totalAccounts > 0 {
-                Text(verbatim: "\(totalAccounts)")
-                    .font(.system(size: 10, weight: .medium).monospacedDigit())
-                    .foregroundStyle(tokens.tertiaryText)
-                    .padding(.horizontal, 5.5)
-                    .padding(.vertical, 1)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(tokens.subtleSurface)
-                    )
-            }
-
-            Rectangle()
-                .fill(tokens.hairline)
-                .frame(height: 0.75)
-
-            Button {
-                onRefresh()
-            } label: {
-                Group {
-                    if isRefreshing {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .scaleEffect(0.7)
-                    } else {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 9.5, weight: .semibold))
-                    }
-                }
-                .foregroundStyle(tokens.secondaryText)
-                .frame(width: 20, height: 20)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(isRefreshing)
-            .help("重新扫描默认 Home 与隔离账号目录")
-            .accessibilityIdentifier("edgedeck.dock.multihome.refresh")
-
-            Button {
-                onManageHomes()
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(tokens.secondaryText)
-                    .frame(width: 20, height: 20)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("配置额外扫描 Home 目录或打开多 Home 工作台")
-            .accessibilityIdentifier("edgedeck.dock.multihome.manage")
-        }
-        .padding(.horizontal, 6)
-        .padding(.top, 4)
-        .padding(.bottom, 2)
-    }
-
-    private var untrustedBanner: some View {
-        let warn = EdgeChromePalette.toneColor("warn", for: tokens)
-        return HStack(spacing: 8) {
-            Circle()
-                .fill(warn)
-                .frame(width: 6, height: 6)
-            Text("「多 Home 账号管理」待信任")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(tokens.primaryText)
-                .lineLimit(1)
-            Spacer(minLength: 4)
-            Button("信任并启用") {
-                onTrustExtension()
-            }
-            .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(warn.opacity(tokens.isDark ? 0.14 : 0.09))
+        return EdgePinnedItem(
+            kind: .cliAgent,
+            title: provider.displayName,
+            target: provider.cliExecutablePath ?? "/usr/bin/env",
+            iconSymbol: "terminal.fill",
+            side: side,
+            groupTag: "ai-agent"
         )
     }
 
-    private func multiAccountGroup(_ provider: EdgeLeftDockMultiHomeProvider) -> some View {
-        let isExpanded = !collapsedProviderIDs.contains(provider.id)
+    private var isAnyAppRunning: Bool {
+        provider.appTargets.contains { target in
+            guard let path = target.bundlePath else { return false }
+            return runningAppsMonitor.isRunning(appPath: path, bundleIdentifier: target.bundleIdentifier)
+        }
+    }
 
-        return VStack(alignment: .leading, spacing: 2.5) {
+    private var sessionBadge: EdgeExtensionAppBadge? {
+        if let direct = extensionManager.activeSessionBadge(for: syntheticBadgeItem) {
+            return direct
+        }
+        for target in provider.appTargets {
+            guard let path = target.bundlePath else { continue }
+            let probe = EdgePinnedItem(kind: .application, title: target.label, target: path, side: side)
+            if let hit = extensionManager.activeSessionBadge(for: probe) {
+                return hit
+            }
+        }
+        return nil
+    }
+
+    private var subtitleLine: String {
+        let activeCount = sessionBadge?.activeSessions ?? 0
+        let pathDisplay: String = {
+            if let appPath = provider.primaryInstalledAppPath {
+                return (appPath as NSString).abbreviatingWithTildeInPath
+            }
+            if let cliPath = provider.cliExecutablePath {
+                return (cliPath as NSString).abbreviatingWithTildeInPath
+            }
+            return "~"
+        }()
+        if activeCount > 0 {
+            return "● \(activeCount) 活跃 · \(pathDisplay)"
+        }
+        return pathDisplay
+    }
+
+    var body: some View {
+        if provider.isMultiAccount {
+            multiAccountParentAndChildren
+        } else if let single = provider.accounts.first {
+            singleAccountRow(account: single)
+        }
+    }
+
+    private func singleAccountRow(account: EdgeMultiHomeAccountEntry) -> some View {
+        let badge = sessionBadge
+        let activeCount = badge?.activeSessions ?? 0
+        let emerald = EdgeLiveRunningDot.emeraldColor(isDark: tokens.isDark)
+
+        return HStack(spacing: 9) {
             Button {
-                withAnimation(.easeOut(duration: 0.16)) {
-                    if isExpanded {
-                        collapsedProviderIDs.insert(provider.id)
-                    } else {
-                        collapsedProviderIDs.remove(provider.id)
+                handlePrimaryTap(account: account)
+            } label: {
+                HStack(spacing: 9) {
+                    EdgePinnedItemBadgeIcon(
+                        item: syntheticBadgeItem,
+                        isAvailable: provider.primaryInstalledAppPath != nil || provider.cliExecutablePath != nil,
+                        isRunning: isAnyAppRunning,
+                        sessionBadge: badge,
+                        size: 32
+                    )
+
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text(provider.displayName)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(tokens.primaryText)
+                            .lineLimit(1)
+
+                        Text(subtitleLine)
+                            .font(.system(size: 10, weight: activeCount > 0 ? .medium : .regular))
+                            .foregroundStyle(activeCount > 0 ? emerald : tokens.tertiaryText)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
                 }
-            } label: {
-                HStack(spacing: 8) {
-                    providerIconView(providerKey: provider.providerKey)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("点击启动 \(provider.displayName)")
 
-                    Text(provider.name)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(tokens.primaryText)
-                        .lineLimit(1)
+            inlineLaunchCapsules(for: account)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isHovered ? tokens.hoverSurface : tokens.subtleSurface.opacity(0.58))
+        )
+        .onHover { isHovered = $0 }
+        .accessibilityIdentifier("edgedeck.dock.fusedagent.\(provider.providerKey)")
+    }
+
+    private var multiAccountParentAndChildren: some View {
+        let badge = sessionBadge
+        let activeCount = badge?.activeSessions ?? 0
+        let emerald = EdgeLiveRunningDot.emeraldColor(isDark: tokens.isDark)
+
+        return VStack(alignment: .leading, spacing: 3) {
+            Button {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 9) {
+                    EdgePinnedItemBadgeIcon(
+                        item: syntheticBadgeItem,
+                        isAvailable: provider.primaryInstalledAppPath != nil || provider.cliExecutablePath != nil,
+                        isRunning: isAnyAppRunning,
+                        sessionBadge: badge,
+                        size: 32
+                    )
+
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        HStack(spacing: 5) {
+                            Text(provider.displayName)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(tokens.primaryText)
+                                .lineLimit(1)
+
+                            Text("\(provider.accounts.count) 账号")
+                                .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(tokens.accent)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(tokens.accent.opacity(tokens.isDark ? 0.16 : 0.10))
+                                )
+                        }
+
+                        Text(subtitleLine)
+                            .font(.system(size: 10, weight: activeCount > 0 ? .medium : .regular))
+                            .foregroundStyle(activeCount > 0 ? emerald : tokens.tertiaryText)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
 
                     Spacer(minLength: 4)
 
-                    Text("\(provider.accounts.count)")
-                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(tokens.secondaryText)
-
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(tokens.tertiaryText)
-                        .frame(width: 12)
+                        .frame(width: 16)
                 }
                 .padding(.horizontal, 8)
-                .padding(.vertical, 5.5)
+                .padding(.vertical, 6)
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(tokens.subtleSurface.opacity(0.65))
+                        .fill(isHovered ? tokens.hoverSurface : tokens.subtleSurface.opacity(0.66))
                 )
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityIdentifier("edgedeck.dock.multihome.provider.\(provider.providerKey)")
+            .onHover { isHovered = $0 }
+            .accessibilityIdentifier("edgedeck.dock.fusedagent.\(provider.providerKey)")
 
             if isExpanded {
                 VStack(alignment: .leading, spacing: 2.5) {
                     ForEach(provider.accounts) { account in
-                        indentedAccountRow(account)
+                        indentedAccountChildRow(account)
                     }
                 }
             }
         }
     }
 
-    private func indentedAccountRow(_ account: EdgeLeftDockMultiHomeAccount) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: "arrow.turn.down.right")
-                .font(.system(size: 9, weight: .medium))
+    private func indentedAccountChildRow(_ account: EdgeMultiHomeAccountEntry) -> some View {
+        HStack(spacing: 6) {
+            Text("└")
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                 .foregroundStyle(tokens.tertiaryText)
-                .frame(width: 10)
+                .frame(width: 11)
 
             RoundedRectangle(cornerRadius: 1, style: .continuous)
-                .fill(tokens.accent.opacity(0.50))
+                .fill(tokens.accent.opacity(0.45))
                 .frame(width: 2, height: 22)
 
             Button {
-                if let action = account.action, !action.isEmpty {
-                    onInvokeAction(action, account.params ?? [:])
-                }
+                NSWorkspace.shared.open(URL(fileURLWithPath: account.accountPath))
             } label: {
                 VStack(alignment: .leading, spacing: 0.5) {
-                    Text(account.name)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(tokens.primaryText)
-                        .lineLimit(1)
-                    Text(account.homeSummary)
+                    HStack(spacing: 4) {
+                        Text(account.name)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(tokens.primaryText)
+                            .lineLimit(1)
+                        if account.usesCodexHomeEnv {
+                            Text("CODEX_HOME")
+                                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                                .foregroundStyle(tokens.accent)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 0.5)
+                                .background(Capsule().fill(tokens.accent.opacity(tokens.isDark ? 0.16 : 0.10)))
+                        }
+                    }
+                    Text(account.displayPath)
                         .font(.system(size: 9, design: .monospaced))
                         .foregroundStyle(tokens.tertiaryText)
                         .lineLimit(1)
@@ -455,104 +388,95 @@ internal struct EdgeWorkspaceDockMultiHomeSection: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("点击在访达打开账号 Home：\(account.homeSummary)")
+            .help("点击在访达中查看此账号隔离目录：\(account.displayPath)")
 
-            launchButtonsStrip(account.buttons)
+            inlineLaunchCapsules(for: account)
         }
-        .padding(.leading, 10)
+        .padding(.leading, 11)
         .padding(.trailing, 7)
         .padding(.vertical, 4)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(tokens.subtleSurface.opacity(0.45))
+                .fill(tokens.subtleSurface.opacity(0.44))
         )
     }
 
-    private func singleAccountFlatRow(
-        provider: EdgeLeftDockMultiHomeProvider,
-        account: EdgeLeftDockMultiHomeAccount
-    ) -> some View {
-        HStack(spacing: 7) {
-            providerIconView(providerKey: provider.providerKey)
-
+    private func inlineLaunchCapsules(for account: EdgeMultiHomeAccountEntry) -> some View {
+        let cliInstalled = provider.cliExecutablePath != nil
+        return HStack(spacing: 3) {
             Button {
-                if let action = account.action, !action.isEmpty {
-                    onInvokeAction(action, account.params ?? [:])
+                guard let cliPath = provider.cliExecutablePath else { return }
+                do {
+                    try EdgeMultiHomeAgentService.launchCLI(account: account, cliExecutablePath: cliPath)
+                    onStatusNotice("已在终端拉起 \(provider.cliBinaryName)（\(account.name)）")
+                } catch {
+                    onStatusNotice(error.localizedDescription)
                 }
             } label: {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(provider.name)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(tokens.primaryText)
-                        .lineLimit(1)
-                    Text(account.homeSummary)
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundStyle(tokens.tertiaryText)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                Text(provider.cliLabel)
+                    .font(.system(size: 9, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .foregroundStyle(cliInstalled ? tokens.accent : tokens.tertiaryText)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(cliInstalled ? tokens.accent.opacity(tokens.isDark ? 0.16 : 0.11) : tokens.subtleSurface)
+                    )
+                    .opacity(cliInstalled ? 1.0 : 0.40)
             }
             .buttonStyle(.plain)
-            .help("点击在访达打开默认 Home：\(account.homeSummary)")
+            .disabled(!cliInstalled)
+            .help(cliInstalled ? "使用账号「\(account.name)」拉起 \(provider.cliBinaryName)" : "未检测到 \(provider.cliBinaryName) 命令行工具")
 
-            launchButtonsStrip(account.buttons)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5.5)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(tokens.subtleSurface.opacity(0.60))
-        )
-        .accessibilityIdentifier("edgedeck.dock.multihome.flat.\(provider.providerKey)")
-    }
-
-    private func launchButtonsStrip(_ buttons: [EdgeExtensionCardRowButton]) -> some View {
-        HStack(spacing: 3) {
-            ForEach(buttons) { btn in
+            ForEach(provider.appTargets) { appTarget in
+                let installed = appTarget.isInstalled
                 Button {
-                    onInvokeAction(btn.action, btn.params ?? [:])
+                    do {
+                        try EdgeMultiHomeAgentService.launchApp(account: account, appTarget: appTarget)
+                        onStatusNotice("已拉起 \(appTarget.label == "APP" ? provider.displayName : appTarget.label)（\(account.name)）")
+                    } catch {
+                        onStatusNotice(error.localizedDescription)
+                    }
                 } label: {
-                    Text(btn.label)
+                    Text(appTarget.label)
                         .font(.system(size: 9, weight: .semibold))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
-                        .foregroundStyle(btn.enabled ? tokens.accent : tokens.tertiaryText)
-                        .padding(.horizontal, 5.5)
+                        .foregroundStyle(installed ? tokens.accent : tokens.tertiaryText)
+                        .padding(.horizontal, 6)
                         .padding(.vertical, 3)
                         .background(
                             Capsule(style: .continuous)
-                                .fill(btn.enabled ? tokens.accent.opacity(tokens.isDark ? 0.16 : 0.11) : tokens.subtleSurface)
+                                .fill(installed ? tokens.accent.opacity(tokens.isDark ? 0.16 : 0.11) : tokens.subtleSurface)
                         )
-                        .opacity(btn.enabled ? 1.0 : 0.42)
+                        .opacity(installed ? 1.0 : 0.40)
                 }
                 .buttonStyle(.plain)
-                .disabled(!btn.enabled)
-                .help(btn.enabled ? "使用该账号独立 Home 启动 \(btn.label)" : "\(btn.label) 未安装")
+                .disabled(!installed)
+                .help(installed ? "使用账号「\(account.name)」独立多开 \(appTarget.label)" : "未安装对应桌面应用")
             }
         }
         .fixedSize(horizontal: true, vertical: false)
     }
 
-    private func providerIconView(providerKey: String) -> some View {
-        Group {
-            if let nsImage = EdgeMultiHomeAppIconCache.shared.appIcon(for: providerKey) {
-                Image(nsImage: nsImage)
-                    .interpolation(.high)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 22, height: 22)
-                    .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
-            } else {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(tokens.accent.opacity(tokens.isDark ? 0.18 : 0.11))
-                        .frame(width: 22, height: 22)
-                    Image(systemName: EdgeMultiHomeAppIconCache.fallbackSymbol(for: providerKey))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(tokens.accent)
-                }
+    private func handlePrimaryTap(account: EdgeMultiHomeAccountEntry) {
+        if let firstInstalledApp = provider.appTargets.first(where: \.isInstalled) {
+            do {
+                try EdgeMultiHomeAgentService.launchApp(account: account, appTarget: firstInstalledApp)
+                onStatusNotice("已打开 \(provider.displayName)（\(account.name)）")
+            } catch {
+                onStatusNotice(error.localizedDescription)
+            }
+            return
+        }
+        if let cliPath = provider.cliExecutablePath {
+            do {
+                try EdgeMultiHomeAgentService.launchCLI(account: account, cliExecutablePath: cliPath)
+                onStatusNotice("已在终端打开 \(provider.cliBinaryName)（\(account.name)）")
+            } catch {
+                onStatusNotice(error.localizedDescription)
             }
         }
     }

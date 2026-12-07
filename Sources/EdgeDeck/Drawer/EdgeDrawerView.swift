@@ -33,6 +33,8 @@ public struct EdgeDrawerView: View {
     @ObservedObject public var quickCaptureStore: QuickCaptureStore
     @ObservedObject public var skinStore: EdgeSkinStore
     @ObservedObject public var focusCoordinator: EdgeWidgetFocusCoordinator
+    @ObservedObject private var appUpdater = EdgeAppUpdateManager.shared
+    @ObservedObject private var marketplaceUpdates = EdgeMarketplaceUpdateCoordinator.shared
 
     public let onOpenSearch: @MainActor () -> Void
     public let onOpenWorkbench: @MainActor (String?) -> Void
@@ -260,6 +262,8 @@ public struct EdgeDrawerView: View {
             Spacer(minLength: 4)
 
             HStack(spacing: 3) {
+                EdgeUpdateArrowButton(updateManager: appUpdater, size: 26)
+
                 Button(action: onOpenSearch) {
                     Text(Image(systemName: "magnifyingglass"))
                 }
@@ -838,6 +842,14 @@ public struct EdgeDrawerView: View {
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(tokens.primaryText)
                             .lineLimit(1)
+                        if entry.section == .marketplace, marketplaceUpdates.updateCount > 0 {
+                            Text("\(marketplaceUpdates.updateCount)")
+                                .font(.system(size: 9, weight: .bold).monospacedDigit())
+                                .foregroundStyle(tokens.activePillText)
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 1)
+                                .background(Capsule(style: .continuous).fill(tokens.accent))
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
@@ -1024,10 +1036,16 @@ public struct EdgeDrawerView: View {
                         personaNamingSettingsCard
                         appearanceModeSettingsCard
                         multiSideDecksSettingsCard
+                        multiHomeDiscoverySettingsCard
                     }
                     .frame(maxWidth: .infinity)
 
                     VStack(spacing: 10) {
+                        permissionsSettingsCard
+                        EdgeAppUpdateSettingsRow(
+                            updateManager: appUpdater,
+                            autoCheckEnabled: $preferences.autoCheckAppUpdates
+                        )
                         dockAndTriggerSettingsCard
                         widgetOrderSettingsCard
                     }
@@ -1038,6 +1056,12 @@ public struct EdgeDrawerView: View {
                 .padding(.bottom, 20)
             } else {
                 VStack(spacing: 10) {
+                    permissionsSettingsCard
+                    EdgeAppUpdateSettingsRow(
+                        updateManager: appUpdater,
+                        autoCheckEnabled: $preferences.autoCheckAppUpdates
+                    )
+                    multiHomeDiscoverySettingsCard
                     personaNamingSettingsCard
                     appearanceModeSettingsCard
                     multiSideDecksSettingsCard
@@ -1051,6 +1075,53 @@ public struct EdgeDrawerView: View {
         }
         .scrollIndicators(.hidden)
         .edgeScrollBottomFade(height: 16)
+    }
+
+    private var permissionsSettingsCard: some View {
+        EdgePermissionsSettingsCardView(
+            preferences: preferences,
+            skinStore: skinStore,
+            onScreenshotFolderChanged: {
+                EdgeDeckCoordinator.shared.syncFileWatchScreenshotDirectories()
+            },
+            onOpenOnboarding: {
+                EdgePermissionOnboardingWindowController.shared.show(
+                    preferences: preferences,
+                    skinStore: skinStore,
+                    onScreenshotFolderChanged: {
+                        EdgeDeckCoordinator.shared.syncFileWatchScreenshotDirectories()
+                    },
+                    onComplete: {
+                        preferences.hasCompletedPermissionOnboarding = true
+                    }
+                )
+            }
+        )
+    }
+
+    private var multiHomeDiscoverySettingsCard: some View {
+        let tokens = EdgeChromePalette.tokens(for: appearanceMode, activeSkin: activeSkin, colorScheme: colorScheme)
+        return EdgeGlassCard(cornerRadius: EdgeArchitecturalMetrics.innerCardCornerRadius, padding: 13) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "person.2.badge.gearshape")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(tokens.accent)
+                    Text("智能体多开发现")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(tokens.primaryText)
+                    Spacer()
+                    Toggle("", isOn: $preferences.multiHomeAgentDiscoveryEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+                Text("在左侧栏「AI 智能体」分组中原地融合 Google、Codex、Claude、Kimi、OpenCode 隔离多账号目录。")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(tokens.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     private var personaNamingSettingsCard: some View {

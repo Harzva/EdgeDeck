@@ -253,6 +253,42 @@ final class EdgeDeckCoreTests: XCTestCase {
         XCTAssertTrue(reloaded.hiddenWidgetIDs.isEmpty)
     }
 
+    @MainActor
+    func testPermissionsAndUpdatePreferencesPersistence() {
+        let suiteName = "io.edgedeck.tests.prefs.updates.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            return XCTFail("Unable to create isolated UserDefaults")
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let prefs = EdgeDeckPreferences(defaults: defaults)
+        XCTAssertFalse(prefs.hasCompletedPermissionOnboarding)
+        XCTAssertTrue(prefs.autoCheckAppUpdates)
+        XCTAssertTrue(prefs.officialMarketplaceFeedEnabled)
+        XCTAssertNil(prefs.marketplaceIndexETag)
+        XCTAssertNil(prefs.lastMarketplaceUpdateCheckAt)
+
+        let checkedAt = Date(timeIntervalSince1970: 1_780_000_000)
+        prefs.hasCompletedPermissionOnboarding = true
+        prefs.autoCheckAppUpdates = false
+        prefs.officialMarketplaceFeedEnabled = false
+        prefs.marketplaceIndexETag = "\"etag-v123\""
+        prefs.lastMarketplaceUpdateCheckAt = checkedAt
+
+        let reloaded = EdgeDeckPreferences(defaults: defaults)
+        XCTAssertTrue(reloaded.hasCompletedPermissionOnboarding)
+        XCTAssertFalse(reloaded.autoCheckAppUpdates)
+        XCTAssertFalse(reloaded.officialMarketplaceFeedEnabled)
+        XCTAssertEqual(reloaded.marketplaceIndexETag, "\"etag-v123\"")
+        XCTAssertEqual(reloaded.lastMarketplaceUpdateCheckAt, checkedAt)
+
+        reloaded.marketplaceIndexETag = nil
+        reloaded.lastMarketplaceUpdateCheckAt = nil
+        let cleared = EdgeDeckPreferences(defaults: defaults)
+        XCTAssertNil(cleared.marketplaceIndexETag)
+        XCTAssertNil(cleared.lastMarketplaceUpdateCheckAt)
+    }
+
     func testCarbonHotkeyPresetCodesMatchHIToolbox() {
         XCTAssertEqual(EdgeHotkeyPreset.controlOptionE.carbonKeyCode, UInt32(kVK_ANSI_E))
         XCTAssertEqual(EdgeHotkeyPreset.controlOptionD.carbonKeyCode, UInt32(kVK_ANSI_D))
@@ -577,7 +613,8 @@ final class EdgeDeckCoreTests: XCTestCase {
         XCTAssertEqual(leftSensor.activeSide, .left)
         XCTAssertEqual(rightSensor.fixedSide, .right)
         XCTAssertEqual(rightSensor.activeSide, .right)
-        XCTAssertEqual(Set(leftSensor.registeredDraggedTypes), Set([.URL, .fileURL, .string]))
+        XCTAssertEqual(Set(leftSensor.registeredDraggedTypes), Set(EdgePasteboardDropExtractor.supportedTypes))
+        XCTAssertTrue(Set(leftSensor.registeredDraggedTypes).isSuperset(of: [.URL, .fileURL, .string]))
 
         let pasteboard = NSPasteboard(name: .init("io.edgedeck.test.pb.\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }

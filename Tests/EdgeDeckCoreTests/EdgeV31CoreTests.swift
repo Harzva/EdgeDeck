@@ -314,19 +314,28 @@ final class EdgeV31CoreTests: XCTestCase {
     // MARK: - 4. Marketplace Categories, Curated Catalog & 1-Click Safe Uninstall
 
     func testMarketplaceCategoriesCuratedCatalogAndSafeUninstall() throws {
-        // 15 official widgets including v0.7 multi-home, clipboard, GitHub radar, Spaces/windows and project discovery.
+        // 16 official widgets (multi-home-accounts promoted to built-in Left-Dock Multi-Home fusion; botstudio-bridge added).
         let curated = EdgeMarketplaceCatalog.curatedItems
-        XCTAssertEqual(curated.count, 15)
-        XCTAssertTrue(curated.contains(where: { $0.id == "multi-home-accounts" && $0.category == "ai" }))
+        XCTAssertEqual(curated.count, 16)
+        XCTAssertFalse(curated.contains(where: { $0.id == "multi-home-accounts" }))
+        XCTAssertTrue(curated.contains(where: { $0.id == "botstudio-bridge" && $0.category == "connector" }))
         XCTAssertTrue(curated.contains(where: { $0.id == "clipboard-history" && $0.category == "workspace" }))
         XCTAssertTrue(curated.contains(where: { $0.id == "github-repo-radar" && $0.category == "workspace" }))
         XCTAssertTrue(curated.contains(where: { $0.id == "mac-spaces-windows" && $0.category == "system" }))
         XCTAssertTrue(curated.contains(where: { $0.id == "project-discovery" && $0.category == "workspace" }))
+        XCTAssertTrue(curated.contains(where: { $0.id == "context-press" && $0.category == "workspace" }))
         XCTAssertEqual(Set(curated.map(\.id)).count, curated.count)
         XCTAssertTrue(curated.contains(where: { $0.id == "mac-activity-heatmap" && $0.category == "system" }))
         XCTAssertTrue(curated.contains(where: { $0.id == "proxy-rules-radar" && $0.category == "connector" }))
         XCTAssertTrue(curated.contains(where: { $0.id == "agent-sessions-radar" && $0.category == "connector" }))
         XCTAssertTrue(curated.allSatisfy(\.isOfficial))
+
+        let ctxPress = try XCTUnwrap(curated.first { $0.id == "context-press" })
+        XCTAssertEqual(ctxPress.name, "ContextPress 选题工坊")
+        XCTAssertEqual(ctxPress.category, "workspace")
+        XCTAssertEqual(ctxPress.icon, "doc.text.magnifyingglass")
+        XCTAssertEqual(ctxPress.bundledTemplateName, "context-press")
+        XCTAssertTrue(EdgeMarketplaceCategory.workspace.matches(ctxPress.category))
 
         let taskMgr = try XCTUnwrap(curated.first { $0.id == "mac-task-manager" })
         XCTAssertEqual(taskMgr.name, "任务管理器")

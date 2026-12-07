@@ -265,6 +265,115 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertFalse(res["ok"])
 
+    def test_rust_l1_native_binary_manifest_and_contract_parity(self):
+        import shlex
+        import subprocess
+
+        ext_root = MODULE_PATH.parent
+        manifest = json.loads((ext_root / "manifest.json").read_text(encoding="utf-8"))
+        bin_rel = "bin/edgedeck-multi-home"
+        for action in manifest["actions"]:
+            self.assertEqual(action["path"], bin_rel, action["id"])
+        bin_path = ext_root / bin_rel
+        self.assertTrue(bin_path.is_file() and not bin_path.is_symlink())
+        self.assertTrue(os.access(bin_path, os.X_OK))
+
+        with Fixture() as fx:
+            fx.cli("agy")
+            fx.cli("claude")
+            fx.app("Antigravity.app")
+            fx.mkdir(".gemini-accounts/second")
+            fx.mkdir(".claude-accounts/work")
+            fx.mkdir("extra/acct1/.codex")
+            fx.mkdir("Desktop/leak/.codex")
+
+            raw_cfg = {"extraHomeDirs": "~/extra, ~/Desktop", "showSingleAccountFlat": True}
+            py_cfg = mh.sanitize_config(raw_cfg)
+            base_env = {
+                **os.environ,
+                "HOME": str(fx.home),
+                "EDGEDECK_WIDGET_CACHE_DIR": str(fx.cache),
+                "EDGEDECK_EXT_CONFIG_JSON": json.dumps(raw_cfg),
+            }
+
+            for mode in ("card", "workbench"):
+                py_snap = mh.build_snapshot(py_cfg, mode=mode, home=fx.home)
+                proc = subprocess.run(
+                    [
+                        str(bin_path),
+                        "status",
+                        "--mode",
+                        mode,
+                        "--home-dir",
+                        str(fx.home),
+                        "--cli-dir",
+                        str(fx.bin),
+                        "--app-dir",
+                        str(fx.apps),
+                    ],
+                    env=base_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=True,
+                )
+                rs_snap = json.loads(proc.stdout)
+                py_snap.pop("updatedAt", None)
+                rs_snap.pop("updatedAt", None)
+                self.assertEqual(rs_snap, py_snap, f"Parity mismatch in mode={mode}")
+
+            special_acct = fx.mkdir("my accounts/it's one")
+            cli_proc = subprocess.run(
+                [
+                    str(bin_path),
+                    "launch_cli",
+                    "--home-dir",
+                    str(fx.home),
+                    "--cli-dir",
+                    str(fx.bin),
+                    "--cache-dir",
+                    str(fx.cache),
+                    "--dry-run",
+                ],
+                env={
+                    **base_env,
+                    "EDGEDECK_EXT_PARAMS_JSON": json.dumps(
+                        {"provider": "claude", "home": str(special_acct)}
+                    ),
+                },
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            self.assertEqual(cli_proc.returncode, 0, cli_proc.stdout)
+            launchers = list(fx.cache.glob("multihome-*.command"))
+            self.assertEqual(len(launchers), 1)
+            self.assertEqual(stat.S_IMODE(launchers[0].stat().st_mode), 0o700)
+            script_text = launchers[0].read_text(encoding="utf-8")
+            self.assertIn("export HOME=" + shlex.quote(str(special_acct)), script_text)
+
+            tcc_proc = subprocess.run(
+                [
+                    str(bin_path),
+                    "launch_cli",
+                    "--home-dir",
+                    str(fx.home),
+                    "--cli-dir",
+                    str(fx.bin),
+                    "--dry-run",
+                ],
+                env={
+                    **base_env,
+                    "EDGEDECK_EXT_PARAMS_JSON": json.dumps(
+                        {"provider": "claude", "home": str(fx.home / "Desktop/leak")}
+                    ),
+                },
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            self.assertEqual(tcc_proc.returncode, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,6 +9,9 @@ public final class EdgeDrawerController: NSObject {
     public static let didRevealScreenshotsNotification = Notification.Name(
         "EdgeDrawerControllerDidRevealScreenshotsNotification"
     )
+    public static let didRequestPasteClipboardNotification = Notification.Name(
+        "EdgeDrawerControllerDidRequestPasteClipboardNotification"
+    )
 
     public let fixedSide: EdgeDockSide?
     public internal(set) var isVisible: Bool = false
@@ -92,8 +95,12 @@ public final class EdgeDrawerController: NSObject {
         super.init()
         EdgeMemoryRegistry.shared.registerReclaimHandler(id: reclaimHandlerID) { [weak self] in
             guard let self else { return }
-            if !self.isVisible && self.activeWorkbenchItemID != nil {
-                self.hibernateIdleWorkbench()
+            if !self.isVisible {
+                if self.activeWorkbenchItemID != nil {
+                    self.hibernateIdleWorkbench()
+                }
+                self.screenshotStore.purgeThumbnailCache()
+                self.releaseHiddenHostingViewIfEligible()
             }
         }
     }
@@ -262,7 +269,7 @@ public final class EdgeDrawerController: NSObject {
         onVisibilityChange?(false)
         scheduleIdleHibernationIfNeeded()
         if resolvedRole(for: effectiveSide) == .workspaceDock {
-            screenshotStore.schedulePurgeAfterDrawerClose(delaySeconds: 10)
+            screenshotStore.schedulePurgeAfterDrawerClose(delaySeconds: 6)
         }
 
         guard let panel else { return }
@@ -280,9 +287,10 @@ public final class EdgeDrawerController: NSObject {
             panel.animator().setFrame(exitFrame, display: true)
             panel.animator().alphaValue = 0
         } completionHandler: { [weak self] in
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 guard let self, self.animationGeneration == expectedGen, !self.isVisible else { return }
                 self.panel?.orderOut(nil)
+                self.scheduleHiddenHostingRelease(expectedGeneration: expectedGen)
             }
         }
     }
@@ -363,9 +371,15 @@ public final class EdgeDrawerController: NSObject {
         removeDragReleaseMonitors()
         isDropTargeted = false
         if !pinned.isEmpty {
-            lastDropNotice = pinned.count == 1
-                ? "已固定「\(pinned[0].title)」"
-                : "已固定 \(pinned.count) 项"
+            if pinned.count == 1, let first = pinned.first {
+                if first.resolvedGroup == .mediaMaterials {
+                    lastDropNotice = "已收录至「自媒体素材」：\(first.title)"
+                } else {
+                    lastDropNotice = "已固定「\(first.title)」"
+                }
+            } else {
+                lastDropNotice = "已固定 \(pinned.count) 项"
+            }
             dropNonce &+= 1
         }
         if isVisible {
@@ -574,8 +588,37 @@ public final class EdgeDrawerController: NSObject {
         activeWebState.teardownForHibernation()
         activeWorkbenchItemID = nil
         currentBodyWidth = preferences?.config(for: effectiveSide).railWidth ?? EdgeSideConfig.defaultRailWidth
-        if hostingView != nil {
-            updateRootView(forcedColorScheme: resolvedColorScheme(), paddedSnapshotBackdrop: false)
+        if isVisible {
+            if hostingView != nil {
+                updateRootView(forcedColorScheme: resolvedColorScheme(), paddedSnapshotBackdrop: false)
+            }
+        } else {
+            releaseHiddenHostingViewIfEligible()
+        }
+    }
+
+    /// Releases offscreen SwiftUI `NSHostingView` and CoreAnimation layer backing stores while hidden.
+    /// `show()` automatically recreates `hostingView` via `updateRootView(...)` on the next reveal.
+    private func releaseHiddenHostingViewIfEligible() {
+        guard !isVisible, !isVisualCheckMode, activeWorkbenchItemID == nil else { return }
+        cachedWebViewSnapshots.removeAll(keepingCapacity: false)
+        if let host = hostingView {
+            host.unregisterDraggedTypes()
+            host.removeFromSuperview()
+            hostingView = nil
+        }
+        trackingContainer?.layer?.contents = nil
+    }
+
+    private func scheduleHiddenHostingRelease(expectedGeneration: Int) {
+        guard !isVisualCheckMode, activeWorkbenchItemID == nil else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled,
+                  let self,
+                  self.animationGeneration == expectedGeneration,
+                  !self.isVisible else { return }
+            self.releaseHiddenHostingViewIfEligible()
         }
     }
 
@@ -1106,6 +1149,7 @@ public final class EdgeDrawerController: NSObject {
 
         if let hostingView {
             hostingView.rootView = root
+            hostingView.registerForDraggedTypes(EdgeAppKitDropSupport.supportedTypes)
         } else {
             let host = EdgeDropForwardingHostingView(rootView: root)
             host.frame = container.bounds
@@ -1194,6 +1238,30 @@ public final class EdgeDrawerController: NSObject {
                 }
                 return nil
             }
+            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if modifiers == .command,
+               event.charactersIgnoringModifiers?.lowercased() == "v",
+               Thread.isMainThread {
+                let handled = MainActor.assumeIsolated { () -> Bool in
+                    guard let self,
+                          self.isVisible,
+                          self.resolvedRole(for: self.effectiveSide) == .workspaceDock,
+                          let panel = self.panel,
+                          panel.isKeyWindow,
+                          !(panel.firstResponder is NSTextView) else {
+                        return false
+                    }
+                    NotificationCenter.default.post(
+                        name: Self.didRequestPasteClipboardNotification,
+                        object: self,
+                        userInfo: ["side": self.effectiveSide.rawValue]
+                    )
+                    return true
+                }
+                if handled {
+                    return nil
+                }
+            }
             return event
         }
 
@@ -1262,7 +1330,7 @@ public final class EdgeDrawerController: NSObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 guard let self, self.isVisible, !self.isVisualCheckMode else { return }
                 self.realignPanelFrame(animated: true)
             }
@@ -1327,10 +1395,18 @@ private enum EdgeAppKitDropSupport {
     static var supportedTypes: [NSPasteboard.PasteboardType] {
         var types = EdgePasteboardDropExtractor.supportedTypes
         let extras: [NSPasteboard.PasteboardType] = [
+            .URL,
+            .fileURL,
+            .string,
+            .html,
             legacyFilenamesType,
             NSPasteboard.PasteboardType("public.file-url"),
             NSPasteboard.PasteboardType("public.url"),
+            NSPasteboard.PasteboardType("public.url-name"),
             NSPasteboard.PasteboardType("public.utf8-plain-text"),
+            NSPasteboard.PasteboardType("public.plain-text"),
+            NSPasteboard.PasteboardType("public.html"),
+            EdgePasteboardDropExtractor.webURLsWithTitlesType,
         ]
         for type in extras where !types.contains(type) {
             types.append(type)

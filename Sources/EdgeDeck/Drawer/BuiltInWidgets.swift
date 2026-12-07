@@ -1490,6 +1490,13 @@ public struct ExtensionCardItemView: View {
                         .lineLimit(compact ? 1 : 2)
                 }
 
+                if let quotas = snapshot?.quotas, !quotas.isEmpty {
+                    EdgeExtensionQuotaRingsView(
+                        quotas: quotas,
+                        fallbackUpdatedAt: snapshot?.updatedAt
+                    )
+                }
+
                 if let heatmap = snapshot?.heatmap, !heatmap.days.isEmpty {
                     EdgeExtensionHeatmapView(heatmap: heatmap)
                 }
@@ -1864,12 +1871,36 @@ private struct EdgeExtensionHeatmapView: View {
             }
 
             if let day = activeDay {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 5.5) {
                     HStack(spacing: 5) {
                         Text(day.title ?? day.date)
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(tokens.primaryText)
                             .lineLimit(1)
+
+                        if let streak = heatmap.currentStreak, streak > 0 {
+                            Text("连续 \(streak) 天")
+                                .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(emeraldDot)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(emeraldDot.opacity(tokens.isDark ? 0.16 : 0.11))
+                                )
+                        } else if let best = heatmap.bestStreak, best > 0 {
+                            Text("最长 \(best) 天")
+                                .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(tokens.tertiaryText)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(tokens.subtleSurface)
+                                )
+                        }
 
                         Spacer(minLength: 4)
 
@@ -1884,33 +1915,56 @@ private struct EdgeExtensionHeatmapView: View {
                     }
 
                     if let apps = day.topApps, !apps.isEmpty {
-                        VStack(alignment: .leading, spacing: 2.5) {
-                            ForEach(Array(apps.prefix(4))) { app in
-                                HStack(spacing: 6) {
-                                    Text(app.name)
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(tokens.secondaryText)
-                                        .lineLimit(1)
-                                    Spacer(minLength: 4)
-                                    Text(app.label)
-                                        .font(.system(size: 10, design: .rounded))
-                                        .monospacedDigit()
-                                        .foregroundStyle(tokens.secondaryText)
+                        let maxSeconds = max(1, max(day.seconds, apps.map(\.seconds).max() ?? 1))
+                        VStack(alignment: .leading, spacing: 3.5) {
+                            ForEach(Array(apps.prefix(4).enumerated()), id: \.element.id) { idx, app in
+                                let ratio = min(max(Double(app.seconds) / Double(maxSeconds), 0.04), 1.0)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 5) {
+                                        Circle()
+                                            .fill(idx == 0 ? tokens.accent : tokens.tertiaryText.opacity(0.65))
+                                            .frame(width: 4.5, height: 4.5)
+                                        Text(app.name)
+                                            .font(.system(size: 10.5, weight: idx == 0 ? .medium : .regular))
+                                            .foregroundStyle(idx == 0 ? tokens.primaryText : tokens.secondaryText)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 4)
+                                        Text(app.label)
+                                            .font(.system(size: 10, weight: .medium, design: .rounded))
+                                            .monospacedDigit()
+                                            .foregroundStyle(tokens.secondaryText)
+                                    }
+                                    GeometryReader { geo in
+                                        ZStack(alignment: .leading) {
+                                            Capsule(style: .continuous)
+                                                .fill(tokens.isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.05))
+                                            Capsule(style: .continuous)
+                                                .fill(idx == 0 ? tokens.accent.opacity(0.75) : tokens.accent.opacity(0.38))
+                                                .frame(width: max(4, geo.size.width * ratio))
+                                        }
+                                    }
+                                    .frame(height: 3)
                                 }
                             }
                         }
                     } else if day.seconds == 0 {
-                        Text("当日暂无活跃记录")
+                        Text("当日暂无活跃记录 · 悬停或点击任意日期查看应用时长明细")
                             .font(.system(size: 10))
                             .foregroundStyle(tokens.tertiaryText)
+                            .lineLimit(1)
                     }
                 }
                 .padding(.horizontal, 9)
-                .padding(.vertical, 7)
+                .padding(.vertical, 7.5)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(tokens.subtleSurface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(tokens.hairline, lineWidth: 0.75)
+                        .allowsHitTesting(false)
                 )
             }
         }
@@ -2007,5 +2061,341 @@ private struct EdgeExtensionHeatmapView: View {
         let h = mins / 60
         let m = mins % 60
         return h > 0 ? "\(h)h \(m)m" : "\(m)m"
+    }
+}
+
+/// Swivora-inspired multi-ring AI Usage Quota dashboard rendered inside ExtensionCardItemView.
+@MainActor
+public struct EdgeExtensionQuotaRingsView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.edgeAppearanceMode) private var appearanceMode
+    @Environment(\.edgeActiveSkin) private var activeSkin
+    @ObservedObject private var preferences: EdgeDeckPreferences
+
+    public let quotas: [EdgeExtensionQuotaRing]
+    public let fallbackUpdatedAt: String?
+
+    @State private var hoveredID: String?
+    @State private var selectedID: String?
+
+    public init(
+        quotas: [EdgeExtensionQuotaRing],
+        fallbackUpdatedAt: String? = nil,
+        preferences: EdgeDeckPreferences = .shared
+    ) {
+        self.quotas = quotas
+        self.fallbackUpdatedAt = fallbackUpdatedAt
+        self.preferences = preferences
+    }
+
+    public var body: some View {
+        let tokens = EdgeChromePalette.tokens(for: appearanceMode, activeSkin: activeSkin, colorScheme: colorScheme)
+        let visibleQuotas = Array(quotas.prefix(5))
+        let showRemaining = preferences.aiQuotaDisplayRemaining
+        let activeQuota = resolvedQuota(in: visibleQuotas)
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "chart.pie.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(tokens.accent)
+                Text("AI USAGE 额度环")
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(0.3)
+                    .foregroundStyle(tokens.secondaryText)
+
+                Spacer(minLength: 4)
+
+                Button {
+                    preferences.aiQuotaDisplayRemaining.toggle()
+                } label: {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "arrow.left.arrow.right")
+                            .font(.system(size: 8.5, weight: .semibold))
+                        Text(showRemaining ? "剩余 %" : "已用 %")
+                            .font(.system(size: 9.5, weight: .semibold))
+                    }
+                    .foregroundStyle(tokens.primaryText)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(tokens.pillFill)
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(tokens.pillBorder, lineWidth: 0.75)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("切换百分比显示为「已用 %」或「剩余 %」")
+                .accessibilityIdentifier("edgedeck.extension.quotas.toggle")
+            }
+
+            HStack(spacing: 6) {
+                ForEach(visibleQuotas) { quota in
+                    let isFocused = activeQuota?.id == quota.id
+                    quotaRingCell(
+                        quota: quota,
+                        showRemaining: showRemaining,
+                        isFocused: isFocused,
+                        tokens: tokens
+                    )
+                }
+            }
+
+            if let detail = activeQuota {
+                quotaDetailPanel(detail, showRemaining: showRemaining, tokens: tokens)
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("edgedeck.extension.quotas")
+    }
+
+    private func quotaRingCell(
+        quota: EdgeExtensionQuotaRing,
+        showRemaining: Bool,
+        isFocused: Bool,
+        tokens: EdgeSkinTokens
+    ) -> some View {
+        let palette = providerPalette(for: quota, tokens: tokens)
+        let pct = quota.displayPercent(showRemaining: showRemaining)
+        let progress = pct.map { min(max($0 / 100.0, 0.0), 1.0) } ?? 0.0
+        let hasValue = pct != nil
+
+        return VStack(spacing: 4.5) {
+            ZStack {
+                Circle()
+                    .stroke(
+                        tokens.isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.08),
+                        lineWidth: 4.2
+                    )
+
+                if hasValue {
+                    Circle()
+                        .trim(from: 0, to: max(progress > 0 ? 0.025 : 0, progress))
+                        .stroke(
+                            AngularGradient(
+                                gradient: Gradient(colors: [palette.primary, palette.secondary, palette.primary]),
+                                center: .center
+                            ),
+                            style: StrokeStyle(lineWidth: 4.2, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+                }
+
+                providerCenterGlyph(for: quota, primaryColor: palette.primary, tokens: tokens)
+            }
+            .frame(width: 44, height: 44)
+            .padding(3)
+            .background(
+                Circle()
+                    .fill(isFocused ? palette.primary.opacity(tokens.isDark ? 0.14 : 0.09) : .clear)
+            )
+            .overlay(
+                Circle()
+                    .strokeBorder(isFocused ? palette.primary.opacity(0.55) : .clear, lineWidth: 1.0)
+            )
+
+            Text(quota.name)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(isFocused ? tokens.primaryText : tokens.secondaryText)
+                .lineLimit(1)
+
+            Text(quota.formattedPercentText(showRemaining: showRemaining))
+                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(hasValue ? palette.primary : tokens.tertiaryText)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            if hovering {
+                hoveredID = quota.id
+            } else if hoveredID == quota.id {
+                hoveredID = nil
+            }
+        }
+        .onTapGesture {
+            if selectedID == quota.id {
+                selectedID = nil
+            } else {
+                selectedID = quota.id
+            }
+        }
+        .help("\(quota.name) · 5h: \(quota.fiveHourLimit ?? "—") · Weekly: \(quota.weeklyLimit ?? "—")")
+    }
+
+    @ViewBuilder
+    private func providerCenterGlyph(
+        for quota: EdgeExtensionQuotaRing,
+        primaryColor: Color,
+        tokens: EdgeSkinTokens
+    ) -> some View {
+        if let appImage = resolveInstalledAppIcon(for: quota) {
+            Image(nsImage: appImage)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 20, height: 20)
+                .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+        } else {
+            let monogram = providerMonogram(for: quota)
+            ZStack {
+                Circle()
+                    .fill(primaryColor.opacity(tokens.isDark ? 0.18 : 0.12))
+                    .frame(width: 22, height: 22)
+                Text(monogram)
+                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(primaryColor)
+            }
+        }
+    }
+
+    private func quotaDetailPanel(
+        _ quota: EdgeExtensionQuotaRing,
+        showRemaining: Bool,
+        tokens: EdgeSkinTokens
+    ) -> some View {
+        let palette = providerPalette(for: quota, tokens: tokens)
+        let updatedText = sanitizedDetailText(quota.updatedAt ?? fallbackUpdatedAt)
+        let statusText = quota.statusLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(palette.primary)
+                    .frame(width: 6, height: 6)
+                Text(quota.name)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(tokens.primaryText)
+                    .lineLimit(1)
+
+                if let statusText, !statusText.isEmpty {
+                    Text(statusText)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(palette.primary)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(palette.primary.opacity(tokens.isDark ? 0.16 : 0.11))
+                        )
+                }
+
+                Spacer(minLength: 4)
+
+                Text("\(showRemaining ? "剩余" : "已用") \(quota.formattedPercentText(showRemaining: showRemaining))")
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(quota.usedPercent != nil ? palette.primary : tokens.tertiaryText)
+            }
+
+            VStack(spacing: 3) {
+                quotaMetricLine(label: "5-hour limit", value: sanitizedDetailText(quota.fiveHourLimit), tokens: tokens)
+                quotaMetricLine(label: "Weekly limit", value: sanitizedDetailText(quota.weeklyLimit), tokens: tokens)
+                quotaMetricLine(label: "Resets", value: sanitizedDetailText(quota.resetsAt), tokens: tokens)
+                if updatedText != "—" {
+                    quotaMetricLine(label: "Updated", value: updatedText, tokens: tokens)
+                }
+            }
+        }
+        .padding(.horizontal, 9.5)
+        .padding(.vertical, 7.5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(tokens.subtleSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(palette.primary.opacity(0.24), lineWidth: 0.75)
+                .allowsHitTesting(false)
+        )
+    }
+
+    private func quotaMetricLine(label: String, value: String, tokens: EdgeSkinTokens) -> some View {
+        HStack(spacing: 6) {
+            Text(label)
+                .font(.system(size: 10))
+                .foregroundStyle(tokens.tertiaryText)
+            Spacer(minLength: 6)
+            Text(value)
+                .font(.system(size: 10, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(value == "—" ? tokens.tertiaryText : tokens.secondaryText)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+    }
+
+    private func sanitizedDetailText(_ raw: String?) -> String {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return "—"
+        }
+        return trimmed
+    }
+
+    private func resolvedQuota(in visible: [EdgeExtensionQuotaRing]) -> EdgeExtensionQuotaRing? {
+        if let hoveredID, let match = visible.first(where: { $0.id == hoveredID }) {
+            return match
+        }
+        if let selectedID, let match = visible.first(where: { $0.id == selectedID }) {
+            return match
+        }
+        return visible.first(where: { $0.usedPercent != nil }) ?? visible.first
+    }
+
+    private func resolveInstalledAppIcon(for quota: EdgeExtensionQuotaRing) -> NSImage? {
+        if let bid = quota.appBundleID?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !bid.isEmpty,
+           let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid) {
+            return EdgePinnedIconCache.shared.fileIcon(forPath: appURL.path)
+        }
+        return nil
+    }
+
+    private func providerMonogram(for quota: EdgeExtensionQuotaRing) -> String {
+        let key = quota.id.lowercased()
+        if key.contains("claude") { return "C" }
+        if key.contains("codex") || key.contains("openai") { return "✦" }
+        if key.contains("gemini") || key.contains("antigravity") || key.contains("google") { return "G" }
+        if key.contains("kimi") { return "K" }
+        return String(quota.name.prefix(1)).uppercased()
+    }
+
+    private func providerPalette(
+        for quota: EdgeExtensionQuotaRing,
+        tokens: EdgeSkinTokens
+    ) -> (primary: Color, secondary: Color) {
+        let key = quota.id.lowercased()
+        if key.contains("claude") {
+            return (
+                Color(red: 0.898, green: 0.514, blue: 0.357),
+                Color(red: 0.957, green: 0.675, blue: 0.435)
+            )
+        }
+        if key.contains("codex") || key.contains("openai") {
+            return (
+                Color(red: 0.129, green: 0.773, blue: 0.545),
+                Color(red: 0.369, green: 0.918, blue: 0.831)
+            )
+        }
+        if key.contains("gemini") || key.contains("antigravity") || key.contains("google") {
+            return (
+                Color(red: 0.349, green: 0.518, blue: 1.000),
+                Color(red: 0.608, green: 0.424, blue: 1.000)
+            )
+        }
+        if key.contains("kimi") {
+            return (
+                Color(red: 0.655, green: 0.455, blue: 0.988),
+                Color(red: 0.259, green: 0.788, blue: 0.965)
+            )
+        }
+        let tone = EdgeChromePalette.toneColor(quota.tone, for: tokens)
+        return (tone, tokens.accentSecondary)
     }
 }

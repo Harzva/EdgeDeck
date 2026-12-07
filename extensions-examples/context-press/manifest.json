@@ -1,0 +1,170 @@
+{
+  "schemaVersion": 2,
+  "id": "context-press",
+  "name": "ContextPress 选题工坊",
+  "subtitle": "从本地 AI 工程会话提炼脱敏 StoryPack、公众号与小红书草稿",
+  "version": "1.0.0",
+  "icon": "doc.text.magnifyingglass",
+  "logo": "logo.png",
+  "order": 15,
+  "entry": "workbench/index.html",
+  "pinTo": ["drawer"],
+  "statusAction": "status",
+  "hasWorkbench": true,
+  "quickActionIDs": ["rescan"],
+  "configSchema": [
+    {
+      "key": "minScore",
+      "type": "number",
+      "title": "最低素材分阈值",
+      "description": "抽屉卡片与高亮推荐采用的最低素材分（0–95 分）",
+      "defaultValue": 45,
+      "min": 0,
+      "max": 95,
+      "step": 5
+    },
+    {
+      "key": "windowDays",
+      "type": "number",
+      "title": "统计时间窗口（天）",
+      "description": "默认统计与推荐的近期会话回溯天数（1–365 天）",
+      "defaultValue": 30,
+      "min": 1,
+      "max": 365,
+      "step": 1
+    },
+    {
+      "key": "maxCardItems",
+      "type": "number",
+      "title": "卡片展示条目数",
+      "description": "右侧抽屉卡片展示的高分选题条目数量（3–10 条）",
+      "defaultValue": 5,
+      "min": 3,
+      "max": 10,
+      "step": 1
+    },
+    {
+      "key": "enabledSources",
+      "type": "multiSelect",
+      "title": "扫描来源",
+      "description": "勾选纳入编采素材库的本地 AI 工程会话来源",
+      "defaultValue": ["antigravity", "antigravity-cli", "codex", "claude", "kimi"],
+      "options": [
+        { "value": "antigravity", "label": "Antigravity" },
+        { "value": "antigravity-cli", "label": "Antigravity CLI" },
+        { "value": "codex", "label": "Codex" },
+        { "value": "claude", "label": "Claude Code" },
+        { "value": "kimi", "label": "Kimi Code" }
+      ]
+    },
+    {
+      "key": "mediaOnly",
+      "type": "boolean",
+      "title": "仅展示含图/视频会话",
+      "description": "开启后在抽屉卡片与默认视图优先筛选附带截图或录屏的会话",
+      "defaultValue": false
+    }
+  ],
+  "actions": [
+    {
+      "id": "status",
+      "title": "刷新选题概览",
+      "icon": "doc.text.magnifyingglass",
+      "path": "bin/ctxpress-edgedeck",
+      "args": ["status"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 15
+    },
+    {
+      "id": "rescan",
+      "title": "重新扫盘",
+      "icon": "arrow.clockwise",
+      "path": "bin/ctxpress-edgedeck",
+      "args": ["rescan"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 25
+    },
+    {
+      "id": "list",
+      "title": "检索会话素材",
+      "icon": "list.bullet",
+      "path": "bin/ctxpress-edgedeck",
+      "args": ["list"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 15
+    },
+    {
+      "id": "detail",
+      "title": "读取会话详情",
+      "icon": "doc.richtext",
+      "path": "bin/ctxpress-edgedeck",
+      "args": ["detail"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 15
+    },
+    {
+      "id": "story-pack",
+      "title": "生成 StoryPack",
+      "icon": "shippingbox",
+      "path": "bin/ctxpress-edgedeck",
+      "args": ["story-pack"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 15
+    },
+    {
+      "id": "drafts",
+      "title": "生成图文草稿",
+      "icon": "square.and.pencil",
+      "path": "bin/ctxpress-edgedeck",
+      "args": ["drafts"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 15
+    },
+    {
+      "id": "thumb",
+      "title": "加载媒体缩略图",
+      "icon": "photo",
+      "path": "bin/ctxpress-edgedeck",
+      "args": ["thumb"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 15
+    },
+    {
+      "id": "copy-text",
+      "title": "复制到剪贴板",
+      "icon": "doc.on.doc",
+      "path": "bin/ctxpress-edgedeck",
+      "args": ["copy-text"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 6
+    },
+    {
+      "id": "export-pack",
+      "title": "导出本地素材包",
+      "icon": "square.and.arrow.up",
+      "path": "bin/ctxpress-edgedeck",
+      "args": ["export-pack"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 15
+    },
+    {
+      "id": "push-wemediabot",
+      "title": "推送至 WeMediaBot",
+      "icon": "paperplane",
+      "path": "bin/ctxpress-edgedeck",
+      "args": ["push-wemediabot"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 12
+    }
+  ]
+}

@@ -1,0 +1,466 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://edgedeck.io/schemas/edgedeck-registry.v1.schema.json",
+  "title": "EdgeDeck Unified Plugin Registry v1",
+  "description": "Unified HTTPS-only plugin registry index schema (protocol v1) for EdgeDeck official and third-party extension feeds. Supports single-plugin independent releases, multi-platform .edgedeckext ZIP artifacts, mirror failover, SHA-256 archive & deterministic treeSha256 integrity checks, and optional Ed25519 cryptographic signatures. Feed responses must be UTF-8 JSON <= 512 KB (524288 bytes) and are fetched strictly on explicit user action (zero background polling).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocolVersion",
+    "registryId",
+    "name",
+    "generatedAt",
+    "items"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "maxLength": 256,
+      "description": "Optional JSON Schema URI hint for editors and validators."
+    },
+    "protocolVersion": {
+      "type": "integer",
+      "const": 1,
+      "description": "Registry protocol version (must be 1). Hosts reject unsupported versions > 1."
+    },
+    "registryId": {
+      "$ref": "#/$defs/safeIdentifier",
+      "description": "Unique ASCII registry identifier (e.g. io.edgedeck.official)."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "description": "Human-readable display name for this plugin registry."
+    },
+    "generatedAt": {
+      "$ref": "#/$defs/rfc3339DateTime",
+      "description": "RFC3339 / ISO-8601 UTC timestamp when this index was last generated."
+    },
+    "publicKey": {
+      "$ref": "#/$defs/ed25519PublicKey",
+      "description": "Optional Ed25519 public key in 'ed25519:<base64-raw-32-byte-pubkey>' format used to verify item/artifact signatures."
+    },
+    "items": {
+      "type": "array",
+      "maxItems": 512,
+      "description": "Deterministic list of published plugins (unique by item.id, sorted ascending by item.id).",
+      "items": {
+        "$ref": "#/$defs/registryItem"
+      }
+    }
+  },
+  "x-security-invariants": {
+    "transportSecurity": "All registry feeds, downloadURLs, mirrors, artifacts[].url, homepage, and repository URLs MUST use https://. Feeds are capped at 512 KB (524288 bytes) with a 10s request timeout and are fetched strictly on manual user action (zero background polling).",
+    "archiveIntegrity": "Downloaded .edgedeckext ZIP archives are verified against sha256 BEFORE extraction and strictly preflighted via Central Directory inspection (no '..', no leading '/' or '\\', no symlinks S_IFLNK, no FIFO/device/socket entries, <= 10 MB uncompressed, <= 128 files). Post-extraction treeSha256 is verified before atomic swap.",
+    "treeHashFormula": "Deterministic treeSha256 hashes sorted POSIX relative paths inside Extensions/<id>/ as UTF-8(relPath) + 0x00 + fileBytes + 0x00 into SHA-256 lowercase hex, whitelisting ONLY .DS_Store and AppleDouble ._* (strictly hashing .pyc/.pyo/__pycache__/.dylib).",
+    "ed25519SigningPayload": "Canonical UTF-8 signing bytes (no trailing newline): 'edgedeck-ext-v1\\n<id>\\n<version>\\n<archive_sha256_lower>\\n<tree_sha256_lower_or_empty>'. Public key format: 'ed25519:<base64-32B>'; signature format: 'ed25519:<base64-64B>'.",
+    "atomicUpgradeAndTrust": "Upgrades stage on the same volume and swap atomically with automatic rollback on failure, NEVER modifying ExtensionConfigs/<id>.json. Newly installed or upgraded extensions ALWAYS revoke prior trust and start Untrusted/PendingReTrust until explicitly approved."
+  },
+  "$defs": {
+    "safeIdentifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$",
+      "description": "Safe ASCII identifier without path separators or leading dots."
+    },
+    "semver": {
+      "type": "string",
+      "minLength": 5,
+      "maxLength": 64,
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\\+([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?$",
+      "description": "Strict SemVer 2.0.0 version string without leading 'v' (e.g. 1.2.0 or 1.2.0-beta.1)."
+    },
+    "httpsUrl": {
+      "type": "string",
+      "format": "uri",
+      "minLength": 10,
+      "maxLength": 512,
+      "pattern": "^https://[^\\s]+$",
+      "description": "Strict HTTPS-only URL; http://, file://, and non-HTTPS schemes are forbidden."
+    },
+    "sha256Hex": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{64}$",
+      "description": "64-character hexadecimal SHA-256 digest (lowercase canonical form recommended)."
+    },
+    "ed25519PublicKey": {
+      "type": "string",
+      "pattern": "^ed25519:[A-Za-z0-9+/=]{43,44}$",
+      "description": "Ed25519 raw 32-byte public key encoded as 'ed25519:<base64>'."
+    },
+    "ed25519Signature": {
+      "type": "string",
+      "pattern": "^ed25519:[A-Za-z0-9+/=]{86,88}$",
+      "description": "Ed25519 raw 64-byte signature over the canonical signing payload encoded as 'ed25519:<base64>'."
+    },
+    "rfc3339DateTime": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?(?:Z|[+-]\\d{2}:\\d{2})$",
+      "description": "RFC3339 / ISO-8601 date-time string with explicit timezone offset or 'Z'."
+    },
+    "platformIdentifier": {
+      "type": "string",
+      "enum": [
+        "any",
+        "darwin-arm64",
+        "darwin-x86_64",
+        "darwin-universal"
+      ],
+      "description": "Target macOS architecture or platform-agnostic script bundle ('any')."
+    },
+    "showcaseHighlight": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "detail"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        }
+      }
+    },
+    "showcase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "badge",
+        "headline",
+        "story",
+        "highlights"
+      ],
+      "description": "Optional rich marketplace card showcase metadata matching EdgeMarketplaceShowcase.",
+      "properties": {
+        "badge": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "headline": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "story": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "highlights": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": {
+            "$ref": "#/$defs/showcaseHighlight"
+          }
+        },
+        "gradientHexes": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 4,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 16777215
+          },
+          "description": "24-bit sRGB integer colors (e.g. 2968575 for 0x2D4BFF)."
+        },
+        "previewSide": {
+          "type": "string",
+          "enum": [
+            "left",
+            "right"
+          ],
+          "default": "left"
+        }
+      }
+    },
+    "registryArtifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "url",
+        "sha256"
+      ],
+      "description": "Platform-specific downloadable .edgedeckext ZIP package descriptor.",
+      "properties": {
+        "url": {
+          "$ref": "#/$defs/httpsUrl",
+          "description": "Primary HTTPS download URL for this platform's .edgedeckext archive."
+        },
+        "mirrors": {
+          "type": "array",
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/httpsUrl"
+          },
+          "description": "Optional ordered HTTPS fallback mirror URLs attempted if the primary url fails."
+        },
+        "format": {
+          "type": "string",
+          "const": "zip",
+          "default": "zip",
+          "description": "Archive container format (always 'zip' for .edgedeckext packages)."
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10485760,
+          "description": "Compressed archive byte size on disk (capped at 10 MB / 10485760 bytes)."
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256Hex",
+          "description": "Expected SHA-256 hex digest of the .edgedeckext archive verified before extraction."
+        },
+        "treeSha256": {
+          "$ref": "#/$defs/sha256Hex",
+          "description": "Optional deterministic EdgeDeck extension tree SHA-256 verified after extraction."
+        },
+        "signature": {
+          "$ref": "#/$defs/ed25519Signature",
+          "description": "Optional Ed25519 signature over the canonical signing payload."
+        }
+      }
+    },
+    "registryItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "version",
+        "author",
+        "category"
+      ],
+      "description": "Superset of EdgeMarketplaceItem describing a single publishable EdgeDeck extension. Remote feeds MUST supply downloadURL and/or non-empty artifacts; bundledTemplateName is strictly for offline bundled snapshots.",
+      "allOf": [
+        {
+          "anyOf": [
+            {
+              "required": [
+                "subtitle"
+              ]
+            },
+            {
+              "required": [
+                "description"
+              ]
+            }
+          ]
+        },
+        {
+          "anyOf": [
+            {
+              "required": [
+                "downloadURL"
+              ]
+            },
+            {
+              "required": [
+                "artifacts"
+              ],
+              "properties": {
+                "artifacts": {
+                  "minProperties": 1
+                }
+              }
+            },
+            {
+              "required": [
+                "bundledTemplateName"
+              ]
+            }
+          ]
+        }
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/safeIdentifier",
+          "description": "Unique extension id matching manifest.json id and archive root folder <id>/."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name shown in the EdgeDeck Plugin Marketplace."
+        },
+        "version": {
+          "$ref": "#/$defs/semver",
+          "description": "Published SemVer 2.0.0 version matching manifest.json version inside the archive."
+        },
+        "subtitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240,
+          "description": "Concise one-line summary shown beneath the plugin title."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240,
+          "description": "Compatibility alias for 'subtitle'."
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Publisher or maintainer attribution."
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Marketplace filter category (standard: ai, workspace, system, connector)."
+        },
+        "icon": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "default": "puzzlepiece.extension",
+          "description": "macOS SF Symbol name rendered as fallback icon."
+        },
+        "tags": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "description": "Searchable keyword tags."
+        },
+        "isOfficial": {
+          "type": "boolean",
+          "default": false,
+          "description": "Indicates an official EdgeDeck-maintained extension."
+        },
+        "isRecommendedDefault": {
+          "type": "boolean",
+          "default": false,
+          "description": "Hints that the plugin is part of the recommended starter set."
+        },
+        "showcase": {
+          "$ref": "#/$defs/showcase"
+        },
+        "minHostVersion": {
+          "$ref": "#/$defs/semver",
+          "description": "Minimum EdgeDeck host app SemVer required for installation or upgrade."
+        },
+        "channel": {
+          "type": "string",
+          "enum": [
+            "stable",
+            "beta",
+            "canary"
+          ],
+          "default": "stable",
+          "description": "Release stability channel."
+        },
+        "releaseNotes": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Concise changelog for this version surfaced on update badges and cards."
+        },
+        "changelog": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Compatibility alias for 'releaseNotes' (matches EdgeMarketplaceCatalog.swift)."
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/rfc3339DateTime",
+          "description": "RFC3339 / ISO-8601 timestamp when this plugin release was published."
+        },
+        "homepage": {
+          "$ref": "#/$defs/httpsUrl",
+          "description": "Optional HTTPS project or documentation homepage."
+        },
+        "repository": {
+          "$ref": "#/$defs/httpsUrl",
+          "description": "Optional HTTPS source repository URL."
+        },
+        "license": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "SPDX license identifier (e.g. MIT, Apache-2.0)."
+        },
+        "downloadURL": {
+          "$ref": "#/$defs/httpsUrl",
+          "description": "Shorthand primary HTTPS download URL (used when artifacts is omitted or as fallback mirror of the primary artifact)."
+        },
+        "mirrors": {
+          "type": "array",
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/httpsUrl"
+          },
+          "description": "Optional shorthand HTTPS failover mirrors paired with downloadURL."
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256Hex",
+          "description": "Shorthand archive SHA-256 hex digest paired with downloadURL."
+        },
+        "treeSha256": {
+          "$ref": "#/$defs/sha256Hex",
+          "description": "Shorthand deterministic extension tree SHA-256 hex digest."
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10485760,
+          "description": "Shorthand compressed archive size in bytes (1..10485760)."
+        },
+        "signature": {
+          "$ref": "#/$defs/ed25519Signature",
+          "description": "Shorthand Ed25519 signature over the canonical signing payload."
+        },
+        "platforms": {
+          "type": "array",
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/platformIdentifier"
+          },
+          "description": "Supported target platforms (mirrors keys in artifacts)."
+        },
+        "artifacts": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Platform-keyed download descriptors. Host lookup order: [currentPlatform, 'darwin-universal', 'any'].",
+          "properties": {
+            "any": {
+              "$ref": "#/$defs/registryArtifact"
+            },
+            "darwin-universal": {
+              "$ref": "#/$defs/registryArtifact"
+            },
+            "darwin-arm64": {
+              "$ref": "#/$defs/registryArtifact"
+            },
+            "darwin-x86_64": {
+              "$ref": "#/$defs/registryArtifact"
+            }
+          }
+        },
+        "bundledTemplateName": {
+          "$ref": "#/$defs/safeIdentifier",
+          "description": "Offline-only bundled template directory name inside EdgeDeck.app. MUST NOT be used as the sole install source in remote HTTPS registry feeds."
+        }
+      }
+    }
+  }
+}

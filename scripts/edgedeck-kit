@@ -2,6 +2,20 @@
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
+# MicroShell-RS L1 fast path (< 6ms zero-exec native Rust core) for `validate` and `tree-sha256`
+SUBCMD="${1:-}"
+if [ "$SUBCMD" = "validate" ] || [ "$SUBCMD" = "tree-sha256" ]; then
+  for rs_candidate in \
+    "${EDGEDECK_RS_BIN:-}" \
+    "$SCRIPT_DIR/../rust-core/target/release/edgedeck-rs"
+  do
+    if [ -n "$rs_candidate" ] && [ -x "$rs_candidate" ]; then
+      exec "$rs_candidate" "$@"
+    fi
+  done
+fi
+
 BIN=""
 
 for candidate in \

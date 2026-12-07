@@ -1,0 +1,585 @@
+name: Release Single Plugin (Registry v1)
+
+on:
+  push:
+    tags:
+      - "ext/*"
+  workflow_dispatch:
+    inputs:
+      plugin_id:
+        description: "Plugin directory ID under extensions-examples/ (e.g. context-press)"
+        required: true
+        type: string
+      platform:
+        description: "Target artifact platform (auto detects Rust binary -> darwin-universal, else any)"
+        required: false
+        default: auto
+        type: choice
+        options:
+          - auto
+          - any
+          - darwin-universal
+          - darwin-arm64
+          - darwin-x86_64
+      channel:
+        description: "Release stability channel"
+        required: false
+        default: stable
+        type: choice
+        options:
+          - stable
+          - beta
+          - canary
+      min_host_version:
+        description: "Minimum EdgeDeck host SemVer required"
+        required: false
+        default: "0.3.0"
+        type: string
+      release_notes:
+        description: "Optional concise release notes for the registry index"
+        required: false
+        default: ""
+        type: string
+      mirror_base_url:
+        description: "Optional HTTPS CDN mirror base URL (archive filename is appended)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  release-plugin:
+    name: Build, Validate, Sign & Publish Plugin Release
+    runs-on: macos-14
+    timeout-minutes: 30
+    concurrency:
+      group: release-plugin-${{ inputs.plugin_id || github.ref_name }}
+      cancel-in-progress: false
+    outputs:
+      plugin_id: ${{ steps.meta.outputs.plugin_id }}
+      version: ${{ steps.meta.outputs.version }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      platform: ${{ steps.meta.outputs.platform }}
+      channel: ${{ steps.meta.outputs.channel }}
+      min_host_version: ${{ steps.meta.outputs.min_host_version }}
+      release_notes: ${{ steps.meta.outputs.release_notes }}
+      download_url: ${{ steps.release.outputs.download_url }}
+      mirror_url: ${{ steps.release.outputs.mirror_url }}
+      signature: ${{ steps.sign.outputs.signature }}
+      public_key: ${{ steps.sign.outputs.public_key }}
+      artifact_name: ${{ steps.meta.outputs.artifact_name }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve plugin metadata, tag contract & platform
+        id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RAW_REF_NAME: ${{ github.ref_name }}
+          INPUT_PLUGIN_ID: ${{ inputs.plugin_id }}
+          INPUT_PLATFORM: ${{ inputs.platform }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_MIN_HOST_VERSION: ${{ inputs.min_host_version }}
+          INPUT_RELEASE_NOTES: ${{ inputs.release_notes }}
+          INPUT_MIRROR_BASE_URL: ${{ inputs.mirror_base_url }}
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+
+          TAG_VERSION=""
+          if [ "$EVENT_NAME" = "push" ]; then
+            REST="${RAW_REF_NAME#ext/}"
+            if [[ "$REST" =~ ^([A-Za-z0-9][A-Za-z0-9._-]{0,79})@([0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?)$ ]]; then
+              PLUGIN_ID="${BASH_REMATCH[1]}"
+              TAG_VERSION="${BASH_REMATCH[2]}"
+            elif [[ "$REST" =~ ^([A-Za-z0-9][A-Za-z0-9._-]{0,79})/v([0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?)$ ]]; then
+              PLUGIN_ID="${BASH_REMATCH[1]}"
+              TAG_VERSION="${BASH_REMATCH[2]}"
+            else
+              echo "::error::Invalid plugin tag '${RAW_REF_NAME}'. Expected 'ext/<plugin-id>@<semver>' or 'ext/<plugin-id>/v<semver>'."
+              exit 1
+            fi
+            RELEASE_TAG="$RAW_REF_NAME"
+            REQUESTED_PLATFORM="auto"
+            if [[ "$TAG_VERSION" == *"-canary"* ]]; then
+              CHANNEL="canary"
+            elif [[ "$TAG_VERSION" == *"-"* ]]; then
+              CHANNEL="beta"
+            else
+              CHANNEL="stable"
+            fi
+            MIN_HOST_VERSION="0.3.0"
+            RELEASE_NOTES=""
+          else
+            PLUGIN_ID="$INPUT_PLUGIN_ID"
+            if ! [[ "$PLUGIN_ID" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$ ]]; then
+              echo "::error::Invalid plugin_id '${PLUGIN_ID}'."
+              exit 1
+            fi
+            REQUESTED_PLATFORM="${INPUT_PLATFORM:-auto}"
+            CHANNEL="${INPUT_CHANNEL:-stable}"
+            MIN_HOST_VERSION="${INPUT_MIN_HOST_VERSION:-0.3.0}"
+            RELEASE_NOTES="${INPUT_RELEASE_NOTES:-}"
+          fi
+
+          PLUGIN_DIR="extensions-examples/${PLUGIN_ID}"
+          MANIFEST_PATH="${PLUGIN_DIR}/manifest.json"
+          if [ ! -f "$MANIFEST_PATH" ]; then
+            echo "::error::Manifest not found at ${MANIFEST_PATH}"
+            exit 1
+          fi
+
+          MANIFEST_ID="$(python3 -B -c 'import json,sys; d=json.load(open(sys.argv[1], encoding="utf-8")); print(d.get("id",""))' "$MANIFEST_PATH")"
+          MANIFEST_VERSION="$(python3 -B -c 'import json,sys; d=json.load(open(sys.argv[1], encoding="utf-8")); print(d.get("version",""))' "$MANIFEST_PATH")"
+
+          if [ "$MANIFEST_ID" != "$PLUGIN_ID" ]; then
+            echo "::error::manifest.json id ('${MANIFEST_ID}') does not match plugin directory ('${PLUGIN_ID}')."
+            exit 1
+          fi
+          if ! [[ "$MANIFEST_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::manifest.json version ('${MANIFEST_VERSION}') is not valid SemVer."
+            exit 1
+          fi
+          if [ -n "$TAG_VERSION" ] && [ "$MANIFEST_VERSION" != "$TAG_VERSION" ]; then
+            echo "::error::Tag version (${TAG_VERSION}) != manifest.json version (${MANIFEST_VERSION}) for plugin '${PLUGIN_ID}'."
+            exit 1
+          fi
+
+          if [ "$EVENT_NAME" != "push" ]; then
+            RELEASE_TAG="ext/${PLUGIN_ID}@${MANIFEST_VERSION}"
+          fi
+
+          if [ -n "${INPUT_MIRROR_BASE_URL:-}" ] && [[ "${INPUT_MIRROR_BASE_URL}" != https://* ]]; then
+            echo "::error::mirror_base_url must start with https://"
+            exit 1
+          fi
+
+          # Detect whether this plugin bundles a native Rust L1 binary
+          RUST_BIN_NAME=""
+          if [ -f "scripts/build-rust-core.sh" ]; then
+            RUST_BIN_NAME="$(python3 -B - "$PLUGIN_ID" "scripts/build-rust-core.sh" <<'PY'
+          import re, sys
+          plugin_id, script_path = sys.argv[1], sys.argv[2]
+          text = open(script_path, encoding="utf-8").read()
+          m = re.search(rf'install_ext_bin\s+"{re.escape(plugin_id)}"\s+"([^"]+)"', text)
+          if m:
+              print(m.group(1))
+          PY
+            )"
+          fi
+
+          NEEDS_RUST="false"
+          if [ -n "$RUST_BIN_NAME" ] || [ -d "${PLUGIN_DIR}/bin" ]; then
+            NEEDS_RUST="true"
+          fi
+
+          if [ "$REQUESTED_PLATFORM" = "auto" ]; then
+            if [ "$NEEDS_RUST" = "true" ]; then
+              TARGET_PLATFORM="darwin-universal"
+            else
+              TARGET_PLATFORM="any"
+            fi
+          else
+            TARGET_PLATFORM="$REQUESTED_PLATFORM"
+          fi
+
+          if [ -z "$RELEASE_NOTES" ]; then
+            RELEASE_NOTES="Release ${PLUGIN_ID} v${MANIFEST_VERSION}"
+          fi
+
+          ARTIFACT_NAME="plugin-meta-${PLUGIN_ID}-${MANIFEST_VERSION}"
+
+          {
+            echo "plugin_id=${PLUGIN_ID}"
+            echo "plugin_dir=${PLUGIN_DIR}"
+            echo "version=${MANIFEST_VERSION}"
+            echo "release_tag=${RELEASE_TAG}"
+            echo "needs_rust=${NEEDS_RUST}"
+            echo "rust_bin_name=${RUST_BIN_NAME}"
+            echo "platform=${TARGET_PLATFORM}"
+            echo "channel=${CHANNEL}"
+            echo "min_host_version=${MIN_HOST_VERSION}"
+            echo "artifact_name=${ARTIFACT_NAME}"
+            echo "release_notes<<EOF_NOTES"
+            echo "${RELEASE_NOTES}"
+            echo "EOF_NOTES"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Resolved plugin release: id=${PLUGIN_ID}, version=${MANIFEST_VERSION}, tag=${RELEASE_TAG}, needs_rust=${NEEDS_RUST}, platform=${TARGET_PLATFORM}, channel=${CHANNEL}"
+
+      - name: Build conditional Rust universal binary (lipo)
+        if: steps.meta.outputs.needs_rust == 'true' && steps.meta.outputs.platform != 'any'
+        shell: bash
+        env:
+          COPYFILE_DISABLE: "1"
+          PLUGIN_ID: ${{ steps.meta.outputs.plugin_id }}
+          PLUGIN_DIR: ${{ steps.meta.outputs.plugin_dir }}
+          RUST_BIN_NAME: ${{ steps.meta.outputs.rust_bin_name }}
+          TARGET_PLATFORM: ${{ steps.meta.outputs.platform }}
+        run: |
+          set -euo pipefail
+
+          MANIFEST_PATH="rust-core/Cargo.toml"
+          echo "[rust-core] Running unit tests..."
+          cargo test --manifest-path "$MANIFEST_PATH" --offline
+
+          if [ -n "$RUST_BIN_NAME" ]; then
+            DEST_DIR="${PLUGIN_DIR}/bin"
+            DEST_BIN="${DEST_DIR}/${RUST_BIN_NAME}"
+            mkdir -p "$DEST_DIR"
+
+            case "$TARGET_PLATFORM" in
+              darwin-universal)
+                rustup target add aarch64-apple-darwin x86_64-apple-darwin
+                cargo build --release --target aarch64-apple-darwin --manifest-path "$MANIFEST_PATH" --offline
+                cargo build --release --target x86_64-apple-darwin --manifest-path "$MANIFEST_PATH" --offline
+                rm -f "$DEST_BIN"
+                lipo -create \
+                  "rust-core/target/aarch64-apple-darwin/release/edgedeck-rs" \
+                  "rust-core/target/x86_64-apple-darwin/release/edgedeck-rs" \
+                  -output "$DEST_BIN"
+                mkdir -p rust-core/target/release
+                cp "rust-core/target/aarch64-apple-darwin/release/edgedeck-rs" "rust-core/target/release/edgedeck-rs"
+                ;;
+              darwin-arm64)
+                rustup target add aarch64-apple-darwin
+                cargo build --release --target aarch64-apple-darwin --manifest-path "$MANIFEST_PATH" --offline
+                rm -f "$DEST_BIN"
+                cp "rust-core/target/aarch64-apple-darwin/release/edgedeck-rs" "$DEST_BIN"
+                mkdir -p rust-core/target/release
+                cp "rust-core/target/aarch64-apple-darwin/release/edgedeck-rs" "rust-core/target/release/edgedeck-rs"
+                ;;
+              darwin-x86_64)
+                rustup target add x86_64-apple-darwin
+                cargo build --release --target x86_64-apple-darwin --manifest-path "$MANIFEST_PATH" --offline
+                rm -f "$DEST_BIN"
+                cp "rust-core/target/x86_64-apple-darwin/release/edgedeck-rs" "$DEST_BIN"
+                mkdir -p rust-core/target/release
+                cp "rust-core/target/x86_64-apple-darwin/release/edgedeck-rs" "rust-core/target/release/edgedeck-rs"
+                ;;
+              *)
+                echo "::error::Unsupported Rust target platform: ${TARGET_PLATFORM}"
+                exit 1
+                ;;
+            esac
+
+            chmod 0755 "$DEST_BIN"
+            codesign --force --sign - "$DEST_BIN" >/dev/null 2>&1 || true
+            lipo -info "$DEST_BIN"
+          else
+            echo "[rust-core] Plugin has custom bin/ directory not mapped in scripts/build-rust-core.sh; verifying existing binaries."
+            ls -la "${PLUGIN_DIR}/bin"
+          fi
+
+      - name: Run static validation and plugin unit tests
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          PLUGIN_ID: ${{ steps.meta.outputs.plugin_id }}
+          PLUGIN_DIR: ${{ steps.meta.outputs.plugin_dir }}
+        run: |
+          set -euo pipefail
+
+          if [ -x "./scripts/edgedeck-kit" ] && [ -x "rust-core/target/release/edgedeck-rs" ]; then
+            echo "[validate] Running edgedeck-kit validate on ${PLUGIN_DIR}"
+            ./scripts/edgedeck-kit validate "$PLUGIN_DIR"
+          else
+            echo "[validate] Native edgedeck-kit binary not built for pure-script plugin; full validation runs in release-plugin-pack.py."
+          fi
+
+          if [ -d "${PLUGIN_DIR}/tests" ]; then
+            echo "[tests] Running plugin unit tests in ${PLUGIN_DIR}/tests"
+            python3 -B -m unittest discover -s "${PLUGIN_DIR}/tests" -p "test_*.py" -v
+          else
+            echo "[tests] No tests/ directory in ${PLUGIN_DIR}; skipping unittest."
+          fi
+
+      - name: Pack deterministic .edgedeckext archive and SHA-256 checksum
+        id: pack
+        shell: bash
+        env:
+          COPYFILE_DISABLE: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+          PLUGIN_ID: ${{ steps.meta.outputs.plugin_id }}
+          PLUGIN_DIR: ${{ steps.meta.outputs.plugin_dir }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          TARGET_PLATFORM: ${{ steps.meta.outputs.platform }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p dist-release
+          ARCHIVE_NAME="${PLUGIN_ID}-${VERSION}.edgedeckext"
+          ARCHIVE_PATH="dist-release/${ARCHIVE_NAME}"
+          SHA_FILE="${PLUGIN_ID}-${VERSION}.sha256"
+          META_PATH="dist-release/meta.json"
+
+          python3 -B scripts/release-plugin-pack.py pack \
+            --plugin-dir "$PLUGIN_DIR" \
+            --output "$ARCHIVE_PATH" \
+            --platform "$TARGET_PLATFORM" \
+            --meta-out "$META_PATH"
+
+          (
+            cd dist-release
+            shasum -a 256 "$ARCHIVE_NAME" > "$SHA_FILE"
+          )
+
+          test -f "$ARCHIVE_PATH"
+          test -f "dist-release/${SHA_FILE}"
+          test -f "$META_PATH"
+
+          echo "archive_name=${ARCHIVE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "archive_path=${ARCHIVE_PATH}" >> "$GITHUB_OUTPUT"
+          echo "sha_path=dist-release/${SHA_FILE}" >> "$GITHUB_OUTPUT"
+          echo "meta_path=${META_PATH}" >> "$GITHUB_OUTPUT"
+          cat "dist-release/${SHA_FILE}"
+
+      - name: Optional Ed25519 signing
+        id: sign
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          EDGEDECK_REGISTRY_ED25519_KEY_PEM: ${{ secrets.EDGEDECK_REGISTRY_ED25519_KEY_PEM }}
+          PLUGIN_ID: ${{ steps.meta.outputs.plugin_id }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          META_PATH: ${{ steps.pack.outputs.meta_path }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${EDGEDECK_REGISTRY_ED25519_KEY_PEM:-}" ]; then
+            echo "::notice::EDGEDECK_REGISTRY_ED25519_KEY_PEM is not configured; skipping optional Ed25519 signature."
+            echo "signature=" >> "$GITHUB_OUTPUT"
+            echo "public_key=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Locate OpenSSL 3+ (macOS default /usr/bin/openssl is LibreSSL and lacks Ed25519 -rawin)
+          OPENSSL_BIN=""
+          for cand in \
+            "/opt/homebrew/opt/openssl@3/bin/openssl" \
+            "/usr/local/opt/openssl@3/bin/openssl" \
+            "$(command -v openssl || true)"
+          do
+            if [ -n "$cand" ] && [ -x "$cand" ] && "$cand" version 2>/dev/null | grep -q "^OpenSSL 3"; then
+              OPENSSL_BIN="$cand"
+              break
+            fi
+          done
+          if [ -z "$OPENSSL_BIN" ]; then
+            brew install openssl@3 >/dev/null
+            OPENSSL_BIN="$(brew --prefix openssl@3)/bin/openssl"
+          fi
+
+          KEY_PEM="${RUNNER_TEMP}/registry-ed25519.pem"
+          PUB_PEM="${RUNNER_TEMP}/registry-ed25519.pub.pem"
+          PAYLOAD_BIN="${RUNNER_TEMP}/signing-payload.bin"
+          SIG_BIN="${RUNNER_TEMP}/signing-sig.bin"
+          trap 'rm -f "$KEY_PEM" "$PUB_PEM" "$PAYLOAD_BIN" "$SIG_BIN"' EXIT
+
+          printf '%s\n' "$EDGEDECK_REGISTRY_ED25519_KEY_PEM" > "$KEY_PEM"
+          chmod 600 "$KEY_PEM"
+
+          ARCHIVE_SHA256="$(python3 -B -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["sha256"])' "$META_PATH")"
+          TREE_SHA256="$(python3 -B -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("treeSha256",""))' "$META_PATH")"
+
+          python3 -B scripts/release-plugin-pack.py signing-message \
+            --id "$PLUGIN_ID" \
+            --version "$VERSION" \
+            --sha256 "$ARCHIVE_SHA256" \
+            --tree-sha256 "$TREE_SHA256" > "$PAYLOAD_BIN"
+
+          "$OPENSSL_BIN" pkeyutl -sign -inkey "$KEY_PEM" -rawin -in "$PAYLOAD_BIN" -out "$SIG_BIN"
+          "$OPENSSL_BIN" pkey -in "$KEY_PEM" -pubout -out "$PUB_PEM"
+          "$OPENSSL_BIN" pkeyutl -verify -pubin -inkey "$PUB_PEM" -rawin -in "$PAYLOAD_BIN" -sigfile "$SIG_BIN"
+
+          SIG_B64="$(openssl base64 -A -in "$SIG_BIN")"
+          # Ed25519 SubjectPublicKeyInfo DER is 44 bytes: 12-byte ASN.1 header + 32-byte raw public key
+          PUB_B64="$("$OPENSSL_BIN" pkey -in "$KEY_PEM" -pubout -outform DER | tail -c 32 | openssl base64 -A)"
+
+          SIGNATURE="ed25519:${SIG_B64}"
+          PUBLIC_KEY="ed25519:${PUB_B64}"
+
+          {
+            echo "signature=${SIGNATURE}"
+            echo "public_key=${PUBLIC_KEY}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Signed canonical payload with Ed25519 (public key: ${PUBLIC_KEY})."
+
+      - name: Publish dedicated single-plugin GitHub Release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLUGIN_ID: ${{ steps.meta.outputs.plugin_id }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          CHANNEL: ${{ steps.meta.outputs.channel }}
+          TARGET_PLATFORM: ${{ steps.meta.outputs.platform }}
+          RELEASE_NOTES: ${{ steps.meta.outputs.release_notes }}
+          ARCHIVE_NAME: ${{ steps.pack.outputs.archive_name }}
+          ARCHIVE_PATH: ${{ steps.pack.outputs.archive_path }}
+          SHA_PATH: ${{ steps.pack.outputs.sha_path }}
+          META_PATH: ${{ steps.pack.outputs.meta_path }}
+          MIRROR_BASE_URL: ${{ inputs.mirror_base_url }}
+        run: |
+          set -euo pipefail
+
+          # Ensure git tag exists when triggered via workflow_dispatch
+          if ! git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag "$RELEASE_TAG" "${GITHUB_SHA}"
+            git push origin "refs/tags/${RELEASE_TAG}"
+          fi
+
+          BODY="Independent EdgeDeck plugin release for \`${PLUGIN_ID}\` **v${VERSION}** (platform: \`${TARGET_PLATFORM}\`, channel: \`${CHANNEL}\`).
+
+          ${RELEASE_NOTES}
+
+          - Package: \`${ARCHIVE_NAME}\`
+          - Checksum: \`${PLUGIN_ID}-${VERSION}.sha256\`
+          - Metadata: \`meta.json\`"
+
+          ASSETS=("$ARCHIVE_PATH" "$SHA_PATH" "$META_PATH")
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber
+            gh release edit "$RELEASE_TAG" \
+              --title "Plugin: ${PLUGIN_ID} v${VERSION}" \
+              --notes "$BODY" \
+              --latest=false
+          else
+            EXTRA_FLAGS=(--latest=false)
+            if [ "$CHANNEL" != "stable" ]; then
+              EXTRA_FLAGS+=(--prerelease)
+            fi
+            gh release create "$RELEASE_TAG" "${ASSETS[@]}" \
+              --title "Plugin: ${PLUGIN_ID} v${VERSION}" \
+              --notes "$BODY" \
+              "${EXTRA_FLAGS[@]}"
+          fi
+
+          DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${ARCHIVE_NAME}"
+          MIRROR_URL=""
+          if [ -n "${MIRROR_BASE_URL:-}" ]; then
+            TRIMMED_BASE="${MIRROR_BASE_URL%/}"
+            MIRROR_URL="${TRIMMED_BASE}/${ARCHIVE_NAME}"
+          fi
+
+          {
+            echo "download_url=${DOWNLOAD_URL}"
+            echo "mirror_url=${MIRROR_URL}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Published GitHub Release ${RELEASE_TAG}: ${DOWNLOAD_URL}"
+
+      - name: Upload meta.json for serialized registry index update
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.artifact_name }}
+          path: dist-release/meta.json
+          retention-days: 1
+
+  update-registry-index:
+    name: Incrementally Update & Validate docs/registry/index.json
+    needs: [release-plugin]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: edgedeck-registry-index-update
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - name: Download plugin meta.json artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.release-plugin.outputs.artifact_name }}
+          path: dist-release
+
+      - name: Update docs/registry/index.json and push with rebase retry
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PLUGIN_ID: ${{ needs.release-plugin.outputs.plugin_id }}
+          VERSION: ${{ needs.release-plugin.outputs.version }}
+          DOWNLOAD_URL: ${{ needs.release-plugin.outputs.download_url }}
+          MIRROR_URL: ${{ needs.release-plugin.outputs.mirror_url }}
+          RELEASE_NOTES: ${{ needs.release-plugin.outputs.release_notes }}
+          CHANNEL: ${{ needs.release-plugin.outputs.channel }}
+          MIN_HOST_VERSION: ${{ needs.release-plugin.outputs.min_host_version }}
+          SIGNATURE: ${{ needs.release-plugin.outputs.signature }}
+          PUBLIC_KEY: ${{ needs.release-plugin.outputs.public_key }}
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          apply_index_update() {
+            mkdir -p docs/registry
+            CMD=(
+              python3 -B scripts/release-plugin-pack.py update-index
+              --index docs/registry/index.json
+              --meta dist-release/meta.json
+              --download-url "$DOWNLOAD_URL"
+              --channel "$CHANNEL"
+              --min-host-version "$MIN_HOST_VERSION"
+              --repository "https://github.com/${GITHUB_REPOSITORY}"
+              --is-official true
+              --registry-id io.edgedeck.official
+              --registry-name "EdgeDeck Official"
+            )
+            if [ -n "${MIRROR_URL:-}" ]; then
+              CMD+=(--mirror "$MIRROR_URL")
+            fi
+            if [ -n "${RELEASE_NOTES:-}" ]; then
+              CMD+=(--release-notes "$RELEASE_NOTES")
+            fi
+            if [ -n "${SIGNATURE:-}" ]; then
+              CMD+=(--signature "$SIGNATURE")
+            fi
+            if [ -n "${PUBLIC_KEY:-}" ]; then
+              CMD+=(--public-key "$PUBLIC_KEY")
+            fi
+
+            "${CMD[@]}"
+            python3 -B scripts/release-plugin-pack.py validate-index docs/registry/index.json
+          }
+
+          for attempt in 1 2 3; do
+            apply_index_update
+            if git diff --quiet -- docs/registry/index.json; then
+              echo "docs/registry/index.json is already up to date."
+              exit 0
+            fi
+
+            git add docs/registry/index.json
+            git commit -m "chore(registry): release ${PLUGIN_ID} v${VERSION}"
+
+            if git push origin "HEAD:${DEFAULT_BRANCH}"; then
+              echo "Updated and pushed docs/registry/index.json on attempt ${attempt}."
+              exit 0
+            fi
+
+            echo "Push race detected on attempt ${attempt}; resetting, rebasing, and retrying..."
+            git reset --hard HEAD~1
+            git pull --rebase origin "$DEFAULT_BRANCH"
+          done
+
+          echo "::error::Failed to push docs/registry/index.json after 3 attempts."
+          exit 1

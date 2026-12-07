@@ -183,25 +183,103 @@ internal struct EdgeLiveRunningDot: View {
 @MainActor
 internal final class EdgePinnedIconCache {
     static let shared = EdgePinnedIconCache()
-    private var fileIcons: [String: NSImage] = [:]
-    private var favicons: [String: NSImage] = [:]
+
+    /// 2x Retina target for 32–40pt icons (`80×80` RGBA = 25.6 KB instead of ~5.5 MB full `.icns` tree).
+    nonisolated static let targetPixelDimension: Int = 80
+    nonisolated static let fileIconCostLimitBytes: Int = 2 * 1024 * 1024
+    nonisolated static let faviconCostLimitBytes: Int = 768 * 1024
+
+    private let fileIcons = NSCache<NSString, NSImage>()
+    private let favicons = NSCache<NSString, NSImage>()
+    private let reclaimID = UUID()
+
+    init() {
+        fileIcons.name = "io.edgedeck.dock.fileicons"
+        fileIcons.countLimit = 72
+        fileIcons.totalCostLimit = Self.fileIconCostLimitBytes
+
+        favicons.name = "io.edgedeck.dock.favicons"
+        favicons.countLimit = 48
+        favicons.totalCostLimit = Self.faviconCostLimitBytes
+
+        EdgeMemoryRegistry.shared.registerReclaimHandler(id: reclaimID) { [weak self] in
+            self?.purge()
+        }
+    }
+
+    func purge() {
+        fileIcons.removeAllObjects()
+        favicons.removeAllObjects()
+    }
 
     func fileIcon(forPath path: String) -> NSImage {
-        if let cached = fileIcons[path] {
+        let key = path as NSString
+        if let cached = fileIcons.object(forKey: key) {
             return cached
         }
-        let icon = NSWorkspace.shared.icon(forFile: path)
-        icon.size = NSSize(width: 64, height: 64)
-        fileIcons[path] = icon
-        return icon
+        let rawIcon = NSWorkspace.shared.icon(forFile: path)
+        let (downsampled, cost) = Self.downsampleToSingleBitmap(
+            rawIcon,
+            pixelDimension: Self.targetPixelDimension,
+            pointSize: 40
+        )
+        fileIcons.setObject(downsampled, forKey: key, cost: cost)
+        return downsampled
     }
 
     func cachedFavicon(for urlString: String) -> NSImage? {
-        favicons[urlString]
+        favicons.object(forKey: urlString as NSString)
     }
 
     func storeFavicon(_ image: NSImage, for urlString: String) {
-        favicons[urlString] = image
+        let (downsampled, cost) = Self.downsampleToSingleBitmap(
+            image,
+            pixelDimension: 64,
+            pointSize: 32
+        )
+        favicons.setObject(downsampled, forKey: urlString as NSString, cost: cost)
+    }
+
+    private static func downsampleToSingleBitmap(
+        _ source: NSImage,
+        pixelDimension: Int,
+        pointSize: CGFloat
+    ) -> (NSImage, Int) {
+        let px = max(32, pixelDimension)
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: px,
+            pixelsHigh: px,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: px * 4,
+            bitsPerPixel: 32
+        ) else {
+            source.size = NSSize(width: pointSize, height: pointSize)
+            return (source, px * px * 4)
+        }
+        rep.size = NSSize(width: pointSize, height: pointSize)
+
+        NSGraphicsContext.saveGraphicsState()
+        if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.current = ctx
+            ctx.imageInterpolation = .high
+            source.draw(
+                in: NSRect(x: 0, y: 0, width: pointSize, height: pointSize),
+                from: .zero,
+                operation: .copy,
+                fraction: 1.0
+            )
+            ctx.flushGraphics()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        let slim = NSImage(size: NSSize(width: pointSize, height: pointSize))
+        slim.addRepresentation(rep)
+        return (slim, px * px * 4)
     }
 }
 
@@ -475,57 +553,299 @@ internal struct EdgePinnedItemBadgeIcon: View {
 
 // MARK: - SwiftUI Drop Payload Extraction Helper
 
+private final class EdgePinnedDropPayloadCollector: @unchecked Sendable {
+    private struct ProviderSlot {
+        var fileURL: URL?
+        var webURL: URL?
+        var urlName: String?
+        var html: String?
+        var plainText: String?
+    }
+
+    private let lock = NSLock()
+    private var slots: [ProviderSlot]
+    private var remaining: Int
+    private let completion: @Sendable ([URL], [String]) -> Void
+
+    init(
+        providerCount: Int,
+        expectedLoads: Int,
+        completion: @escaping @Sendable ([URL], [String]) -> Void
+    ) {
+        self.slots = Array(repeating: ProviderSlot(), count: providerCount)
+        self.remaining = expectedLoads
+        self.completion = completion
+    }
+
+    func recordFileURL(_ url: URL?, at index: Int) {
+        finishOne {
+            if let url, slots.indices.contains(index) {
+                slots[index].fileURL = url
+            }
+        }
+    }
+
+    func recordWebURL(_ url: URL?, at index: Int) {
+        finishOne {
+            if let url, slots.indices.contains(index) {
+                slots[index].webURL = url
+            }
+        }
+    }
+
+    func recordURLName(_ text: String?, at index: Int) {
+        finishOne {
+            if let text, !text.isEmpty, slots.indices.contains(index) {
+                slots[index].urlName = text
+            }
+        }
+    }
+
+    func recordHTML(_ html: String?, at index: Int) {
+        finishOne {
+            if let html, !html.isEmpty, slots.indices.contains(index) {
+                slots[index].html = html
+            }
+        }
+    }
+
+    func recordPlainText(_ text: String?, at index: Int) {
+        finishOne {
+            if let text, !text.isEmpty, slots.indices.contains(index) {
+                slots[index].plainText = text
+            }
+        }
+    }
+
+    private func finishOne(_ mutate: () -> Void) {
+        lock.lock()
+        mutate()
+        remaining -= 1
+        let isDone = remaining <= 0
+        let snapshot = isDone ? slots : []
+        lock.unlock()
+
+        if isDone {
+            let assembled = Self.assemble(from: snapshot)
+            completion(assembled.urls, assembled.strings)
+        }
+    }
+
+    private static func assemble(from slots: [ProviderSlot]) -> (urls: [URL], strings: [String]) {
+        var urls: [URL] = []
+        var seenURLKeys: Set<String> = []
+        var strings: [String] = []
+        var seenStrings: Set<String> = []
+
+        func appendURL(_ url: URL) {
+            let normalized = url.isFileURL
+                ? ((url as NSURL).filePathURL ?? url).standardizedFileURL
+                : url
+            let key = normalized.isFileURL ? normalized.path : normalized.absoluteString
+            if seenURLKeys.insert(key).inserted {
+                urls.append(normalized)
+            }
+        }
+
+        func appendString(_ raw: String) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            if seenStrings.insert(trimmed).inserted {
+                strings.append(trimmed)
+            }
+        }
+
+        func cleanedTitleCandidate(_ raw: String, excludingURLString urlString: String) -> String? {
+            let collapsed = raw
+                .components(separatedBy: .whitespacesAndNewlines)
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !collapsed.isEmpty, collapsed != urlString else { return nil }
+            let lower = collapsed.lowercased()
+            if lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("file://") {
+                return nil
+            }
+            return collapsed
+        }
+
+        for slot in slots {
+            if let fileURL = slot.fileURL {
+                appendURL(fileURL)
+            }
+
+            if let html = slot.html {
+                let extracted = EdgePasteboardDropExtractor.extractFromHTML(html)
+                for url in extracted.urls {
+                    appendURL(url)
+                }
+                for titled in extracted.titledStrings {
+                    appendString(titled)
+                }
+            }
+
+            if let webURL = slot.webURL {
+                appendURL(webURL)
+                let absolute = webURL.absoluteString
+                if let rawName = slot.urlName,
+                   let title = cleanedTitleCandidate(rawName, excludingURLString: absolute) {
+                    appendString("\(title)\n\(absolute)")
+                }
+                if let plainText = slot.plainText {
+                    let embedded = EdgePasteboardDropExtractor.extractEmbeddedWebURLs(from: plainText)
+                    if !embedded.isEmpty {
+                        appendString(plainText)
+                        for url in embedded {
+                            appendURL(url)
+                        }
+                    } else if let title = cleanedTitleCandidate(plainText, excludingURLString: absolute) {
+                        appendString("\(title)\n\(absolute)")
+                    }
+                }
+            } else if slot.fileURL == nil, let plainText = slot.plainText {
+                appendString(plainText)
+                for url in EdgePasteboardDropExtractor.extractEmbeddedWebURLs(from: plainText) {
+                    appendURL(url)
+                }
+            }
+        }
+
+        return (urls, strings)
+    }
+}
+
 internal enum EdgePinnedDropHelper {
+    static let supportedDropTypes: [UTType] = [
+        .fileURL,
+        .url,
+        .utf8PlainText,
+        .plainText,
+        .html,
+    ]
+
+    private static let publicURLNameTypeIdentifier = "public.url-name"
+
     static func handleDrop(
         providers: [NSItemProvider],
         onDropPayload: @escaping @MainActor @Sendable ([URL], [String]) -> Bool
     ) -> Bool {
-        guard !providers.isEmpty else { return false }
-        var matchedAny = false
+        extractPayload(providers: providers) { urls, strings in
+            guard !urls.isEmpty || !strings.isEmpty else { return }
+            _ = onDropPayload(urls, strings)
+        }
+    }
 
-        for provider in providers {
+    static func extractPayload(
+        providers: [NSItemProvider],
+        completion: @escaping @MainActor @Sendable ([URL], [String]) -> Void
+    ) -> Bool {
+        guard !providers.isEmpty else { return false }
+
+        enum LoadKind {
+            case fileURL
+            case webURL
+            case urlName
+            case html
+            case plainText(String)
+        }
+
+        var scheduledLoads: [(providerIndex: Int, provider: NSItemProvider, kind: LoadKind)] = []
+
+        for (index, provider) in providers.enumerated() {
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-                matchedAny = true
-                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                    guard let extractedURL = extractDroppedURL(from: item, preferFilePath: true) else {
-                        return
-                    }
-                    Task { @MainActor in
-                        _ = onDropPayload([extractedURL], [])
-                    }
+                scheduledLoads.append((index, provider, .fileURL))
+                continue
+            }
+
+            let hasURL = provider.hasItemConformingToTypeIdentifier(UTType.url.identifier)
+            let hasHTML = provider.hasItemConformingToTypeIdentifier(UTType.html.identifier)
+            let hasUTF8Text = provider.hasItemConformingToTypeIdentifier(UTType.utf8PlainText.identifier)
+            let hasPlainText = provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier)
+            let hasURLName = provider.hasItemConformingToTypeIdentifier(publicURLNameTypeIdentifier)
+
+            if hasURL {
+                scheduledLoads.append((index, provider, .webURL))
+            }
+            if hasURLName && (hasURL || hasHTML) {
+                scheduledLoads.append((index, provider, .urlName))
+            }
+            if hasHTML {
+                scheduledLoads.append((index, provider, .html))
+            }
+            if hasUTF8Text {
+                scheduledLoads.append((index, provider, .plainText(UTType.utf8PlainText.identifier)))
+            } else if hasPlainText {
+                scheduledLoads.append((index, provider, .plainText(UTType.plainText.identifier)))
+            }
+        }
+
+        guard !scheduledLoads.isEmpty else { return false }
+
+        let collector = EdgePinnedDropPayloadCollector(
+            providerCount: providers.count,
+            expectedLoads: scheduledLoads.count
+        ) { urls, strings in
+            Task { @MainActor in
+                completion(urls, strings)
+            }
+        }
+
+        for task in scheduledLoads {
+            let idx = task.providerIndex
+            switch task.kind {
+            case .fileURL:
+                task.provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                    collector.recordFileURL(extractDroppedURL(from: item, preferFilePath: true), at: idx)
                 }
-            } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-                matchedAny = true
-                provider.loadItem(forTypeIdentifier: UTType.url.identifier, options: nil) { item, _ in
-                    guard let extractedURL = extractDroppedURL(from: item, preferFilePath: false) else {
-                        return
-                    }
-                    Task { @MainActor in
-                        _ = onDropPayload([extractedURL], [])
-                    }
+            case .webURL:
+                task.provider.loadItem(forTypeIdentifier: UTType.url.identifier, options: nil) { item, _ in
+                    collector.recordWebURL(extractDroppedURL(from: item, preferFilePath: false), at: idx)
                 }
-            } else if provider.hasItemConformingToTypeIdentifier(UTType.utf8PlainText.identifier)
-                || provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
-                matchedAny = true
-                let typeID = provider.hasItemConformingToTypeIdentifier(UTType.utf8PlainText.identifier)
-                    ? UTType.utf8PlainText.identifier
-                    : UTType.plainText.identifier
-                provider.loadItem(forTypeIdentifier: typeID, options: nil) { item, _ in
-                    let text: String? = {
-                        if let str = item as? String { return str }
-                        if let data = item as? Data { return String(data: data, encoding: .utf8) }
-                        return nil
-                    }()
-                    guard let text else { return }
-                    let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !cleaned.isEmpty else { return }
-                    Task { @MainActor in
-                        _ = onDropPayload([], [cleaned])
-                    }
+            case .urlName:
+                task.provider.loadItem(forTypeIdentifier: publicURLNameTypeIdentifier, options: nil) { item, _ in
+                    collector.recordURLName(extractDroppedString(from: item), at: idx)
+                }
+            case .html:
+                task.provider.loadItem(forTypeIdentifier: UTType.html.identifier, options: nil) { item, _ in
+                    collector.recordHTML(extractDroppedString(from: item), at: idx)
+                }
+            case let .plainText(typeID):
+                task.provider.loadItem(forTypeIdentifier: typeID, options: nil) { item, _ in
+                    collector.recordPlainText(extractDroppedString(from: item), at: idx)
                 }
             }
         }
-        return matchedAny
+
+        return true
+    }
+
+    static func extractDroppedString(from item: NSSecureCoding?) -> String? {
+        let raw: String? = {
+            if let str = item as? String {
+                return str
+            }
+            if let attributed = item as? NSAttributedString {
+                return attributed.string
+            }
+            if let data = item as? Data {
+                if let utf8 = String(data: data, encoding: .utf8) {
+                    return utf8
+                }
+                if let utf16 = String(data: data, encoding: .utf16) {
+                    return utf16
+                }
+            }
+            if let url = item as? URL {
+                return url.absoluteString
+            }
+            if let nsurl = item as? NSURL {
+                return nsurl.absoluteString
+            }
+            return nil
+        }()
+        let cleaned = raw?
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\0")))
+        return (cleaned?.isEmpty == false) ? cleaned : nil
     }
 
     static func extractDroppedURL(from item: NSSecureCoding?, preferFilePath: Bool) -> URL? {
@@ -535,7 +855,8 @@ internal enum EdgePinnedDropHelper {
         } else if let nsurl = item as? NSURL {
             resolved = nsurl as URL
         } else if let data = item as? Data {
-            if let direct = URL(dataRepresentation: data, relativeTo: nil) {
+            if let direct = URL(dataRepresentation: data, relativeTo: nil),
+               let scheme = direct.scheme, !scheme.isEmpty {
                 resolved = direct
             } else if let utf8 = String(data: data, encoding: .utf8)?
                 .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\0"))),

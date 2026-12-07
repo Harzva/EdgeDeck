@@ -86,6 +86,7 @@ public struct EdgeCLIResult: Equatable, Sendable {
 public enum EdgeAgentBridge {
     public static let extensionSchemaFilename = "extension-manifest.v2.schema.json"
     public static let skinSchemaFilename = "skin.v1.schema.json"
+    public static let registrySchemaFilename = "edgedeck-registry.v1.schema.json"
     public static let agentGuideFilename = "AGENT-GUIDE.md"
 
     @discardableResult
@@ -98,6 +99,7 @@ public enum EdgeAgentBridge {
         let files: [(String, String)] = [
             (extensionSchemaFilename, extensionManifestV2SchemaJSON),
             (skinSchemaFilename, skinV1SchemaJSON),
+            (registrySchemaFilename, registryV1SchemaJSON),
             (agentGuideFilename, agentGuideMarkdown),
         ]
         var written: [URL] = []
@@ -223,6 +225,70 @@ public enum EdgeAgentBridge {
             "bulgeIntensity": { "type": "number", "minimum": 0.0, "maximum": 1.5 },
             "bulgeSpread": { "type": "number", "minimum": 0.5, "maximum": 1.5 },
             "glowOpacity": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+          }
+        }
+      }
+    }
+    """
+
+    public static let registryV1SchemaJSON: String = """
+    {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://edgedeck.local/schemas/edgedeck-registry.v1.schema.json",
+      "title": "EdgeDeck Registry Feed Protocol v1",
+      "type": "object",
+      "required": ["items"],
+      "properties": {
+        "protocolVersion": { "type": "integer", "const": 1 },
+        "registryId": { "type": "string" },
+        "name": { "type": "string" },
+        "generatedAt": { "type": "string", "format": "date-time" },
+        "publicKey": { "type": "string", "pattern": "^(ed25519:)?[A-Za-z0-9+/=]+$" },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "name", "version"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$" },
+              "name": { "type": "string" },
+              "subtitle": { "type": "string" },
+              "version": { "type": "string" },
+              "author": { "type": "string" },
+              "icon": { "type": "string" },
+              "category": { "type": "string" },
+              "tags": { "type": "array", "items": { "type": "string" } },
+              "downloadURL": { "type": "string", "pattern": "^https://" },
+              "mirrors": { "type": "array", "items": { "type": "string", "pattern": "^https://" } },
+              "sha256": { "type": "string" },
+              "treeSha256": { "type": "string" },
+              "sizeBytes": { "type": "integer", "minimum": 0 },
+              "signature": { "type": "string" },
+              "minHostVersion": { "type": "string" },
+              "channel": { "type": "string", "default": "stable" },
+              "homepage": { "type": "string", "pattern": "^https://" },
+              "repository": { "type": "string", "pattern": "^https://" },
+              "license": { "type": "string" },
+              "platforms": { "type": "array", "items": { "type": "string" } },
+              "artifacts": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "required": ["url", "sha256"],
+                  "properties": {
+                    "url": { "type": "string", "pattern": "^https://" },
+                    "mirrors": { "type": "array", "items": { "type": "string", "pattern": "^https://" } },
+                    "format": { "type": "string", "default": "zip" },
+                    "sizeBytes": { "type": "integer", "minimum": 0 },
+                    "sha256": { "type": "string" },
+                    "treeSha256": { "type": "string" },
+                    "signature": { "type": "string" }
+                  }
+                }
+              },
+              "changelog": { "type": "string" },
+              "updatedAt": { "type": "string" }
+            }
           }
         }
       }

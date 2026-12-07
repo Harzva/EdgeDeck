@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -70,8 +71,16 @@ public enum EdgeMarketplaceError: Error, Equatable, LocalizedError, Sendable {
     case archiveTooLarge(UInt64)
     case archiveTooManyFiles(Int)
     case manifestMissingOrInvalid(String)
+    case checksumMismatch(expected: String, actual: String)
     case templateNotFound(String)
     case io(String)
+    case unsupportedProtocolVersion(Int)
+    case treeChecksumMismatch(expected: String, actual: String)
+    case signatureVerificationFailed(String)
+    case incompatibleHostVersion(required: String, current: String)
+    case unsupportedPlatform(String)
+    case atomicSwapFailed(String)
+    case downloadFailed(String)
 
     public var errorDescription: String? {
         switch self {
@@ -95,11 +104,171 @@ public enum EdgeMarketplaceError: Error, Equatable, LocalizedError, Sendable {
             return "Archive exceeds 128-file limit (\(count) files)"
         case let .manifestMissingOrInvalid(message):
             return "Extension archive manifest invalid: \(message)"
+        case let .checksumMismatch(expected, actual):
+            return "Extension archive SHA-256 checksum mismatch (expected \(expected.prefix(12))..., got \(actual.prefix(12))...)"
         case let .templateNotFound(name):
             return "Bundled template not found: \(name)"
         case let .io(message):
             return message
+        case let .unsupportedProtocolVersion(version):
+            return "Unsupported registry protocol version: v\(version) (supported: v1)"
+        case let .treeChecksumMismatch(expected, actual):
+            return "Extension tree SHA-256 checksum mismatch (expected \(expected.prefix(12))..., got \(actual.prefix(12))...)"
+        case let .signatureVerificationFailed(message):
+            return "Extension Ed25519 signature verification failed: \(message)"
+        case let .incompatibleHostVersion(required, current):
+            return "Extension requires EdgeDeck >= \(required) (current host: \(current))"
+        case let .unsupportedPlatform(platform):
+            return "Extension has no compatible artifact for platform: \(platform)"
+        case let .atomicSwapFailed(message):
+            return "Atomic extension upgrade failed: \(message)"
+        case let .downloadFailed(message):
+            return "Failed to download extension archive: \(message)"
         }
+    }
+}
+
+public struct EdgeMarketplaceHighlight: Codable, Equatable, Sendable {
+    public let title: String
+    public let detail: String
+
+    public init(title: String, detail: String) {
+        self.title = title
+        self.detail = detail
+    }
+}
+
+public struct EdgeMarketplaceShowcase: Codable, Equatable, Sendable {
+    public let badge: String
+    public let headline: String
+    public let story: String
+    public let highlights: [EdgeMarketplaceHighlight]
+    public let gradientHexes: [UInt32]
+    public let previewSide: String
+
+    public init(
+        badge: String,
+        headline: String,
+        story: String,
+        highlights: [EdgeMarketplaceHighlight],
+        gradientHexes: [UInt32] = [0x2D4BFF, 0x6942F5, 0x9B4DFF],
+        previewSide: String = "left"
+    ) {
+        self.badge = badge
+        self.headline = headline
+        self.story = story
+        self.highlights = highlights
+        self.gradientHexes = gradientHexes
+        self.previewSide = previewSide
+    }
+}
+
+public struct EdgeRegistryArtifact: Codable, Equatable, Sendable {
+    public let url: String
+    public let mirrors: [String]
+    public let format: String
+    public let sizeBytes: UInt64?
+    public let sha256: String
+    public let treeSha256: String?
+    public let signature: String?
+
+    public init(
+        url: String,
+        mirrors: [String] = [],
+        format: String = "zip",
+        sizeBytes: UInt64? = nil,
+        sha256: String,
+        treeSha256: String? = nil,
+        signature: String? = nil
+    ) {
+        self.url = url
+        self.mirrors = mirrors
+        self.format = format
+        self.sizeBytes = sizeBytes
+        self.sha256 = sha256
+        self.treeSha256 = treeSha256
+        self.signature = signature
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case url, mirrors, format
+        case sizeBytes, size_bytes
+        case sha256
+        case treeSha256, tree_sha256
+        case signature
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawURL = try container.decode(String.self, forKey: .url)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parsed = URL(string: rawURL),
+              parsed.scheme?.lowercased() == "https",
+              let host = parsed.host,
+              !host.isEmpty else {
+            throw EdgeMarketplaceError.insecureFeedURL(rawURL)
+        }
+        self.url = rawURL
+
+        let rawMirrors = try container.decodeIfPresent([String].self, forKey: .mirrors) ?? []
+        var validatedMirrors: [String] = []
+        validatedMirrors.reserveCapacity(rawMirrors.count)
+        for rawMirror in rawMirrors {
+            let trimmed = rawMirror.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let parsedMirror = URL(string: trimmed),
+                  parsedMirror.scheme?.lowercased() == "https",
+                  let mirrorHost = parsedMirror.host,
+                  !mirrorHost.isEmpty else {
+                throw EdgeMarketplaceError.insecureFeedURL(rawMirror)
+            }
+            validatedMirrors.append(trimmed)
+        }
+        self.mirrors = validatedMirrors
+
+        self.format = try container.decodeIfPresent(String.self, forKey: .format) ?? "zip"
+        self.sizeBytes = try container.decodeIfPresent(UInt64.self, forKey: .sizeBytes)
+            ?? container.decodeIfPresent(UInt64.self, forKey: .size_bytes)
+        self.sha256 = try container.decode(String.self, forKey: .sha256)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        self.treeSha256 = try container.decodeIfPresent(String.self, forKey: .treeSha256)
+            ?? container.decodeIfPresent(String.self, forKey: .tree_sha256)
+        self.signature = try container.decodeIfPresent(String.self, forKey: .signature)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(url, forKey: .url)
+        if !mirrors.isEmpty { try container.encode(mirrors, forKey: .mirrors) }
+        if format != "zip" { try container.encode(format, forKey: .format) }
+        try container.encodeIfPresent(sizeBytes, forKey: .sizeBytes)
+        try container.encode(sha256, forKey: .sha256)
+        try container.encodeIfPresent(treeSha256, forKey: .treeSha256)
+        try container.encodeIfPresent(signature, forKey: .signature)
+    }
+}
+
+public struct EdgeRegistryFeed: Codable, Equatable, Sendable {
+    public let protocolVersion: Int
+    public let registryId: String?
+    public let name: String?
+    public let generatedAt: String?
+    public let publicKey: String?
+    public let items: [EdgeMarketplaceItem]
+
+    public init(
+        protocolVersion: Int = 1,
+        registryId: String? = nil,
+        name: String? = nil,
+        generatedAt: String? = nil,
+        publicKey: String? = nil,
+        items: [EdgeMarketplaceItem]
+    ) {
+        self.protocolVersion = protocolVersion
+        self.registryId = registryId
+        self.name = name
+        self.generatedAt = generatedAt
+        self.publicKey = publicKey
+        self.items = items
     }
 }
 
@@ -116,6 +285,23 @@ public struct EdgeMarketplaceItem: Codable, Equatable, Identifiable, Sendable {
     public let bundledTemplateName: String?
     public let sha256: String?
     public let isOfficial: Bool
+    public let isRecommendedDefault: Bool
+    public let showcase: EdgeMarketplaceShowcase?
+    public let changelog: String?
+    public let updatedAt: String?
+    public let minHostVersion: String?
+    public let channel: String
+    public let homepage: String?
+    public let repository: String?
+    public let license: String?
+    public let mirrors: [String]
+    public let treeSha256: String?
+    public let sizeBytes: UInt64?
+    public let signature: String?
+    public let platforms: [String]
+    public let artifacts: [String: EdgeRegistryArtifact]
+
+    public var releaseNotes: String? { changelog }
 
     public init(
         id: String,
@@ -129,7 +315,22 @@ public struct EdgeMarketplaceItem: Codable, Equatable, Identifiable, Sendable {
         downloadURL: String? = nil,
         bundledTemplateName: String? = nil,
         sha256: String? = nil,
-        isOfficial: Bool = false
+        isOfficial: Bool = false,
+        isRecommendedDefault: Bool = false,
+        showcase: EdgeMarketplaceShowcase? = nil,
+        changelog: String? = nil,
+        updatedAt: String? = nil,
+        minHostVersion: String? = nil,
+        channel: String = "stable",
+        homepage: String? = nil,
+        repository: String? = nil,
+        license: String? = nil,
+        mirrors: [String] = [],
+        treeSha256: String? = nil,
+        sizeBytes: UInt64? = nil,
+        signature: String? = nil,
+        platforms: [String] = [],
+        artifacts: [String: EdgeRegistryArtifact] = [:]
     ) {
         self.id = id
         self.name = name
@@ -143,6 +344,53 @@ public struct EdgeMarketplaceItem: Codable, Equatable, Identifiable, Sendable {
         self.bundledTemplateName = bundledTemplateName
         self.sha256 = sha256
         self.isOfficial = isOfficial
+        self.isRecommendedDefault = isRecommendedDefault
+        self.showcase = showcase
+        self.changelog = changelog
+        self.updatedAt = updatedAt
+        self.minHostVersion = minHostVersion
+        self.channel = channel
+        self.homepage = homepage
+        self.repository = repository
+        self.license = license
+        self.mirrors = mirrors
+        self.treeSha256 = treeSha256
+        self.sizeBytes = sizeBytes
+        self.signature = signature
+        self.platforms = platforms
+        self.artifacts = artifacts
+    }
+
+    public func withOfficialFlag(_ isOfficial: Bool) -> EdgeMarketplaceItem {
+        EdgeMarketplaceItem(
+            id: id,
+            name: name,
+            subtitle: subtitle,
+            version: version,
+            author: author,
+            icon: icon,
+            category: category,
+            tags: tags,
+            downloadURL: downloadURL,
+            bundledTemplateName: bundledTemplateName,
+            sha256: sha256,
+            isOfficial: isOfficial,
+            isRecommendedDefault: isRecommendedDefault,
+            showcase: showcase,
+            changelog: changelog,
+            updatedAt: updatedAt,
+            minHostVersion: minHostVersion,
+            channel: channel,
+            homepage: homepage,
+            repository: repository,
+            license: license,
+            mirrors: mirrors,
+            treeSha256: treeSha256,
+            sizeBytes: sizeBytes,
+            signature: signature,
+            platforms: platforms,
+            artifacts: artifacts
+        )
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -150,6 +398,16 @@ public struct EdgeMarketplaceItem: Codable, Equatable, Identifiable, Sendable {
         case downloadURL, download_url
         case bundledTemplateName, bundled_template_name
         case sha256, isOfficial, is_official
+        case isRecommendedDefault, is_recommended_default
+        case showcase
+        case changelog, releaseNotes, release_notes
+        case updatedAt, updated_at
+        case minHostVersion, min_host_version
+        case channel, homepage, repository, license
+        case mirrors
+        case treeSha256, tree_sha256
+        case sizeBytes, size_bytes
+        case signature, platforms, artifacts
     }
 
     public init(from decoder: Decoder) throws {
@@ -171,10 +429,14 @@ public struct EdgeMarketplaceItem: Codable, Equatable, Identifiable, Sendable {
         let rawDownload = try container.decodeIfPresent(String.self, forKey: .downloadURL)
             ?? container.decodeIfPresent(String.self, forKey: .download_url)
         if let rawDownload, !rawDownload.isEmpty {
-            guard let parsed = URL(string: rawDownload), parsed.scheme?.lowercased() == "https" else {
+            let trimmedDownload = rawDownload.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let parsed = URL(string: trimmedDownload),
+                  parsed.scheme?.lowercased() == "https",
+                  let host = parsed.host,
+                  !host.isEmpty else {
                 throw EdgeMarketplaceError.insecureFeedURL(rawDownload)
             }
-            self.downloadURL = rawDownload
+            self.downloadURL = trimmedDownload
         } else {
             self.downloadURL = nil
         }
@@ -184,6 +446,73 @@ public struct EdgeMarketplaceItem: Codable, Equatable, Identifiable, Sendable {
         self.isOfficial = try container.decodeIfPresent(Bool.self, forKey: .isOfficial)
             ?? container.decodeIfPresent(Bool.self, forKey: .is_official)
             ?? false
+        self.isRecommendedDefault = try container.decodeIfPresent(Bool.self, forKey: .isRecommendedDefault)
+            ?? container.decodeIfPresent(Bool.self, forKey: .is_recommended_default)
+            ?? false
+        self.showcase = try container.decodeIfPresent(EdgeMarketplaceShowcase.self, forKey: .showcase)
+        self.changelog = try container.decodeIfPresent(String.self, forKey: .changelog)
+            ?? container.decodeIfPresent(String.self, forKey: .releaseNotes)
+            ?? container.decodeIfPresent(String.self, forKey: .release_notes)
+        self.updatedAt = try container.decodeIfPresent(String.self, forKey: .updatedAt)
+            ?? container.decodeIfPresent(String.self, forKey: .updated_at)
+        self.minHostVersion = try container.decodeIfPresent(String.self, forKey: .minHostVersion)
+            ?? container.decodeIfPresent(String.self, forKey: .min_host_version)
+        let rawChannel = (try container.decodeIfPresent(String.self, forKey: .channel) ?? "stable")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        self.channel = rawChannel.isEmpty ? "stable" : rawChannel
+
+        let rawHomepage = try container.decodeIfPresent(String.self, forKey: .homepage)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let rawHomepage, !rawHomepage.isEmpty {
+            guard let parsed = URL(string: rawHomepage),
+                  parsed.scheme?.lowercased() == "https",
+                  let host = parsed.host,
+                  !host.isEmpty else {
+                throw EdgeMarketplaceError.insecureFeedURL(rawHomepage)
+            }
+            self.homepage = rawHomepage
+        } else {
+            self.homepage = nil
+        }
+
+        let rawRepository = try container.decodeIfPresent(String.self, forKey: .repository)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let rawRepository, !rawRepository.isEmpty {
+            guard let parsed = URL(string: rawRepository),
+                  parsed.scheme?.lowercased() == "https",
+                  let host = parsed.host,
+                  !host.isEmpty else {
+                throw EdgeMarketplaceError.insecureFeedURL(rawRepository)
+            }
+            self.repository = rawRepository
+        } else {
+            self.repository = nil
+        }
+
+        self.license = try container.decodeIfPresent(String.self, forKey: .license)
+
+        let rawMirrors = try container.decodeIfPresent([String].self, forKey: .mirrors) ?? []
+        var validatedMirrors: [String] = []
+        validatedMirrors.reserveCapacity(rawMirrors.count)
+        for rawMirror in rawMirrors {
+            let trimmed = rawMirror.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let parsed = URL(string: trimmed),
+                  parsed.scheme?.lowercased() == "https",
+                  let host = parsed.host,
+                  !host.isEmpty else {
+                throw EdgeMarketplaceError.insecureFeedURL(rawMirror)
+            }
+            validatedMirrors.append(trimmed)
+        }
+        self.mirrors = validatedMirrors
+
+        self.treeSha256 = try container.decodeIfPresent(String.self, forKey: .treeSha256)
+            ?? container.decodeIfPresent(String.self, forKey: .tree_sha256)
+        self.sizeBytes = try container.decodeIfPresent(UInt64.self, forKey: .sizeBytes)
+            ?? container.decodeIfPresent(UInt64.self, forKey: .size_bytes)
+        self.signature = try container.decodeIfPresent(String.self, forKey: .signature)
+        self.platforms = try container.decodeIfPresent([String].self, forKey: .platforms) ?? []
+        self.artifacts = try container.decodeIfPresent([String: EdgeRegistryArtifact].self, forKey: .artifacts) ?? [:]
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -200,7 +529,31 @@ public struct EdgeMarketplaceItem: Codable, Equatable, Identifiable, Sendable {
         try container.encodeIfPresent(bundledTemplateName, forKey: .bundledTemplateName)
         try container.encodeIfPresent(sha256, forKey: .sha256)
         try container.encode(isOfficial, forKey: .isOfficial)
+        if isRecommendedDefault {
+            try container.encode(isRecommendedDefault, forKey: .isRecommendedDefault)
+        }
+        try container.encodeIfPresent(showcase, forKey: .showcase)
+        try container.encodeIfPresent(changelog, forKey: .changelog)
+        try container.encodeIfPresent(updatedAt, forKey: .updatedAt)
+        try container.encodeIfPresent(minHostVersion, forKey: .minHostVersion)
+        if channel != "stable" {
+            try container.encode(channel, forKey: .channel)
+        }
+        try container.encodeIfPresent(homepage, forKey: .homepage)
+        try container.encodeIfPresent(repository, forKey: .repository)
+        try container.encodeIfPresent(license, forKey: .license)
+        if !mirrors.isEmpty { try container.encode(mirrors, forKey: .mirrors) }
+        try container.encodeIfPresent(treeSha256, forKey: .treeSha256)
+        try container.encodeIfPresent(sizeBytes, forKey: .sizeBytes)
+        try container.encodeIfPresent(signature, forKey: .signature)
+        if !platforms.isEmpty { try container.encode(platforms, forKey: .platforms) }
+        if !artifacts.isEmpty { try container.encode(artifacts, forKey: .artifacts) }
     }
+}
+
+public enum EdgeMarketplaceFeedFetchResult: Equatable, Sendable {
+    case notModified(etag: String?)
+    case updated(items: [EdgeMarketplaceItem], etag: String?)
 }
 
 public struct EdgeArchivePreflightReport: Equatable, Sendable {
@@ -218,6 +571,8 @@ public struct EdgeArchivePreflightReport: Equatable, Sendable {
 /// Built-in curated plugin marketplace, manual HTTPS-only remote index loader,
 /// clean `/usr/bin/ditto` exporter, and hardened Zip-Slip/Symlink-safe archive importer.
 public enum EdgeMarketplaceCatalog {
+    public static let officialFeedURLString = "https://github.com/Harzva/EdgeDeck/releases/download/market-latest/market-index.json"
+    public static let officialFeedFallbackURLString = "https://raw.githubusercontent.com/Harzva/EdgeDeck/main/market-index.json"
     public static let maxFeedBytes: Int = 524_288            // 512 KB
     public static let feedTimeoutSeconds: TimeInterval = 10  // 10 s
     public static let maxArchiveBytes: UInt64 = 10_485_760   // 10 MB
@@ -261,15 +616,15 @@ public enum EdgeMarketplaceCatalog {
             isOfficial: true
         ),
         EdgeMarketplaceItem(
-            id: "multi-home-accounts",
-            name: "多 Home 账号管理",
-            subtitle: "扫描默认与隔离 Home 多账号，多账号缩进展示 CLI / APP（Google 三按钮）",
+            id: "botstudio-bridge",
+            name: "Bot Studio 连接器",
+            subtitle: "只读发现本机 Bot Studio 桌面智能体，一键唤起对话或固定到左侧栏（零 TCC）",
             version: "1.0.0",
             author: "EdgeDeck Official",
-            icon: "person.2.badge.key.fill",
-            category: "ai",
-            tags: ["多账号", "Multi-Home", "CLI", "APP", "零TCC"],
-            bundledTemplateName: "multi-home-accounts",
+            icon: "sparkles.rectangle.stack",
+            category: "connector",
+            tags: ["Bot Studio", "Bot", "连接器", "零TCC"],
+            bundledTemplateName: "botstudio-bridge",
             isOfficial: true
         ),
         EdgeMarketplaceItem(
@@ -393,6 +748,18 @@ public enum EdgeMarketplaceCatalog {
             isOfficial: true
         ),
         EdgeMarketplaceItem(
+            id: "context-press",
+            name: "ContextPress 选题工坊",
+            subtitle: "从本地 AI 工程会话提炼脱敏 StoryPack、公众号与小红书草稿",
+            version: "1.0.0",
+            author: "EdgeDeck Official",
+            icon: "doc.text.magnifyingglass",
+            category: "workspace",
+            tags: ["选题工坊", "StoryPack", "公众号", "小红书", "AI会话", "脱敏"],
+            bundledTemplateName: "context-press",
+            isOfficial: true
+        ),
+        EdgeMarketplaceItem(
             id: "hello-widget",
             name: "Hello Widget",
             subtitle: "40 行免编译 EdgeDeck 扩展起点，可随时让 AI 续写",
@@ -406,17 +773,13 @@ public enum EdgeMarketplaceCatalog {
         ),
     ]
 
-    private struct FeedEnvelope: Decodable {
-        let items: [EdgeMarketplaceItem]?
-        let plugins: [EdgeMarketplaceItem]?
-    }
-
-    /// Manually fetches a remote `https://`-only JSON marketplace index (`<= 512 KB`, 10s timeout).
-    /// Never called automatically in the background.
-    public static func fetchRemoteIndex(
+    /// Fetches a remote `https://`-only JSON marketplace index (`<= 512 KB`, 10s timeout) with
+    /// optional HTTP `If-None-Match` ETag revalidation (returning `.notModified` on HTTP 304).
+    public static func fetchRemoteIndexConditional(
         from url: URL,
+        ifNoneMatch: String? = nil,
         session: URLSession? = nil
-    ) async throws -> [EdgeMarketplaceItem] {
+    ) async throws -> EdgeMarketplaceFeedFetchResult {
         guard url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty else {
             throw EdgeMarketplaceError.insecureFeedURL(url.absoluteString)
         }
@@ -439,6 +802,10 @@ public enum EdgeMarketplaceCatalog {
 
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: feedTimeoutSeconds)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let trimmedETag = ifNoneMatch?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmedETag, !trimmedETag.isEmpty {
+            request.setValue(trimmedETag, forHTTPHeaderField: "If-None-Match")
+        }
 
         let data: Data
         let response: URLResponse
@@ -448,7 +815,16 @@ public enum EdgeMarketplaceCatalog {
             throw EdgeMarketplaceError.feedFetchFailed(error.localizedDescription)
         }
 
+        var responseETag: String?
         if let httpResponse = response as? HTTPURLResponse {
+            responseETag = httpResponse.value(forHTTPHeaderField: "ETag")?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if responseETag?.isEmpty == true {
+                responseETag = nil
+            }
+            if httpResponse.statusCode == 304 {
+                return .notModified(etag: responseETag ?? trimmedETag)
+            }
             guard (200...299).contains(httpResponse.statusCode) else {
                 throw EdgeMarketplaceError.feedFetchFailed("HTTP \(httpResponse.statusCode)")
             }
@@ -459,27 +835,113 @@ public enum EdgeMarketplaceCatalog {
         guard data.count <= maxFeedBytes else {
             throw EdgeMarketplaceError.feedResponseTooLarge(data.count)
         }
-        return try decodeFeedJSON(data)
+        let items = try decodeFeedJSON(data)
+        return .updated(items: items, etag: responseETag)
     }
 
-    public static func decodeFeedJSON(_ data: Data) throws -> [EdgeMarketplaceItem] {
+    /// Fetches a remote `https://`-only JSON marketplace index (`<= 512 KB`, 10s timeout).
+    public static func fetchRemoteIndex(
+        from url: URL,
+        session: URLSession? = nil
+    ) async throws -> [EdgeMarketplaceItem] {
+        switch try await fetchRemoteIndexConditional(from: url, ifNoneMatch: nil, session: session) {
+        case let .updated(items, _):
+            return items
+        case .notModified:
+            throw EdgeMarketplaceError.feedFetchFailed("HTTP 304")
+        }
+    }
+
+    /// Computes lowercase hex SHA-256 of in-memory data using CryptoKit.
+    public static func sha256Hex(of data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Computes lowercase hex SHA-256 of a file on disk using streaming CryptoKit hashing.
+    public static func sha256Hex(of fileURL: URL) throws -> String {
+        let resolvedURL = fileURL.standardizedFileURL
+        let handle: FileHandle
+        do {
+            handle = try FileHandle(forReadingFrom: resolvedURL)
+        } catch {
+            throw EdgeMarketplaceError.invalidArchive("cannot read archive for SHA-256: \(error.localizedDescription)")
+        }
+        defer { try? handle.close() }
+
+        var hasher = SHA256()
+        while true {
+            let chunk: Data
+            do {
+                chunk = try handle.read(upToCount: 65_536) ?? Data()
+            } catch {
+                throw EdgeMarketplaceError.invalidArchive("cannot read archive for SHA-256: \(error.localizedDescription)")
+            }
+            if chunk.isEmpty { break }
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Verifies a downloaded extension archive's SHA-256 digest (case-insensitive hex).
+    /// Throws `EdgeMarketplaceError.checksumMismatch` on mismatch.
+    public static func verifyArchiveSHA256(_ archiveURL: URL, expected: String) throws {
+        var normalizedExpected = expected
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        if normalizedExpected.hasPrefix("sha256:") {
+            normalizedExpected = String(normalizedExpected.dropFirst("sha256:".count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let actual = try sha256Hex(of: archiveURL)
+        guard !normalizedExpected.isEmpty, actual == normalizedExpected else {
+            throw EdgeMarketplaceError.checksumMismatch(expected: normalizedExpected, actual: actual)
+        }
+    }
+
+    private struct RegistryFeedEnvelope: Decodable {
+        let protocolVersion: Int?
+        let schemaVersion: Int?
+        let registryId: String?
+        let name: String?
+        let generatedAt: String?
+        let publicKey: String?
+        let items: [EdgeMarketplaceItem]?
+        let plugins: [EdgeMarketplaceItem]?
+    }
+
+    public static func decodeRegistryFeedJSON(_ data: Data) throws -> EdgeRegistryFeed {
         guard data.count <= maxFeedBytes else {
             throw EdgeMarketplaceError.feedResponseTooLarge(data.count)
         }
         let decoder = JSONDecoder()
         if let direct = try? decoder.decode([EdgeMarketplaceItem].self, from: data) {
-            return direct
+            return EdgeRegistryFeed(protocolVersion: 1, items: direct)
         }
         do {
-            let envelope = try decoder.decode(FeedEnvelope.self, from: data)
-            if let items = envelope.items { return items }
-            if let plugins = envelope.plugins { return plugins }
-            throw EdgeMarketplaceError.invalidFeedFormat("missing 'items' array")
+            let envelope = try decoder.decode(RegistryFeedEnvelope.self, from: data)
+            if let proto = envelope.protocolVersion, proto > 1 || proto < 1 {
+                throw EdgeMarketplaceError.unsupportedProtocolVersion(proto)
+            }
+            guard let resolvedItems = envelope.items ?? envelope.plugins else {
+                throw EdgeMarketplaceError.invalidFeedFormat("missing 'items' array")
+            }
+            return EdgeRegistryFeed(
+                protocolVersion: envelope.protocolVersion ?? envelope.schemaVersion ?? 1,
+                registryId: envelope.registryId,
+                name: envelope.name,
+                generatedAt: envelope.generatedAt,
+                publicKey: envelope.publicKey,
+                items: resolvedItems
+            )
         } catch let error as EdgeMarketplaceError {
             throw error
         } catch {
             throw EdgeMarketplaceError.invalidFeedFormat(error.localizedDescription)
         }
+    }
+
+    public static func decodeFeedJSON(_ data: Data) throws -> [EdgeMarketplaceItem] {
+        try decodeRegistryFeedJSON(data).items
     }
 
     /// Exports an immutable extension directory (`Extensions/<id>/`) using `/usr/bin/ditto -c -k --sequesterRsrc`.
@@ -662,14 +1124,22 @@ public enum EdgeMarketplaceCatalog {
         )
     }
 
-    /// Preflights, extracts to temp staging, validates `manifest.json`, and installs strictly as UNTRUSTED
-    /// into `extensionsDirectory/<manifest.id>/`.
+    /// Preflights, optionally verifies SHA-256, extracts to temp staging, validates `manifest.json`,
+    /// and atomically installs strictly as UNTRUSTED into `extensionsDirectory/<manifest.id>/`.
+    /// When `overwriteExisting == true`, replacement uses same-volume `FileManager.replaceItemAt`
+    /// so any error leaves the existing installed extension intact.
     @discardableResult
     public static func importExtensionArchive(
         from archiveURL: URL,
         into extensionsDirectory: URL = EdgeAppPaths.shared.extensionsDirectory,
-        overwriteExisting: Bool = false
+        overwriteExisting: Bool = false,
+        expectedSHA256: String? = nil,
+        expectedExtensionID: String? = nil
     ) throws -> EdgeExtensionDescriptor {
+        if let expectedSHA256,
+           !expectedSHA256.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            try verifyArchiveSHA256(archiveURL, expected: expectedSHA256)
+        }
         _ = try preflightArchive(at: archiveURL)
 
         let manager = FileManager.default
@@ -713,23 +1183,24 @@ public enum EdgeMarketplaceCatalog {
         } catch {
             throw EdgeMarketplaceError.manifestMissingOrInvalid(error.localizedDescription)
         }
-
-        try manager.createDirectory(at: extensionsDirectory, withIntermediateDirectories: true)
-        let targetDir = extensionsDirectory.standardizedFileURL
-            .appendingPathComponent(manifest.id, isDirectory: true)
-        if manager.fileExists(atPath: targetDir.path) {
-            if overwriteExisting {
-                try manager.removeItem(at: targetDir)
-            } else {
-                throw EdgeMarketplaceError.io("Extension already exists: \(manifest.id)")
-            }
+        if let expectedExtensionID, manifest.id != expectedExtensionID {
+            throw EdgeMarketplaceError.manifestMissingOrInvalid(
+                "archive manifest id '\(manifest.id)' does not match expected '\(expectedExtensionID)'"
+            )
         }
-        try manager.copyItem(at: sourceRoot, to: targetDir)
-        _ = EdgeExtensionTrustStore.purgePythonBytecodeCaches(in: targetDir)
+
+        let targetDir = try installPreparedExtensionDirectory(
+            from: sourceRoot,
+            manifestID: manifest.id,
+            into: extensionsDirectory,
+            overwriteExisting: overwriteExisting
+        )
         return EdgeExtensionDescriptor(rootURL: targetDir, manifest: manifest)
     }
 
     /// Installs a bundled/official template folder into `extensionsDirectory/<id>/` (strictly untrusted).
+    /// When `overwriteExisting == true`, replacement uses same-volume `FileManager.replaceItemAt`
+    /// so any error leaves the existing installed extension intact.
     @discardableResult
     public static func installBundledTemplate(
         named templateName: String,
@@ -756,18 +1227,52 @@ public enum EdgeMarketplaceCatalog {
             throw EdgeMarketplaceError.manifestMissingOrInvalid(error.localizedDescription)
         }
 
-        try manager.createDirectory(at: extensionsDirectory, withIntermediateDirectories: true)
-        let targetDir = extensionsDirectory.standardizedFileURL.appendingPathComponent(manifest.id, isDirectory: true)
-        if manager.fileExists(atPath: targetDir.path) {
-            if overwriteExisting {
-                try manager.removeItem(at: targetDir)
-            } else {
-                throw EdgeMarketplaceError.io("Extension already exists: \(manifest.id)")
-            }
-        }
-        try manager.copyItem(at: sourceDir, to: targetDir)
-        _ = EdgeExtensionTrustStore.purgePythonBytecodeCaches(in: targetDir)
+        let targetDir = try installPreparedExtensionDirectory(
+            from: sourceDir,
+            manifestID: manifest.id,
+            into: extensionsDirectory,
+            overwriteExisting: overwriteExisting
+        )
         return EdgeExtensionDescriptor(rootURL: targetDir, manifest: manifest)
+    }
+
+    /// Prepares a clean staged copy inside a hidden sibling directory on the same volume, then
+    /// atomically swaps it into place with `FileManager.replaceItemAt` (or `moveItem` for fresh installs).
+    private static func installPreparedExtensionDirectory(
+        from sourceRoot: URL,
+        manifestID: String,
+        into extensionsDirectory: URL,
+        overwriteExisting: Bool
+    ) throws -> URL {
+        let manager = FileManager.default
+        let resolvedExtensionsDir = extensionsDirectory.standardizedFileURL
+        try manager.createDirectory(at: resolvedExtensionsDir, withIntermediateDirectories: true)
+        let targetDir = resolvedExtensionsDir.appendingPathComponent(manifestID, isDirectory: true)
+        let targetExists = manager.fileExists(atPath: targetDir.path)
+        if targetExists && !overwriteExisting {
+            throw EdgeMarketplaceError.io("Extension already exists: \(manifestID)")
+        }
+
+        let siblingStageParent = resolvedExtensionsDir
+            .appendingPathComponent(".edgedeck-stage-\(UUID().uuidString)", isDirectory: true)
+        try manager.createDirectory(at: siblingStageParent, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: siblingStageParent) }
+
+        let stagedCopy = siblingStageParent.appendingPathComponent(manifestID, isDirectory: true)
+        try manager.copyItem(at: sourceRoot, to: stagedCopy)
+        _ = EdgeExtensionTrustStore.purgePythonBytecodeCaches(in: stagedCopy)
+
+        if targetExists {
+            _ = try manager.replaceItemAt(
+                targetDir,
+                withItemAt: stagedCopy,
+                backupItemName: nil,
+                options: []
+            )
+        } else {
+            try manager.moveItem(at: stagedCopy, to: targetDir)
+        }
+        return targetDir
     }
 
     /// 1-click safe uninstall for an installed extension (`Extensions/<id>/`), with strict path-traversal
@@ -847,7 +1352,7 @@ public enum EdgeMarketplaceCatalog {
         }
     }
 
-    private static func locateExtensionRoot(in stagingDir: URL) throws -> URL {
+    static func locateExtensionRoot(in stagingDir: URL) throws -> URL {
         let manager = FileManager.default
         let directManifest = stagingDir.appendingPathComponent("manifest.json")
         if manager.fileExists(atPath: directManifest.path) {
@@ -869,7 +1374,7 @@ public enum EdgeMarketplaceCatalog {
         throw EdgeMarketplaceError.manifestMissingOrInvalid("archive must contain a single root manifest.json")
     }
 
-    private static func verifyExtractedTreeSafe(at rootURL: URL) throws {
+    static func verifyExtractedTreeSafe(at rootURL: URL) throws {
         let manager = FileManager.default
         guard let enumerator = manager.enumerator(
             at: rootURL,

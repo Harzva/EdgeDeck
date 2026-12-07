@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for EdgeDeck official mac-task-manager extension."""
+"""Unit & Rust L1 parity tests for EdgeDeck official mac-task-manager extension."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import json
 import os
 import signal
 import stat
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,6 +16,7 @@ from unittest import mock
 
 EXT_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT_PATH = EXT_ROOT / "task_manager.py"
+BIN_PATH = EXT_ROOT / "bin" / "edgedeck-task-manager"
 MANIFEST_PATH = EXT_ROOT / "manifest.json"
 WORKBENCH_PATH = EXT_ROOT / "workbench" / "index.html"
 
@@ -60,9 +62,9 @@ SAMPLE_LSAPPINFO = """ 1) "Google Chrome" ASN:0x0-0x1001:
 """
 
 SAMPLE_PS = "\n".join([
-    "    1     0    8192   0.5 root             /sbin/launchd",
-    "  120     1  921600   2.0 root             /usr/libexec/mds_stores",
-    "  180     1  358400   0.3 _windowserver    /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer",
+    "    1     0    8192   0.5 root             launchd",
+    "  120     1  921600   2.0 root             mds_stores",
+    "  180     1  358400   0.3 _windowserver    WindowServer",
     " 1200     1  512000   4.5 mac              /Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     " 1201  1200 1024000  12.0 mac              /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/131/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)",
     " 1202  1200  716800   3.5 mac              /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/131/Helpers/Google Chrome Helper (GPU).app/Contents/MacOS/Google Chrome Helper (GPU)",
@@ -70,7 +72,7 @@ SAMPLE_PS = "\n".join([
     " 1400     1  409600   0.8 mac              /Applications/Raycast.app/Contents/MacOS/Raycast",
     " 1450     1  102400   0.2 mac              /usr/local/bin/helper-agent",
     " 2100     1  921600  18.0 mac              /opt/homebrew/bin/ollama",
-    " 2200     1  153600   1.2 mac              /usr/bin/python3",
+    " 2200     1  153600   1.2 mac              python3",
 ])
 
 
@@ -107,13 +109,19 @@ class TestManifestAndSecurity(unittest.TestCase):
         actions = {a["id"]: a for a in manifest["actions"]}
         self.assertIn("status", actions)
         self.assertIn("terminate-pid", actions)
+        self.assertEqual(actions["status"]["path"], "bin/edgedeck-task-manager")
+        self.assertEqual(actions["terminate-pid"]["path"], "bin/edgedeck-task-manager")
         self.assertTrue(actions["status"]["readOnly"])
         self.assertFalse(actions["status"]["allowURLTrigger"])
         self.assertFalse(actions["terminate-pid"]["readOnly"])
         self.assertFalse(actions["terminate-pid"]["allowURLTrigger"])
 
     def test_executable_csp_and_zero_tcc_audit(self) -> None:
-        self.assertTrue(bool(SCRIPT_PATH.stat().st_mode & stat.S_IXUSR))
+        self.assertTrue(BIN_PATH.exists(), "Rust L1 binary bin/edgedeck-task-manager must exist")
+        self.assertFalse(BIN_PATH.is_symlink(), "Extension binary must be a regular file, never a symlink")
+        self.assertTrue(bool(BIN_PATH.stat().st_mode & stat.S_IXUSR))
+        self.assertLess(BIN_PATH.stat().st_size, 1_048_576, "Stripped LTO binary must stay < 1 MB")
+
         html = WORKBENCH_PATH.read_text(encoding="utf-8")
         self.assertIn("default-src 'none'", html)
         self.assertIn("style-src 'unsafe-inline'", html)
@@ -164,7 +172,6 @@ class TestConfigAndAggregation(unittest.TestCase):
         snap = tm.build_snapshot(self._sample_telemetry(total_gb=32), cfg, env={})
         st = snap["state"]
 
-        # Chrome: 500 + 1000 + 700 = 2200 MB (> 2048 MB anomaly threshold), 3 processes
         chrome = next(a for a in st["apps"] if a["name"] == "Google Chrome")
         self.assertEqual(chrome["processCount"], 3)
         self.assertAlmostEqual(chrome["totalMB"], 2200.0, places=1)
@@ -175,30 +182,26 @@ class TestConfigAndAggregation(unittest.TestCase):
         self.assertEqual(chrome["status"], "anomaly")
         self.assertTrue(chrome["canTerminate"])
 
-        # Notes: 1200 MB (>= 2048 * 0.5 -> watch)
         notes = next(a for a in st["apps"] if a["name"] == "Notes")
         self.assertEqual(notes["status"], "watch")
 
-        # Background classification & thresholds
         bg_by_name = {b["name"]: b for b in st["background"]}
         self.assertEqual(bg_by_name["Raycast"]["subcategory"], "ui_element")
-        self.assertEqual(bg_by_name["Raycast"]["status"], "heavy")  # 400 MB > 300 MB
+        self.assertEqual(bg_by_name["Raycast"]["status"], "heavy")
         self.assertEqual(bg_by_name["helper-agent"]["subcategory"], "ui_element")
         self.assertEqual(bg_by_name["helper-agent"]["status"], "normal")
         self.assertEqual(bg_by_name["ollama"]["subcategory"], "user_service")
-        self.assertEqual(bg_by_name["ollama"]["status"], "anomaly")  # 900 MB > 800 MB
+        self.assertEqual(bg_by_name["ollama"]["status"], "anomaly")
         self.assertEqual(bg_by_name["mds_stores"]["subcategory"], "system_daemon")
         self.assertEqual(bg_by_name["mds_stores"]["status"], "anomaly")
         self.assertFalse(bg_by_name["mds_stores"]["canTerminate"])
         self.assertFalse(bg_by_name["WindowServer"]["canTerminate"])
-        self.assertEqual(st["heavyBackgroundCount"], 4)  # ollama, mds_stores, Raycast, WindowServer
+        self.assertEqual(st["heavyBackgroundCount"], 4)
         self.assertEqual(st["totalProcesses"], 11)
         self.assertEqual(st["thresholds"]["appAnomalyThresholdMB"], 2048)
         self.assertEqual(len(snap["metrics"]), 4)
 
-
     def test_app_share_percent_anomaly_rule(self) -> None:
-        # 16 GB Mac, app threshold raised to 4096 MB, Chrome is 2200 MB (> 1536 MB and 13.4% > 10%)
         cfg = tm.sanitize_config({"appAnomalyThresholdMB": 4096})
         snap = tm.build_snapshot(self._sample_telemetry(total_gb=16), cfg, env={})
         chrome = next(a for a in snap["state"]["apps"] if a["name"] == "Google Chrome")
@@ -210,12 +213,10 @@ class TestConfigAndAggregation(unittest.TestCase):
         snap = tm.build_snapshot(self._sample_telemetry(), cfg, env={})
         st = snap["state"]
 
-        # No root or _-prefixed processes in background
         for bg in st["background"]:
             self.assertNotEqual(bg["subcategory"], "system_daemon")
             self.assertFalse(bg["user"] == "root" or bg["user"].startswith("_"))
 
-        # Chrome split into 3 separate app entries when groupByAppBundle is False
         chrome_entries = [a for a in st["apps"] if a["bundlePath"] == "/Applications/Google Chrome.app"]
         self.assertEqual(len(chrome_entries), 3)
         self.assertTrue(all(e["processCount"] == 1 for e in chrome_entries))
@@ -261,7 +262,7 @@ class TestTerminatePidSafety(unittest.TestCase):
 
     def test_refuses_root_and_underscore_system_users(self) -> None:
         for user in ("root", "_windowserver", "_spotlight"):
-            live = {"pid": 3333, "user": user, "comm": "/usr/libexec/demo", "name": "demo", "bundlePath": None}
+            live = {"pid": 3333, "user": user, "comm": "/opt/demo", "name": "demo", "bundlePath": None}
             code, payload, kill = self._call({"pid": 3333, "expectedName": "demo"}, live=live)
             self.assertEqual(code, 2)
             self.assertFalse(payload["ok"])
@@ -280,7 +281,7 @@ class TestTerminatePidSafety(unittest.TestCase):
             "coreaudiod",
             "kernel_task",
         ):
-            live = {"pid": 4444, "user": "mac", "comm": f"/System/Library/{crit}", "name": crit, "bundlePath": None}
+            live = {"pid": 4444, "user": "mac", "comm": crit, "name": crit, "bundlePath": None}
             code, payload, kill = self._call({"pid": 4444, "expectedName": crit}, live=live)
             self.assertEqual(code, 2, f"Must refuse critical process {crit}")
             self.assertFalse(payload["ok"])
@@ -323,6 +324,115 @@ class TestTerminatePidSafety(unittest.TestCase):
         self.assertTrue(payload_live["ok"])
         self.assertTrue(payload_live["terminated"])
         kill_live.assert_called_once_with(7777, signal.SIGTERM)
+
+
+class TestRustL1CrossEngineParity(unittest.TestCase):
+    def test_fixture_snapshot_parity_between_python_and_rust(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fix = Path(tmp)
+            (fix / "memsize.txt").write_text(str(32 * 1024 * 1024 * 1024), encoding="utf-8")
+            (fix / "vm_stat.txt").write_text(SAMPLE_VM_STAT, encoding="utf-8")
+            (fix / "ps.txt").write_text(SAMPLE_PS, encoding="utf-8")
+            (fix / "lsappinfo.txt").write_text(SAMPLE_LSAPPINFO, encoding="utf-8")
+
+            for raw_cfg in (
+                {},
+                {"appAnomalyThresholdMB": 4096, "includeSystemDaemons": False, "groupByAppBundle": False},
+            ):
+                env = {
+                    **os.environ,
+                    "EDGEDECK_EXT_CONFIG_JSON": json.dumps(raw_cfg),
+                }
+                proc = subprocess.run(
+                    [str(BIN_PATH), "status", "--fixture-dir", str(fix)],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=5.0,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+                rust_snap = json.loads(proc.stdout)
+
+                py_cfg = tm.sanitize_config(raw_cfg)
+                py_telemetry = {
+                    "systemMemory": tm.parse_system_memory(str(32 * 1024 * 1024 * 1024), SAMPLE_VM_STAT),
+                    "processes": tm.parse_ps_output(SAMPLE_PS),
+                    "lsappinfo": tm.parse_lsappinfo(SAMPLE_LSAPPINFO),
+                }
+                py_snap = tm.build_snapshot(py_telemetry, py_cfg, env={})
+
+                self.assertEqual(rust_snap["badge"], py_snap["badge"])
+                self.assertEqual(rust_snap["tone"], py_snap["tone"])
+                self.assertEqual(rust_snap["summary"], py_snap["summary"])
+                self.assertEqual(rust_snap["metrics"], py_snap["metrics"])
+                self.assertEqual(rust_snap["items"], py_snap["items"])
+                self.assertEqual(rust_snap["config"], py_snap["config"])
+                self.assertEqual(rust_snap["state"]["systemMemory"], py_snap["state"]["systemMemory"])
+                self.assertEqual(rust_snap["state"]["thresholds"], py_snap["state"]["thresholds"])
+                self.assertEqual(rust_snap["state"]["apps"], py_snap["state"]["apps"])
+                self.assertEqual(rust_snap["state"]["background"], py_snap["state"]["background"])
+                self.assertEqual(rust_snap["state"]["anomalies"], py_snap["state"]["anomalies"])
+
+    def test_live_status_and_terminate_pid_end_to_end_on_rust_binary(self) -> None:
+        # 1. Live zero-TCC telemetry smoke check
+        live_proc = subprocess.run(
+            [str(BIN_PATH), "status"],
+            capture_output=True,
+            text=True,
+            timeout=6.0,
+            check=False,
+        )
+        self.assertEqual(live_proc.returncode, 0, msg=live_proc.stderr)
+        live_snap = json.loads(live_proc.stdout)
+        self.assertGreater(live_snap["state"]["systemMemory"]["totalMB"], 1024.0)
+        self.assertGreater(live_snap["state"]["totalProcesses"], 10)
+
+        # 2. Safety blocks (PID <= 100 and EDGEDECK_HOST_PID)
+        low_env = {**os.environ, "EDGEDECK_EXT_PARAMS_JSON": json.dumps({"pid": 1, "expectedName": "launchd"})}
+        low_res = subprocess.run([str(BIN_PATH), "terminate-pid"], env=low_env, capture_output=True, text=True, check=False)
+        self.assertEqual(low_res.returncode, 2)
+
+        host_env = {
+            **os.environ,
+            "EDGEDECK_HOST_PID": "65432",
+            "EDGEDECK_EXT_PARAMS_JSON": json.dumps({"pid": 65432, "expectedName": "EdgeDeck"}),
+        }
+        host_res = subprocess.run([str(BIN_PATH), "terminate-pid"], env=host_env, capture_output=True, text=True, check=False)
+        self.assertEqual(host_res.returncode, 2)
+
+        # 3. Spawn harmless child process (`sleep 30`), verify mismatch block, dry-run, then real SIGTERM
+        sleeper = subprocess.Popen(["sleep", "30"])
+        try:
+            mismatch_env = {
+                **os.environ,
+                "EDGEDECK_EXT_PARAMS_JSON": json.dumps({"pid": sleeper.pid, "expectedName": "wrong_name"}),
+            }
+            mis_res = subprocess.run([str(BIN_PATH), "terminate-pid"], env=mismatch_env, capture_output=True, text=True, check=False)
+            self.assertEqual(mis_res.returncode, 2)
+            self.assertIsNone(sleeper.poll(), "Process must stay alive on name mismatch")
+
+            dry_env = {
+                **os.environ,
+                "EDGEDECK_EXT_PARAMS_JSON": json.dumps({"pid": sleeper.pid, "expectedName": "sleep", "dryRun": True}),
+            }
+            dry_res = subprocess.run([str(BIN_PATH), "terminate-pid"], env=dry_env, capture_output=True, text=True, check=False)
+            self.assertEqual(dry_res.returncode, 0, msg=dry_res.stdout)
+            self.assertTrue(json.loads(dry_res.stdout)["dryRun"])
+            self.assertIsNone(sleeper.poll(), "Process must stay alive on dryRun")
+
+            term_env = {
+                **os.environ,
+                "EDGEDECK_EXT_PARAMS_JSON": json.dumps({"pid": sleeper.pid, "expectedName": "sleep", "dryRun": False}),
+            }
+            term_res = subprocess.run([str(BIN_PATH), "terminate-pid"], env=term_env, capture_output=True, text=True, check=False)
+            self.assertEqual(term_res.returncode, 0, msg=term_res.stdout)
+            self.assertTrue(json.loads(term_res.stdout)["terminated"])
+            sleeper.wait(timeout=3.0)
+        finally:
+            if sleeper.poll() is None:
+                sleeper.kill()
+                sleeper.wait()
 
 
 if __name__ == "__main__":

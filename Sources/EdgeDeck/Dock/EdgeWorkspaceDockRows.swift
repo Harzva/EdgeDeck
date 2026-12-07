@@ -11,15 +11,16 @@ internal struct EdgePinnedGroupHeader: View {
 
     let group: EdgePinnedGroup
     let count: Int
+    var multiHomeDiscoveryEnabled: Binding<Bool>? = nil
 
     var body: some View {
         let tokens = EdgeChromePalette.tokens(for: appearanceMode, activeSkin: activeSkin, colorScheme: colorScheme)
-        let isAIGroup = (group == .aiAgents)
+        let isHighlightedGroup = (group == .aiAgents || group == .mediaMaterials)
 
         HStack(spacing: 6) {
             Image(systemName: group.symbolName)
                 .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(isAIGroup ? tokens.accent : tokens.tertiaryText)
+                .foregroundStyle(isHighlightedGroup ? tokens.accent : tokens.tertiaryText)
 
             Text(group.displayName)
                 .font(.system(size: 11, weight: .semibold))
@@ -39,11 +40,39 @@ internal struct EdgePinnedGroupHeader: View {
             Rectangle()
                 .fill(tokens.hairline)
                 .frame(height: 0.75)
+
+            if group == .aiAgents, let multiHomeBinding = multiHomeDiscoveryEnabled {
+                let isOn = multiHomeBinding.wrappedValue
+                Button {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.92)) {
+                        multiHomeBinding.wrappedValue.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: isOn ? "person.2.fill" : "person.2")
+                            .font(.system(size: 8.5, weight: .semibold))
+                        Text(isOn ? "多开发现" : "单实例")
+                            .font(.system(size: 9, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .foregroundStyle(isOn ? tokens.accent : tokens.tertiaryText)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(isOn ? tokens.accent.opacity(tokens.isDark ? 0.16 : 0.11) : tokens.subtleSurface)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help(isOn ? "已开启智能体多开发现（原地融合多账号 CLI/APP），点击切换为普通单层列表" : "点击开启智能体多开发现（自动识别 Google / Codex / Claude / Kimi / OpenCode 多账号）")
+                .accessibilityIdentifier("edgedeck.dock.toggle.multiHomeDiscovery")
+            }
         }
         .padding(.horizontal, 6)
         .padding(.top, 4)
         .padding(.bottom, 2)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("\(group.displayName)，共 \(count) 项")
     }
 }
@@ -95,12 +124,91 @@ private enum EdgePinnedHandoffFormatter {
     }
 }
 
+// MARK: - Media Material Platform Styling & Live Download Pill
+
+private enum EdgeMediaPlatformStyling {
+    static func accentColor(for platform: EdgeMediaMaterialPlatform, tokens: EdgeSkinTokens) -> Color {
+        let isDark = tokens.isDark
+        switch platform {
+        case .bilibili:
+            return isDark
+                ? Color(red: 0.984, green: 0.447, blue: 0.600)
+                : Color(red: 0.855, green: 0.235, blue: 0.435)
+        case .wechatChannels, .wechatArticle:
+            return isDark
+                ? Color(red: 0.204, green: 0.827, blue: 0.506)
+                : Color(red: 0.027, green: 0.620, blue: 0.310)
+        case .youtube:
+            return isDark
+                ? Color(red: 0.973, green: 0.443, blue: 0.443)
+                : Color(red: 0.820, green: 0.145, blue: 0.145)
+        case .xiaohongshu:
+            return isDark
+                ? Color(red: 0.980, green: 0.380, blue: 0.430)
+                : Color(red: 0.840, green: 0.160, blue: 0.240)
+        case .douyin:
+            return tokens.accent
+        }
+    }
+}
+
+private struct EdgeMediaDownloadingPill: View {
+    let label: String
+    let fullProgressText: String
+    let accent: Color
+    let isDark: Bool
+    let onCancel: () -> Void
+
+    @State private var isHovered = false
+    @State private var isPulsing = false
+
+    var body: some View {
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        Button(action: onCancel) {
+            HStack(spacing: 4) {
+                if isHovered {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 9.5, weight: .semibold))
+                } else {
+                    Circle()
+                        .fill(accent)
+                        .frame(width: 5.5, height: 5.5)
+                        .opacity(isPulsing ? 0.35 : 1.0)
+                }
+
+                Text(isHovered ? "取消" : label)
+                    .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .foregroundStyle(accent)
+            .padding(.horizontal, 7)
+            .frame(height: 22)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(accent.opacity(isDark ? 0.22 : 0.14))
+            )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true)) {
+                isPulsing = true
+            }
+        }
+        .help("\(fullProgressText)（点击取消下载）")
+    }
+}
+
 // MARK: - Pinned Item Row
 
 internal struct EdgePinnedItemRow: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.edgeAppearanceMode) private var appearanceMode
     @Environment(\.edgeActiveSkin) private var activeSkin
+
+    @ObservedObject private var mediaDownloader = EdgeMediaDownloader.shared
 
     let item: EdgePinnedItem
     let isAvailable: Bool
@@ -115,7 +223,15 @@ internal struct EdgePinnedItemRow: View {
     let onInlinePreview: (() -> Void)?
     let onPopout: (() -> Void)?
     var onLaunchService: (() -> Void)? = nil
+    var onDownloadMedia: (() -> Void)? = nil
+    var onCancelMediaDownload: (() -> Void)? = nil
+    var onOpenDownloadedMedia: ((String) -> Void)? = nil
+    var onRecordMedia: (() -> Void)? = nil
+    var liveWeChatWindows: [EdgeRecordableWindow] = []
+    var onRefreshWeChatWindows: (() -> Void)? = nil
+    var onRecordSpecificWindow: ((EdgeRecordableWindow) -> Void)? = nil
 
+    @State private var showWeChatWindows = false
     @State private var isHovered = false
     @State private var showCopiedFeedback = false
     @State private var copyFeedbackNonce = 0
@@ -165,10 +281,17 @@ internal struct EdgePinnedItemRow: View {
             }
         }()
 
+        let platformPrefixed: String = {
+            if let platform = item.mediaPlatform {
+                return "\(platform.displayName) · \(base)"
+            }
+            return base
+        }()
+
         if let handoff = item.handoff {
-            return "\(base)\n\n\(EdgePinnedHandoffFormatter.tooltipDetails(for: handoff))"
+            return "\(platformPrefixed)\n\n\(EdgePinnedHandoffFormatter.tooltipDetails(for: handoff))"
         }
-        return base
+        return platformPrefixed
     }
 
     private var copyTooltip: String {
@@ -181,6 +304,75 @@ internal struct EdgePinnedItemRow: View {
     }
 
     var body: some View {
+        VStack(spacing: 2) {
+            rowContent
+            if item.mediaPlatform?.prefersWindowRecording == true, showWeChatWindows {
+                weChatWindowsSubList
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var weChatWindowsSubList: some View {
+        let tokens = EdgeChromePalette.tokens(for: appearanceMode, activeSkin: activeSkin, colorScheme: colorScheme)
+        let tint = tokens.isDark
+            ? Color(red: 0.980, green: 0.443, blue: 0.443)
+            : Color(red: 0.840, green: 0.160, blue: 0.200)
+        VStack(alignment: .leading, spacing: 3) {
+            if liveWeChatWindows.isEmpty {
+                Text("当前没有打开的微信独立窗口（视频号 / 公众号 / 独立聊天窗）")
+                    .font(.system(size: 10))
+                    .foregroundStyle(tokens.secondaryText)
+                    .padding(.vertical, 2)
+            }
+            ForEach(liveWeChatWindows) { win in
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.turn.down.right")
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(tokens.secondaryText)
+                    RoundedRectangle(cornerRadius: 1, style: .continuous)
+                        .fill(tint.opacity(0.55))
+                        .frame(width: 2, height: 16)
+                    Text(win.displayTitle)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(tokens.primaryText)
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    Text(win.formattedDimensions)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(tokens.secondaryText)
+                        .lineLimit(1)
+                    Button {
+                        onRecordSpecificWindow?(win)
+                    } label: {
+                        Text("录制")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(tint)
+                            .padding(.horizontal, 8)
+                            .frame(height: 20)
+                            .background(Capsule(style: .continuous).fill(tint.opacity(tokens.isDark ? 0.18 : 0.11)))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("录制窗口 \(win.displayTitle)")
+                }
+            }
+            HStack(spacing: 10) {
+                Button("刷新窗口") { onRefreshWeChatWindows?() }
+                Button("自由框选录屏") { onRecordMedia?() }
+                Spacer(minLength: 0)
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(tokens.accent)
+            .padding(.top, 2)
+        }
+        .padding(.leading, 30)
+        .padding(.trailing, 10)
+        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private var rowContent: some View {
         let tokens = EdgeChromePalette.tokens(for: appearanceMode, activeSkin: activeSkin, colorScheme: colorScheme)
         let isDark = tokens.isDark
         let errorColor = EdgeChromePalette.toneColor("error", for: tokens)
@@ -270,6 +462,20 @@ internal struct EdgePinnedItemRow: View {
                                 .fill(errorColor.opacity(isDark ? 0.18 : 0.12))
                         )
                 } else {
+                    if let platform = item.mediaPlatform {
+                        if platform.supportsDirectDownload {
+                            mediaDownloadActionPill(
+                                state: mediaDownloader.state(for: item.id),
+                                tokens: tokens,
+                                emerald: emerald,
+                                errorColor: errorColor
+                            )
+                        } else if platform.prefersWindowRecording {
+                            weChatWindowTogglePill(tokens: tokens)
+                            mediaRecordActionPill(tokens: tokens)
+                        }
+                    }
+
                     if item.copyCount > 0 {
                         Text(verbatim: "×\(item.copyCount)")
                             .font(.system(size: 10, weight: .semibold).monospacedDigit())
@@ -283,7 +489,7 @@ internal struct EdgePinnedItemRow: View {
                             .help(Text(verbatim: "已快捷复制 \(item.copyCount) 次"))
                     }
 
-                    if !isGroupedView && !isHovered {
+                    if !isGroupedView && !isHovered && item.mediaPlatform == nil {
                         Text(badgeText)
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(tokens.secondaryText)
@@ -400,6 +606,27 @@ internal struct EdgePinnedItemRow: View {
                     .truncationMode(.middle)
             }
             .lineLimit(1)
+        } else if let platform = item.mediaPlatform {
+            let platformTint = EdgeMediaPlatformStyling.accentColor(for: platform, tokens: tokens)
+            HStack(spacing: 4) {
+                Text(platform.displayName)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(platformTint)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(platformTint.opacity(tokens.isDark ? 0.18 : 0.11))
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+
+                Text(item.subtitleText)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(tokens.secondaryText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .lineLimit(1)
         } else {
             Text(item.subtitleText)
                 .font(.system(size: 10.5))
@@ -407,6 +634,192 @@ internal struct EdgePinnedItemRow: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
+    }
+
+    @ViewBuilder
+    private func mediaDownloadActionPill(
+        state: EdgeMediaDownloader.DownloadState,
+        tokens: EdgeSkinTokens,
+        emerald: Color,
+        errorColor: Color
+    ) -> some View {
+        let isDark = tokens.isDark
+        switch state {
+        case .idle:
+            Button {
+                if let onDownloadMedia {
+                    onDownloadMedia()
+                } else {
+                    mediaDownloader.download(itemID: item.id, urlString: item.target)
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text("下载")
+                        .font(.system(size: 10, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .foregroundStyle(tokens.accent)
+                .padding(.horizontal, 7)
+                .frame(height: 22)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(tokens.accent.opacity(isDark ? 0.18 : 0.12))
+                )
+            }
+            .buttonStyle(.plain)
+            .help("下载「\(item.title)」到本地 MP4")
+            .accessibilityLabel("下载 \(item.title)")
+            .accessibilityIdentifier("edgedeck.dock.media.download")
+
+        case let .downloading(progressText):
+            EdgeMediaDownloadingPill(
+                label: Self.compactDownloadProgress(progressText),
+                fullProgressText: progressText,
+                accent: tokens.accent,
+                isDark: isDark
+            ) {
+                if let onCancelMediaDownload {
+                    onCancelMediaDownload()
+                } else {
+                    mediaDownloader.cancel(itemID: item.id)
+                }
+            }
+            .accessibilityLabel("取消下载 \(item.title)")
+            .accessibilityIdentifier("edgedeck.dock.media.downloading")
+
+        case let .completed(filePath):
+            Button {
+                if let onOpenDownloadedMedia {
+                    onOpenDownloadedMedia(filePath)
+                } else {
+                    let url = URL(fileURLWithPath: filePath)
+                    if FileManager.default.fileExists(atPath: url.path) {
+                        EdgeMediaPreviewWindowController.shared.preview(url: url, title: item.title)
+                    }
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text("已下载")
+                        .font(.system(size: 10, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .foregroundStyle(emerald)
+                .padding(.horizontal, 7)
+                .frame(height: 22)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(emerald.opacity(isDark ? 0.20 : 0.12))
+                )
+            }
+            .buttonStyle(.plain)
+            .help("已下载 · 点击快速预览（右键可在访达显示或复制路径）\n\(filePath)")
+            .accessibilityLabel("预览已下载视频 \(item.title)")
+            .accessibilityIdentifier("edgedeck.dock.media.downloaded")
+
+        case let .failed(message):
+            Button {
+                if let onDownloadMedia {
+                    onDownloadMedia()
+                } else {
+                    mediaDownloader.download(itemID: item.id, urlString: item.target)
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "arrow.clockwise.circle.fill")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text("重试")
+                        .font(.system(size: 10, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .foregroundStyle(errorColor)
+                .padding(.horizontal, 7)
+                .frame(height: 22)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(errorColor.opacity(isDark ? 0.18 : 0.12))
+                )
+            }
+            .buttonStyle(.plain)
+            .help("下载失败：\(message)\n点击重试")
+            .accessibilityLabel("重试下载 \(item.title)")
+            .accessibilityIdentifier("edgedeck.dock.media.retry")
+        }
+    }
+
+    private func weChatWindowTogglePill(tokens: EdgeSkinTokens) -> some View {
+        Button {
+            showWeChatWindows.toggle()
+            if showWeChatWindows { onRefreshWeChatWindows?() }
+        } label: {
+            HStack(spacing: 2) {
+                Text(liveWeChatWindows.isEmpty ? "窗口" : "窗口 (\(liveWeChatWindows.count))")
+                    .font(.system(size: 10, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                Image(systemName: showWeChatWindows ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+            }
+            .foregroundStyle(tokens.secondaryText)
+            .padding(.horizontal, 7)
+            .frame(height: 22)
+            .background(Capsule(style: .continuous).fill(tokens.subtleSurface.opacity(0.8)))
+        }
+        .buttonStyle(.plain)
+        .help("展开当前打开的微信独立窗口，可单独录制")
+        .accessibilityIdentifier("edgedeck.dock.media.windows")
+    }
+
+    private func mediaRecordActionPill(tokens: EdgeSkinTokens) -> some View {
+        let tint = tokens.isDark
+            ? Color(red: 0.980, green: 0.443, blue: 0.443)
+            : Color(red: 0.840, green: 0.160, blue: 0.200)
+        return Button {
+            onRecordMedia?()
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "record.circle.fill")
+                    .font(.system(size: 9.5, weight: .semibold))
+                Text("录制")
+                    .font(.system(size: 10, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .foregroundStyle(tint)
+            .padding(.horizontal, 7)
+            .frame(height: 22)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(tint.opacity(tokens.isDark ? 0.18 : 0.11))
+            )
+        }
+        .buttonStyle(.plain)
+        .help("定位微信窗口或拖拽框选区域录屏")
+        .accessibilityLabel("录制 \(item.title)")
+        .accessibilityIdentifier("edgedeck.dock.media.record")
+    }
+
+    private static func compactDownloadProgress(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("下载中 ") {
+            return String(trimmed.dropFirst("下载中 ".count))
+        }
+        if trimmed.contains("合并") {
+            return "合并中"
+        }
+        if trimmed.contains("准备") {
+            return "准备中"
+        }
+        if trimmed.contains("开始") {
+            return "下载中"
+        }
+        return trimmed.isEmpty ? "下载中" : trimmed
     }
 
     private func handoffAttributionBadge(
@@ -633,6 +1046,11 @@ internal struct EdgePinnedGridTile: View {
                 .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
                 .foregroundStyle(tokens.accent)
                 .lineLimit(1)
+        } else if let platform = item.mediaPlatform {
+            Text(platform.displayName)
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(EdgeMediaPlatformStyling.accentColor(for: platform, tokens: tokens))
+                .lineLimit(1)
         } else {
             Text(item.kind.shortBadge)
                 .font(.system(size: 9.5, weight: .medium))
@@ -648,10 +1066,17 @@ internal struct EdgePinnedGridTile: View {
             }
             return "\(item.title)\n\(item.subtitleText)"
         }()
+        let platformPrefixed: String = {
+            if let platform = item.mediaPlatform {
+                return "\(platform.displayName) · \(base)"
+            }
+            return base
+        }()
+
         if let handoff = item.handoff {
-            return "\(base)\n\n\(EdgePinnedHandoffFormatter.tooltipDetails(for: handoff))"
+            return "\(platformPrefixed)\n\n\(EdgePinnedHandoffFormatter.tooltipDetails(for: handoff))"
         }
-        return base
+        return platformPrefixed
     }
 
     private func handoffAttributionBadge(
@@ -724,6 +1149,13 @@ internal struct EdgePinnedItemContextMenu: View {
     var onLaunchService: (() -> Void)? = nil
     var onRecheckHealth: (() -> Void)? = nil
     var onOpenServiceLog: (() -> Void)? = nil
+    var mediaDownloadState: EdgeMediaDownloader.DownloadState? = nil
+    var onDownloadMedia: (() -> Void)? = nil
+    var onCancelMediaDownload: (() -> Void)? = nil
+    var onPreviewDownloadedMedia: ((String) -> Void)? = nil
+    var onRevealDownloadedMedia: ((String) -> Void)? = nil
+    var onCopyDownloadedMediaPath: ((String) -> Void)? = nil
+    var onRecordMedia: (() -> Void)? = nil
     let onEdit: () -> Void
     let onMoveUp: () -> Void
     let onMoveDown: () -> Void
@@ -731,6 +1163,44 @@ internal struct EdgePinnedItemContextMenu: View {
 
     var body: some View {
         Button("快捷复制", action: onQuickCopy)
+
+        if let platform = item.mediaPlatform {
+            if platform.supportsDirectDownload {
+                Divider()
+                switch mediaDownloadState ?? .idle {
+                case let .completed(filePath):
+                    if let onPreviewDownloadedMedia {
+                        Button("快速预览已下载视频") {
+                            onPreviewDownloadedMedia(filePath)
+                        }
+                    }
+                    if let onRevealDownloadedMedia {
+                        Button("在访达显示已下载视频") {
+                            onRevealDownloadedMedia(filePath)
+                        }
+                    }
+                    if let onCopyDownloadedMediaPath {
+                        Button("复制已下载视频路径") {
+                            onCopyDownloadedMediaPath(filePath)
+                        }
+                    }
+                    if let onDownloadMedia {
+                        Button("重新下载", action: onDownloadMedia)
+                    }
+                case .downloading:
+                    if let onCancelMediaDownload {
+                        Button("取消下载", action: onCancelMediaDownload)
+                    }
+                case .idle, .failed:
+                    if let onDownloadMedia {
+                        Button("下载视频", action: onDownloadMedia)
+                    }
+                }
+            } else if platform.prefersWindowRecording, let onRecordMedia {
+                Divider()
+                Button("录制窗口", action: onRecordMedia)
+            }
+        }
 
         if item.kind.isEmbeddedWorkbench {
             Divider()

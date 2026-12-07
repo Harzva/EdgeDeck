@@ -23,6 +23,7 @@ private protocol EdgeVenomFrameDriver: AnyObject {
     func invalidate()
 }
 
+#if compiler(>=5.9)
 @available(macOS 14.0, *)
 @MainActor
 private final class EdgeVenomCADisplayLinkTrampoline: NSObject {
@@ -76,6 +77,7 @@ private final class EdgeVenomCADisplayLinkDriver: EdgeVenomFrameDriver {
         trampoline.driver = nil
     }
 }
+#endif
 
 /// Demand-driven macOS 13 fallback driver active ONLY while the Venom spring is non-settled.
 @MainActor
@@ -87,7 +89,7 @@ private final class EdgeVenomTimerDriver: EdgeVenomFrameDriver {
         let source = DispatchSource.makeTimerSource(queue: .main)
         source.schedule(deadline: .now() + .milliseconds(8), repeating: .milliseconds(8), leeway: .milliseconds(2))
         source.setEventHandler { [weak self] in
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 guard let self else { return }
                 let now = CACurrentMediaTime()
                 let dt = min(max(now - self.lastTimestamp, 1.0 / 240.0), 1.0 / 15.0)
@@ -610,6 +612,7 @@ public final class EdgeVenomOverlayController: NSObject {
 
     private func startDriverIfNeeded() {
         guard frameDriver == nil, let view = canvasView else { return }
+        #if compiler(>=5.9)
         if #available(macOS 14.0, *) {
             frameDriver = EdgeVenomCADisplayLinkDriver(view: view) { [weak self] dt in
                 self?.handleFrameTick(dt: dt, overrideMouseLocation: nil)
@@ -619,6 +622,12 @@ public final class EdgeVenomOverlayController: NSObject {
                 self?.handleFrameTick(dt: dt, overrideMouseLocation: nil)
             }
         }
+        #else
+        _ = view
+        frameDriver = EdgeVenomTimerDriver { [weak self] dt in
+            self?.handleFrameTick(dt: dt, overrideMouseLocation: nil)
+        }
+        #endif
     }
 
     private func stopDisplayLink() {
@@ -721,7 +730,7 @@ public final class EdgeVenomOverlayController: NSObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 guard let self else { return }
                 if !self.shouldPermitOverlay() {
                     self.tearDown()

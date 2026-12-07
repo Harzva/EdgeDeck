@@ -84,6 +84,8 @@ public enum EdgeHotkeyPreset: String, CaseIterable, Codable, Identifiable, Senda
     case controlOptionSpace
     case optionShiftSpace
     case controlOptionK
+    case controlOptionR
+    case optionShiftR
     case disabled
 
     public var id: String { rawValue }
@@ -102,6 +104,12 @@ public enum EdgeHotkeyPreset: String, CaseIterable, Codable, Identifiable, Senda
         .disabled,
     ]
 
+    public static let recordPresets: [EdgeHotkeyPreset] = [
+        .controlOptionR,
+        .optionShiftR,
+        .disabled,
+    ]
+
     public var displayName: String {
         switch self {
         case .controlOptionE: return "⌃⌥E"
@@ -110,6 +118,8 @@ public enum EdgeHotkeyPreset: String, CaseIterable, Codable, Identifiable, Senda
         case .controlOptionSpace: return "⌃⌥Space"
         case .optionShiftSpace: return "⌥⇧Space"
         case .controlOptionK: return "⌃⌥K"
+        case .controlOptionR: return "⌃⌥R"
+        case .optionShiftR: return "⌥⇧R"
         case .disabled: return "已关闭"
         }
     }
@@ -130,6 +140,8 @@ public enum EdgeHotkeyPreset: String, CaseIterable, Codable, Identifiable, Senda
         case .controlOptionSpace: return 49        // kVK_Space
         case .optionShiftSpace: return 49          // kVK_Space
         case .controlOptionK: return 40            // kVK_ANSI_K
+        case .controlOptionR: return 15            // kVK_ANSI_R
+        case .optionShiftR: return 15              // kVK_ANSI_R
         case .disabled: return nil
         }
     }
@@ -141,9 +153,9 @@ public enum EdgeHotkeyPreset: String, CaseIterable, Codable, Identifiable, Senda
         let shiftMask: UInt32 = 512
 
         switch self {
-        case .controlOptionE, .controlOptionD, .controlOptionRightBracket, .controlOptionSpace, .controlOptionK:
+        case .controlOptionE, .controlOptionD, .controlOptionRightBracket, .controlOptionSpace, .controlOptionK, .controlOptionR:
             return controlMask | optionMask
-        case .optionShiftSpace:
+        case .optionShiftSpace, .optionShiftR:
             return optionMask | shiftMask
         case .disabled:
             return 0
@@ -282,6 +294,13 @@ public final class EdgeDeckPreferences: ObservableObject {
         static let ambientEdgeIndicator = "EdgeDeck.ambientEdgeIndicator"
         static let drawerShortcut = "EdgeDeck.drawerShortcut"
         static let searchShortcut = "EdgeDeck.searchShortcut"
+        static let recordShortcut = "EdgeDeck.recordShortcut"
+        static let recordingMaxDurationSeconds = "EdgeDeck.recordingMaxDurationSeconds"
+        static let recordingCaptureSystemAudio = "EdgeDeck.recordingCaptureSystemAudio"
+        static let recordingCaptureMicrophone = "EdgeDeck.recordingCaptureMicrophone"
+        static let recordingAutoExportGIF = "EdgeDeck.recordingAutoExportGIF"
+        static let recordingAutoCopyPath = "EdgeDeck.recordingAutoCopyPath"
+        static let recordingOutputFolderPath = "EdgeDeck.recordingOutputFolderPath"
         static let widgetOrder = "EdgeDeck.widgetOrder"
         static let hiddenWidgetIDs = "EdgeDeck.hiddenWidgetIDs"
         static let assistantName = "EdgeDeck.assistantName"
@@ -297,6 +316,7 @@ public final class EdgeDeckPreferences: ObservableObject {
         static let customImportedImagesFolderPath = "edgedeck.importedImages.folderPath"
         static let customImportedImagesFolderBookmark = "edgedeck.importedImages.folderBookmark"
         static let marketplaceFeedURLs = "EdgeDeck.marketplaceFeedURLs"
+        static let hasDismissedStarterBundlePrompt = "EdgeDeck.hasDismissedStarterBundlePrompt"
         static let openWebInExternalBrowserByDefault = "EdgeDeck.openWebInExternalBrowserByDefault"
         static let pinnedSortMode = "EdgeDeck.pinnedSortMode"
         static let pinnedGroupedView = "EdgeDeck.pinnedGroupedView"
@@ -307,6 +327,15 @@ public final class EdgeDeckPreferences: ObservableObject {
         static let importedImageAutoCopyMode = "edgedeck.importedImages.autoCopyMode"
         static let workbenchKeywords = "EdgeDeck.workbenchKeywords"
         static let workbenchScanDirectories = "EdgeDeck.workbenchScanDirectories"
+        static let aiQuotaDisplayRemaining = "EdgeDeck.aiQuotaDisplayRemaining"
+        static let hasCompletedPermissionOnboarding = "EdgeDeck.hasCompletedPermissionOnboarding"
+        static let autoCheckAppUpdates = "EdgeDeck.autoCheckAppUpdates"
+        static let officialMarketplaceFeedEnabled = EdgeMarketplaceUpdatePersistenceKeys.officialMarketplaceFeedEnabled
+        static let marketplaceIndexETag = EdgeMarketplaceUpdatePersistenceKeys.marketplaceIndexETag
+        static let lastMarketplaceUpdateCheckAt = EdgeMarketplaceUpdatePersistenceKeys.lastMarketplaceUpdateCheckAt
+        static let projectsLayoutMode = "EdgeDeck.projectsLayoutMode"
+        static let multiHomeAgentDiscoveryEnabled = "EdgeDeck.multiHomeAgentDiscoveryEnabled"
+        static let multiHomeExtraDirectories = "EdgeDeck.multiHomeExtraDirectories"
     }
 
     public let defaults: UserDefaults
@@ -581,6 +610,14 @@ public final class EdgeDeckPreferences: ObservableObject {
         }
     }
 
+    @Published public var hasDismissedStarterBundlePrompt: Bool {
+        didSet {
+            persistIfReady {
+                defaults.set(hasDismissedStarterBundlePrompt, forKey: Keys.hasDismissedStarterBundlePrompt)
+            }
+        }
+    }
+
     @Published public var openWebInExternalBrowserByDefault: Bool {
         didSet {
             persistIfReady {
@@ -609,6 +646,86 @@ public final class EdgeDeckPreferences: ObservableObject {
         didSet {
             persistIfReady {
                 defaults.set(pinnedLayoutMode.rawValue, forKey: Keys.pinnedLayoutMode)
+            }
+        }
+    }
+
+    @Published public var projectsLayoutMode: EdgePinnedLayoutMode {
+        didSet {
+            persistIfReady {
+                defaults.set(projectsLayoutMode.rawValue, forKey: Keys.projectsLayoutMode)
+            }
+        }
+    }
+
+    @Published public var aiQuotaDisplayRemaining: Bool {
+        didSet {
+            persistIfReady {
+                defaults.set(aiQuotaDisplayRemaining, forKey: Keys.aiQuotaDisplayRemaining)
+            }
+        }
+    }
+
+    @Published public var hasCompletedPermissionOnboarding: Bool {
+        didSet {
+            persistIfReady {
+                defaults.set(hasCompletedPermissionOnboarding, forKey: Keys.hasCompletedPermissionOnboarding)
+            }
+        }
+    }
+
+    @Published public var autoCheckAppUpdates: Bool {
+        didSet {
+            persistIfReady {
+                defaults.set(autoCheckAppUpdates, forKey: Keys.autoCheckAppUpdates)
+            }
+        }
+    }
+
+    @Published public var officialMarketplaceFeedEnabled: Bool {
+        didSet {
+            persistIfReady {
+                defaults.set(officialMarketplaceFeedEnabled, forKey: Keys.officialMarketplaceFeedEnabled)
+            }
+        }
+    }
+
+    @Published public var marketplaceIndexETag: String? {
+        didSet {
+            persistIfReady {
+                if let etag = marketplaceIndexETag, !etag.isEmpty {
+                    defaults.set(etag, forKey: Keys.marketplaceIndexETag)
+                } else {
+                    defaults.removeObject(forKey: Keys.marketplaceIndexETag)
+                }
+            }
+        }
+    }
+
+    @Published public var lastMarketplaceUpdateCheckAt: Date? {
+        didSet {
+            persistIfReady {
+                if let date = lastMarketplaceUpdateCheckAt {
+                    defaults.set(date, forKey: Keys.lastMarketplaceUpdateCheckAt)
+                } else {
+                    defaults.removeObject(forKey: Keys.lastMarketplaceUpdateCheckAt)
+                }
+            }
+        }
+    }
+
+    @Published public var multiHomeAgentDiscoveryEnabled: Bool {
+        didSet {
+            persistIfReady {
+                defaults.set(multiHomeAgentDiscoveryEnabled, forKey: Keys.multiHomeAgentDiscoveryEnabled)
+            }
+        }
+    }
+
+    @Published public var multiHomeExtraDirectories: String {
+        didSet {
+            persistIfReady {
+                defaults.set(multiHomeExtraDirectories, forKey: Keys.multiHomeExtraDirectories)
             }
         }
     }
@@ -674,6 +791,49 @@ public final class EdgeDeckPreferences: ObservableObject {
         didSet { persistIfReady { defaults.set(searchShortcut.rawValue, forKey: Keys.searchShortcut) } }
     }
 
+    @Published public var recordShortcut: EdgeHotkeyPreset {
+        didSet { persistIfReady { defaults.set(recordShortcut.rawValue, forKey: Keys.recordShortcut) } }
+    }
+
+    @Published public var recordingMaxDurationSeconds: Int {
+        didSet {
+            let clamped = min(max(recordingMaxDurationSeconds, 0), 3600)
+            if clamped != recordingMaxDurationSeconds {
+                recordingMaxDurationSeconds = clamped
+                return
+            }
+            persistIfReady { defaults.set(clamped, forKey: Keys.recordingMaxDurationSeconds) }
+        }
+    }
+
+    @Published public var recordingCaptureSystemAudio: Bool {
+        didSet { persistIfReady { defaults.set(recordingCaptureSystemAudio, forKey: Keys.recordingCaptureSystemAudio) } }
+    }
+
+    @Published public var recordingCaptureMicrophone: Bool {
+        didSet { persistIfReady { defaults.set(recordingCaptureMicrophone, forKey: Keys.recordingCaptureMicrophone) } }
+    }
+
+    @Published public var recordingAutoExportGIF: Bool {
+        didSet { persistIfReady { defaults.set(recordingAutoExportGIF, forKey: Keys.recordingAutoExportGIF) } }
+    }
+
+    @Published public var recordingAutoCopyPath: Bool {
+        didSet { persistIfReady { defaults.set(recordingAutoCopyPath, forKey: Keys.recordingAutoCopyPath) } }
+    }
+
+    @Published public var recordingOutputFolderPath: String? {
+        didSet {
+            persistIfReady {
+                if let path = recordingOutputFolderPath, !path.isEmpty {
+                    defaults.set(path, forKey: Keys.recordingOutputFolderPath)
+                } else {
+                    defaults.removeObject(forKey: Keys.recordingOutputFolderPath)
+                }
+            }
+        }
+    }
+
     @Published public var widgetOrder: [EdgeStarterWidgetID] {
         didSet {
             let normalized = Self.normalizeOrder(widgetOrder)
@@ -711,6 +871,14 @@ public final class EdgeDeckPreferences: ObservableObject {
             .flatMap(EdgeHotkeyPreset.init(rawValue:)) ?? .controlOptionE
         let storedSearchKey = defaults.string(forKey: Keys.searchShortcut)
             .flatMap(EdgeHotkeyPreset.init(rawValue:)) ?? .controlOptionSpace
+        let storedRecordKey = defaults.string(forKey: Keys.recordShortcut)
+            .flatMap(EdgeHotkeyPreset.init(rawValue:)) ?? .controlOptionR
+        let storedRecMaxDuration = min(max(defaults.object(forKey: Keys.recordingMaxDurationSeconds) as? Int ?? 0, 0), 3600)
+        let storedRecSystemAudio = defaults.object(forKey: Keys.recordingCaptureSystemAudio) as? Bool ?? true
+        let storedRecMicrophone = defaults.object(forKey: Keys.recordingCaptureMicrophone) as? Bool ?? false
+        let storedRecAutoGIF = defaults.object(forKey: Keys.recordingAutoExportGIF) as? Bool ?? false
+        let storedRecAutoCopy = defaults.object(forKey: Keys.recordingAutoCopyPath) as? Bool ?? true
+        let storedRecOutputPath = defaults.string(forKey: Keys.recordingOutputFolderPath)
         let rawOrder = (defaults.stringArray(forKey: Keys.widgetOrder) ?? [])
             .compactMap(EdgeStarterWidgetID.init(rawValue:))
         let rawHidden = (defaults.stringArray(forKey: Keys.hiddenWidgetIDs) ?? [])
@@ -752,12 +920,23 @@ public final class EdgeDeckPreferences: ObservableObject {
         let storedFeedURLs = Self.normalizeMarketplaceFeedURLs(
             defaults.stringArray(forKey: Keys.marketplaceFeedURLs) ?? []
         )
+        let storedDismissedStarterPrompt = defaults.object(forKey: Keys.hasDismissedStarterBundlePrompt) as? Bool ?? false
         let storedOpenWebExternal = defaults.object(forKey: Keys.openWebInExternalBrowserByDefault) as? Bool ?? true
         let storedPinnedSortMode = defaults.string(forKey: Keys.pinnedSortMode)
             .flatMap(EdgePinnedSortMode.init(rawValue:)) ?? .frequency
         let storedPinnedGroupedView = defaults.object(forKey: Keys.pinnedGroupedView) as? Bool ?? true
         let storedPinnedLayoutMode = defaults.string(forKey: Keys.pinnedLayoutMode)
             .flatMap(EdgePinnedLayoutMode.init(rawValue:)) ?? .list
+        let storedProjectsLayoutMode = defaults.string(forKey: Keys.projectsLayoutMode)
+            .flatMap(EdgePinnedLayoutMode.init(rawValue:)) ?? .list
+        let storedAIQuotaDisplayRemaining = defaults.object(forKey: Keys.aiQuotaDisplayRemaining) as? Bool ?? false
+        let storedCompletedPermissionOnboarding = defaults.object(forKey: Keys.hasCompletedPermissionOnboarding) as? Bool ?? false
+        let storedAutoCheckAppUpdates = defaults.object(forKey: Keys.autoCheckAppUpdates) as? Bool ?? true
+        let storedOfficialMarketplaceFeedEnabled = defaults.object(forKey: Keys.officialMarketplaceFeedEnabled) as? Bool ?? true
+        let storedMarketplaceIndexETag = defaults.string(forKey: Keys.marketplaceIndexETag)
+        let storedLastMarketplaceUpdateCheckAt = defaults.object(forKey: Keys.lastMarketplaceUpdateCheckAt) as? Date
+        let storedMultiHomeDiscoveryEnabled = defaults.object(forKey: Keys.multiHomeAgentDiscoveryEnabled) as? Bool ?? true
+        let storedMultiHomeExtraDirs = defaults.string(forKey: Keys.multiHomeExtraDirectories) ?? ""
         let storedAutoCopyMode = defaults.string(forKey: Keys.screenshotAutoCopyMode)
             .flatMap(EdgeMediaAutoCopyMode.init(rawValue:))
         let storedAutoCopyNewScreenshot = defaults.object(forKey: Keys.autoCopyNewScreenshotToClipboard) as? Bool
@@ -811,10 +990,20 @@ public final class EdgeDeckPreferences: ObservableObject {
         self.workbenchKeywords = storedWorkbenchKeywords
         self.workbenchScanDirectories = storedWorkbenchScanDirs
         self.marketplaceFeedURLs = storedFeedURLs
+        self.hasDismissedStarterBundlePrompt = storedDismissedStarterPrompt
         self.openWebInExternalBrowserByDefault = storedOpenWebExternal
         self.pinnedSortMode = storedPinnedSortMode
         self.pinnedGroupedView = storedPinnedGroupedView
         self.pinnedLayoutMode = storedPinnedLayoutMode
+        self.projectsLayoutMode = storedProjectsLayoutMode
+        self.aiQuotaDisplayRemaining = storedAIQuotaDisplayRemaining
+        self.hasCompletedPermissionOnboarding = storedCompletedPermissionOnboarding
+        self.autoCheckAppUpdates = storedAutoCheckAppUpdates
+        self.officialMarketplaceFeedEnabled = storedOfficialMarketplaceFeedEnabled
+        self.marketplaceIndexETag = storedMarketplaceIndexETag
+        self.lastMarketplaceUpdateCheckAt = storedLastMarketplaceUpdateCheckAt
+        self.multiHomeAgentDiscoveryEnabled = storedMultiHomeDiscoveryEnabled
+        self.multiHomeExtraDirectories = storedMultiHomeExtraDirs
         self.autoCopyNewScreenshotToClipboard = resolvedAutoCopyBool
         self.screenshotAutoCopyMode = resolvedAutoCopyMode
         self.importedImageAutoCopyMode = storedImportedAutoCopyMode
@@ -822,6 +1011,13 @@ public final class EdgeDeckPreferences: ObservableObject {
         self.ambientEdgeIndicator = storedAmbient
         self.drawerShortcut = storedDrawerKey
         self.searchShortcut = storedSearchKey
+        self.recordShortcut = storedRecordKey
+        self.recordingMaxDurationSeconds = storedRecMaxDuration
+        self.recordingCaptureSystemAudio = storedRecSystemAudio
+        self.recordingCaptureMicrophone = storedRecMicrophone
+        self.recordingAutoExportGIF = storedRecAutoGIF
+        self.recordingAutoCopyPath = storedRecAutoCopy
+        self.recordingOutputFolderPath = storedRecOutputPath
         self.widgetOrder = Self.normalizeOrder(rawOrder)
         self.hiddenWidgetIDs = Set(rawHidden)
 

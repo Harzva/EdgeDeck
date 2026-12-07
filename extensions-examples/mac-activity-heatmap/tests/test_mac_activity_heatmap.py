@@ -121,6 +121,139 @@ class MacActivityHeatmapTests(unittest.TestCase):
         self.assertFalse(notes["isLongRunning"])
         self.assertFalse(notes["isHighMemory"])
 
+    def test_rust_l1_native_binary_manifest_and_contract_parity(self):
+        import stat
+        import subprocess
+
+        ext_root = MODULE_PATH.parent
+        manifest = json.loads((ext_root / "manifest.json").read_text(encoding="utf-8"))
+        bin_rel = "bin/edgedeck-activity-heatmap"
+        for action in manifest["actions"]:
+            self.assertEqual(action["path"], bin_rel, action["id"])
+        bin_path = ext_root / bin_rel
+        self.assertTrue(bin_path.is_file() and not bin_path.is_symlink())
+        self.assertTrue(os.access(bin_path, os.X_OK))
+
+        sample_ps = "\n".join([
+            "  PID     ELAPSED    RSS COMM",
+            "  101   2-04:00:00 600000 /Applications/BrowserApp.app/Contents/MacOS/BrowserApp",
+            "  102     01:00:00 600000 /Applications/BrowserApp.app/Contents/Frameworks/BrowserApp Helper.app/Contents/MacOS/BrowserApp Helper",
+            "  201     03:15:00 102400 /System/Applications/Notes.app/Contents/MacOS/Notes",
+            "  401     00:45:00  51200 /Applications/IgnoredApp.app/Contents/MacOS/IgnoredApp",
+        ])
+
+        today = date(2026, 12, 7)
+        ledger = {
+            "schemaVersion": 1,
+            "days": {
+                (today - timedelta(days=10)).isoformat(): {
+                    "totalSeconds": 9000,
+                    "apps": {"com.apple.Safari": {"name": "Safari", "seconds": 9000}},
+                },
+                (today - timedelta(days=2)).isoformat(): {
+                    "totalSeconds": 8000,
+                    "apps": {
+                        "company.thebrowser.Browser": {"name": "Arc", "seconds": 5000},
+                        "com.ignored.App": {"name": "IgnoredApp", "seconds": 3000},
+                    },
+                },
+                (today - timedelta(days=1)).isoformat(): {
+                    "totalSeconds": 7600,
+                    "apps": {"com.apple.dt.Xcode": {"name": "Xcode", "seconds": 7600}},
+                },
+                today.isoformat(): {
+                    "totalSeconds": 15000,
+                    "apps": {
+                        "company.thebrowser.Browser": {"name": "Arc", "seconds": 10000},
+                        "com.cursor.App": {"name": "Cursor", "seconds": 5000},
+                    },
+                },
+            },
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            data_dir.mkdir()
+            activity_file = data_dir / "activity.json"
+            activity_file.write_text(json.dumps(ledger), encoding="utf-8")
+            ps_file = Path(tmp) / "sample_ps.txt"
+            ps_file.write_text(sample_ps, encoding="utf-8")
+
+            env = {
+                **os.environ,
+                "EDGEDECK_WIDGET_DATA_DIR": str(data_dir),
+                "EDGEDECK_EXT_CONFIG_JSON": json.dumps(
+                    {"weeksToShow": 16, "productiveMinutes": 120, "excludedApps": "IgnoredApp"}
+                ),
+            }
+            py_cfg = {"weeksToShow": 16, "productiveSeconds": 7200, "excludedApps": {"ignoredapp"}}
+
+            # 1. Card mode parity
+            py_card = MODULE.build_snapshot(activity_file, py_cfg, mode="card", today=today)
+            rs_card_proc = subprocess.run(
+                [str(bin_path), "status", "--mode", "card", "--today", today.isoformat()],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=True,
+            )
+            rs_card = json.loads(rs_card_proc.stdout)
+            py_card.pop("updatedAt", None)
+            rs_card.pop("updatedAt", None)
+            self.assertEqual(rs_card, py_card)
+
+            # 2. Workbench mode parity (including 168-day grid, 7d/30d leaderboards & ps uptime)
+            py_wb = MODULE.build_snapshot(activity_file, py_cfg, mode="workbench", today=today)
+            py_wb["state"]["runningAppsUptime"] = MODULE.collect_running_apps_uptime(
+                excluded_apps={"ignoredapp"}, ps_text=sample_ps
+            )
+            rs_wb_proc = subprocess.run(
+                [
+                    str(bin_path),
+                    "status",
+                    "--mode",
+                    "workbench",
+                    "--today",
+                    today.isoformat(),
+                    "--ps-file",
+                    str(ps_file),
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=True,
+            )
+            rs_wb = json.loads(rs_wb_proc.stdout)
+            py_wb.pop("updatedAt", None)
+            rs_wb.pop("updatedAt", None)
+            self.assertEqual(rs_wb, py_wb)
+
+            # 3. Live zero-subprocess Darwin kernel uptime path + clear_history 0600 check
+            live_proc = subprocess.run(
+                [str(bin_path), "status", "--mode", "workbench"],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=True,
+            )
+            live_snap = json.loads(live_proc.stdout)
+            self.assertIsInstance(live_snap["state"]["runningAppsUptime"], list)
+
+            clr_proc = subprocess.run(
+                [str(bin_path), "clear_history"],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=True,
+            )
+            self.assertTrue(json.loads(clr_proc.stdout)["ok"])
+            self.assertEqual(stat.S_IMODE(activity_file.stat().st_mode), 0o600)
+            self.assertEqual(json.loads(activity_file.read_text(encoding="utf-8"))["days"], {})
+
 
 if __name__ == "__main__":
     unittest.main()

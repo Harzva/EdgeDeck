@@ -19,3 +19,9 @@ servers.json
 __pycache__/
 *.pyc
 *.pyo
+
+# Rust L1 core build artifacts
+rust-core/target/
+
+# Local handoff prompt notes
+EdgeDeck-未完成需求交接提示词-*.md

@@ -54,13 +54,165 @@ public struct EdgeDwellStateMachine: Equatable, Sendable {
 
 /// Deterministic extractor for URLs, file URLs, and text strings dragged onto EdgeDeck screen edges.
 public enum EdgePasteboardDropExtractor {
+    public static let publicURLType = NSPasteboard.PasteboardType("public.url")
+    public static let publicUTF8PlainTextType = NSPasteboard.PasteboardType("public.utf8-plain-text")
+    public static let webURLsWithTitlesType = NSPasteboard.PasteboardType("WebURLsWithTitlesPboardType")
+
+    private static let disallowedSchemes: Set<String> = ["javascript", "data", "vbscript"]
+    private static let trailingCJKPunctuation: Set<Character> = Set("。，、；：！？）】》」』")
+    private static let trailingStripCharacters: Set<Character> = Set("。，、；：！？）】》」』”’")
+
+    private static let htmlAnchorRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"<a\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))[^>]*>(?:([\s\S]*?)</a>)?"#,
+        options: [.caseInsensitive]
+    )
+
+    private static let htmlTagStripRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"<[^>]+>"#,
+        options: []
+    )
+
+    private static let embeddedURLRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"https?://[^\s"'<>]+"#,
+        options: [.caseInsensitive]
+    )
+
     public static var supportedTypes: [NSPasteboard.PasteboardType] {
-        [.URL, .fileURL, .string]
+        let ordered: [NSPasteboard.PasteboardType] = [
+            .URL,
+            .fileURL,
+            .string,
+            .html,
+            publicURLType,
+            publicUTF8PlainTextType,
+            webURLsWithTitlesType,
+        ]
+        var unique: [NSPasteboard.PasteboardType] = []
+        for type in ordered where !unique.contains(type) {
+            unique.append(type)
+        }
+        return unique
     }
 
     @MainActor
     public static func canAccept(_ pasteboard: NSPasteboard) -> Bool {
         pasteboard.availableType(from: supportedTypes) != nil
+    }
+
+    /// Parses macOS `WebURLsWithTitlesPboardType` property lists (`[[urls], [titles]]`).
+    public static func extractFromWebURLsWithTitlesPropertyList(_ plist: Any) -> (urls: [URL], titledStrings: [String]) {
+        guard let outer = plist as? [Any],
+              let rawURLs = outer.first as? [String] else {
+            return ([], [])
+        }
+        let rawTitles = (outer.count > 1 ? outer[1] as? [String] : nil) ?? []
+
+        var urls: [URL] = []
+        var titledStrings: [String] = []
+
+        for (index, rawURL) in rawURLs.enumerated() {
+            let trimmedURL = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedURL.isEmpty,
+                  let parsed = URL(string: trimmedURL),
+                  isAcceptedURL(parsed) else {
+                continue
+            }
+            urls.append(parsed)
+
+            if index < rawTitles.count {
+                let cleanedTitle = rawTitles[index]
+                    .components(separatedBy: .whitespacesAndNewlines)
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleanedTitle.isEmpty && cleanedTitle != parsed.absoluteString {
+                    titledStrings.append("\(cleanedTitle)\n\(parsed.absoluteString)")
+                }
+            }
+        }
+
+        return (urls, titledStrings)
+    }
+
+    /// Parses HTML snippets to extract `<a ... href="http(s)://...">` URLs and optional link titles,
+    /// ignoring unsafe schemes such as `javascript:` and `data:`.
+    public static func extractFromHTML(_ html: String) -> (urls: [URL], titledStrings: [String]) {
+        guard !html.isEmpty, let regex = htmlAnchorRegex else {
+            return ([], [])
+        }
+        let nsHTML = html as NSString
+        let fullRange = NSRange(location: 0, length: nsHTML.length)
+        let matches = regex.matches(in: html, options: [], range: fullRange)
+
+        var urls: [URL] = []
+        var titledStrings: [String] = []
+
+        for match in matches {
+            let hrefRange: NSRange
+            if match.range(at: 1).location != NSNotFound {
+                hrefRange = match.range(at: 1)
+            } else if match.range(at: 2).location != NSNotFound {
+                hrefRange = match.range(at: 2)
+            } else if match.range(at: 3).location != NSNotFound {
+                hrefRange = match.range(at: 3)
+            } else {
+                continue
+            }
+
+            let rawHref = decodeHTMLEntities(nsHTML.substring(with: hrefRange))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !rawHref.isEmpty,
+                  let parsed = URL(string: rawHref),
+                  isSafeWebURL(parsed) else {
+                continue
+            }
+            urls.append(parsed)
+
+            let innerRange = match.range(at: 4)
+            if innerRange.location != NSNotFound {
+                let rawInner = nsHTML.substring(with: innerRange)
+                let stripped = stripHTMLTags(from: rawInner)
+                let cleanedTitle = decodeHTMLEntities(stripped)
+                    .components(separatedBy: .whitespacesAndNewlines)
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleanedTitle.isEmpty
+                    && cleanedTitle != parsed.absoluteString
+                    && !cleanedTitle.lowercased().hasPrefix("http://")
+                    && !cleanedTitle.lowercased().hasPrefix("https://") {
+                    titledStrings.append("\(cleanedTitle)\n\(parsed.absoluteString)")
+                }
+            }
+        }
+
+        return (urls, titledStrings)
+    }
+
+    /// Extracts embedded `http(s)://` URLs from free-form share text (e.g. WeChat `「标题」https://...` or Bilibili `【标题】https://b23.tv/...`).
+    public static func extractEmbeddedWebURLs(from text: String) -> [URL] {
+        guard !text.isEmpty, let regex = embeddedURLRegex else { return [] }
+        let nsText = text as NSString
+        let fullRange = NSRange(location: 0, length: nsText.length)
+        let matches = regex.matches(in: text, options: [], range: fullRange)
+
+        var result: [URL] = []
+        var seen: Set<String> = []
+        for match in matches {
+            guard let range = Range(match.range, in: text) else { continue }
+            let slice = String(text[range])
+            let boundary = slice.firstIndex(where: { trailingCJKPunctuation.contains($0) }) ?? slice.endIndex
+            let candidate = stripTrailingURLNoise(from: String(slice[..<boundary]))
+            guard !candidate.isEmpty,
+                  let url = URL(string: candidate),
+                  isSafeWebURL(url) else {
+                continue
+            }
+            if seen.insert(url.absoluteString).inserted {
+                result.append(url)
+            }
+        }
+        return result
     }
 
     @MainActor
@@ -71,6 +223,7 @@ public enum EdgePasteboardDropExtractor {
         var seenStrings: Set<String> = []
 
         func appendURL(_ url: URL) {
+            guard isAcceptedURL(url) else { return }
             let key = url.isFileURL ? url.standardizedFileURL.path : url.absoluteString
             if seenURLs.insert(key).inserted {
                 urls.append(url)
@@ -85,34 +238,199 @@ public enum EdgePasteboardDropExtractor {
             }
         }
 
+        func appendPlainText(_ rawText: String) {
+            appendString(rawText)
+            for embedded in extractEmbeddedWebURLs(from: rawText) {
+                appendURL(embedded)
+            }
+        }
+
+        func appendHTML(_ html: String) {
+            let extracted = extractFromHTML(html)
+            for url in extracted.urls {
+                appendURL(url)
+            }
+            for titled in extracted.titledStrings {
+                appendString(titled)
+            }
+        }
+
+        func appendWebURLsWithTitles(_ plist: Any) {
+            let extracted = extractFromWebURLsWithTitlesPropertyList(plist)
+            for url in extracted.urls {
+                appendURL(url)
+            }
+            for titled in extracted.titledStrings {
+                appendString(titled)
+            }
+        }
+
+        func appendRawURLString(_ raw: String) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            if let parsed = URL(string: trimmed), isAcceptedURL(parsed) {
+                appendURL(parsed)
+                return
+            }
+            for embedded in extractEmbeddedWebURLs(from: trimmed) {
+                appendURL(embedded)
+            }
+        }
+
+        // 1. Browser drag payload: WebURLsWithTitlesPboardType (Chrome / Arc / Safari)
+        if pasteboard.types?.contains(webURLsWithTitlesType) == true,
+           let plist = pasteboard.propertyList(forType: webURLsWithTitlesType) {
+            appendWebURLsWithTitles(plist)
+        }
+
+        // 2. Native NSURL objects
         if let readURLs = pasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] {
             for url in readURLs {
                 appendURL(url)
             }
         }
 
+        // 3. Per-item pasteboard representations
+        let publicURLNameType = NSPasteboard.PasteboardType("public.url-name")
         for item in pasteboard.pasteboardItems ?? [] {
             if let rawFile = item.string(forType: .fileURL),
                let fileURL = URL(string: rawFile)?.standardizedFileURL,
                fileURL.isFileURL {
                 appendURL(fileURL)
             }
-            if let rawURL = item.string(forType: .URL),
-               let parsed = URL(string: rawURL.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                appendURL(parsed)
+            var itemWebURL: URL?
+            if let rawURL = item.string(forType: .URL) {
+                appendRawURLString(rawURL)
+                if let parsed = URL(string: rawURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+                   isSafeWebURL(parsed) {
+                    itemWebURL = parsed
+                }
+            }
+            if let rawPublicURL = item.string(forType: publicURLType) {
+                appendRawURLString(rawPublicURL)
+                if itemWebURL == nil,
+                   let parsed = URL(string: rawPublicURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+                   isSafeWebURL(parsed) {
+                    itemWebURL = parsed
+                }
+            }
+            if let url = itemWebURL,
+               let urlName = item.string(forType: publicURLNameType)?
+                .components(separatedBy: .whitespacesAndNewlines)
+                .filter({ !$0.isEmpty })
+                .joined(separator: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               !urlName.isEmpty,
+               urlName != url.absoluteString {
+                appendString("\(urlName)\n\(url.absoluteString)")
+            }
+            if let rawHTML = item.string(forType: .html) {
+                appendHTML(rawHTML)
+            } else if let htmlData = item.data(forType: .html),
+                      let decodedHTML = String(data: htmlData, encoding: .utf8) {
+                appendHTML(decodedHTML)
             }
             if let rawText = item.string(forType: .string) {
-                appendString(rawText)
+                appendPlainText(rawText)
+            }
+            if let rawUTF8 = item.string(forType: publicUTF8PlainTextType) {
+                appendPlainText(rawUTF8)
             }
         }
 
+        // 4. Pasteboard-level fallbacks (HTML, public.url, plain text strings)
+        if let rawPublicURL = pasteboard.string(forType: publicURLType) {
+            appendRawURLString(rawPublicURL)
+        }
+        if let rawHTML = pasteboard.string(forType: .html) {
+            appendHTML(rawHTML)
+        } else if let htmlData = pasteboard.data(forType: .html),
+                  let decodedHTML = String(data: htmlData, encoding: .utf8) {
+            appendHTML(decodedHTML)
+        }
+        if let rawUTF8 = pasteboard.string(forType: publicUTF8PlainTextType) {
+            appendPlainText(rawUTF8)
+        }
         if let readStrings = pasteboard.readObjects(forClasses: [NSString.self], options: nil) as? [String] {
             for text in readStrings {
-                appendString(text)
+                appendPlainText(text)
             }
         }
 
         return (urls, strings)
+    }
+
+    private static func isSafeWebURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host,
+              !host.isEmpty else {
+            return false
+        }
+        return true
+    }
+
+    private static func isAcceptedURL(_ url: URL) -> Bool {
+        if url.isFileURL {
+            return true
+        }
+        guard let scheme = url.scheme?.lowercased(),
+              !disallowedSchemes.contains(scheme) else {
+            return false
+        }
+        if scheme == "http" || scheme == "https" {
+            return url.host?.isEmpty == false
+        }
+        return !scheme.isEmpty
+    }
+
+    private static func stripHTMLTags(from raw: String) -> String {
+        guard let regex = htmlTagStripRegex else { return raw }
+        let range = NSRange(location: 0, length: (raw as NSString).length)
+        return regex.stringByReplacingMatches(in: raw, options: [], range: range, withTemplate: " ")
+    }
+
+    private static func decodeHTMLEntities(_ raw: String) -> String {
+        raw
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&apos;", with: "'")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&nbsp;", with: " ")
+    }
+
+    private static func stripTrailingURLNoise(from raw: String) -> String {
+        var result = raw
+        while let last = result.last {
+            if trailingStripCharacters.contains(last) {
+                result.removeLast()
+                continue
+            }
+            if last == ")" {
+                let opens = result.filter { $0 == "(" }.count
+                let closes = result.filter { $0 == ")" }.count
+                if closes > opens {
+                    result.removeLast()
+                    continue
+                }
+            }
+            if last == "]" {
+                let opens = result.filter { $0 == "[" }.count
+                let closes = result.filter { $0 == "]" }.count
+                if closes > opens {
+                    result.removeLast()
+                    continue
+                }
+            }
+            if last == "," || last == ";" {
+                result.removeLast()
+                continue
+            }
+            break
+        }
+        return result
     }
 }
 
@@ -201,7 +519,7 @@ public final class EdgeHoverSensor {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 self?.updateGeometry()
             }
         }

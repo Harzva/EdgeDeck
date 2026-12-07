@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 2,
+  "id": "botstudio-bridge",
+  "name": "Bot Studio 连接器",
+  "subtitle": "只读发现本机 Bot Studio 桌面智能体，一键唤起对话或固定到左侧栏（零 TCC · 防递归）",
+  "version": "1.0.0",
+  "icon": "sparkles.rectangle.stack",
+  "order": 15,
+  "entry": "workbench/index.html",
+  "pinTo": ["drawer"],
+  "statusAction": "status",
+  "hasWorkbench": true,
+  "quickActionIDs": ["status", "open_app"],
+  "configSchema": [
+    {
+      "key": "maxBots",
+      "type": "number",
+      "title": "最多展示 Bot 数",
+      "description": "单次只读发现并展示的 Bot Studio 智能体上限（4–40）",
+      "defaultValue": 16,
+      "min": 4,
+      "max": 40,
+      "step": 2
+    },
+    {
+      "key": "preferredSide",
+      "type": "enum",
+      "title": "默认固定边缘甲板",
+      "description": "点击「固定到侧边栏」时写入的目标甲板方向",
+      "defaultValue": "left",
+      "options": [
+        { "value": "left", "label": "左侧工作台甲板" },
+        { "value": "right", "label": "右侧组件甲板" }
+      ]
+    },
+    {
+      "key": "includeOfflineHint",
+      "type": "boolean",
+      "title": "离线时显示一键启动入口",
+      "description": "当 Bot Studio 未运行时，在卡片中提供一键启动桌面端入口",
+      "defaultValue": true
+    }
+  ],
+  "actions": [
+    {
+      "id": "status",
+      "title": "刷新 Bot 列表",
+      "icon": "arrow.clockwise",
+      "path": "botstudio_bridge.py",
+      "args": ["status"],
+      "readOnly": true,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 6
+    },
+    {
+      "id": "open_app",
+      "title": "打开 Bot Studio",
+      "icon": "arrow.up.forward.app",
+      "path": "botstudio_bridge.py",
+      "args": ["open_app"],
+      "readOnly": false,
+      "allowURLTrigger": true,
+      "timeoutSeconds": 6
+    },
+    {
+      "id": "open_bot",
+      "title": "在 Bot Studio 打开 Bot",
+      "icon": "bubble.left.and.bubble.right",
+      "path": "botstudio_bridge.py",
+      "args": ["open_bot"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 6
+    },
+    {
+      "id": "pin_bot",
+      "title": "固定 Bot 到 EdgeDeck 侧边栏",
+      "icon": "pin",
+      "path": "botstudio_bridge.py",
+      "args": ["pin_bot"],
+      "readOnly": false,
+      "allowURLTrigger": false,
+      "timeoutSeconds": 6
+    }
+  ]
+}

@@ -745,8 +745,71 @@ final class EdgeDeckCoordinator: ObservableObject {
                 EdgeClipboardHistoryMonitor.shared.syncAfterExternalMutation()
             }
         }
+        EdgeScreenRecorderEngine.shared.$state
+            .sink { [weak self] _ in
+                Task { @MainActor in
+                    guard self != nil else { return }
+                    EdgeRecordingHUDController.shared.sync(
+                        engine: EdgeScreenRecorderEngine.shared,
+                        onStop: {
+                            Task { @MainActor in
+                                await EdgeScreenRecorderEngine.shared.stopRecording(cancelled: false)
+                            }
+                        },
+                        onCancel: {
+                            Task { @MainActor in
+                                await EdgeScreenRecorderEngine.shared.stopRecording(cancelled: true)
+                            }
+                        }
+                    )
+                }
+            }
+            .store(in: &cancellables)
+
+        EdgeScreenRecorderEngine.shared.onRecordingFinished = { [weak self] _ in
+            guard let self else { return }
+            if self.preferences.autoRevealDrawerOnNewScreenshot {
+                self.openScreenshotShelf()
+                NotificationCenter.default.post(
+                    name: EdgeScreenRecorderEngine.didFinishRecordingRevealNotification,
+                    object: nil
+                )
+            }
+        }
+
         startPushAsideManager()
         extensionManager.start(autoRefresh: true, useInternalWatcher: false)
+        EdgeAppUpdateManager.shared.start(
+            preferences: preferences,
+            autoCheckEnabled: preferences.autoCheckAppUpdates
+        )
+        preferences.$autoCheckAppUpdates
+            .dropFirst()
+            .removeDuplicates()
+            .sink { enabled in
+                Task { @MainActor in
+                    EdgeAppUpdateManager.shared.setAutomaticChecksEnabled(enabled)
+                }
+            }
+            .store(in: &cancellables)
+        preferences.$screenshotAuthorizedFolderPath
+            .dropFirst()
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                Task { @MainActor in
+                    self?.syncFileWatchScreenshotDirectories()
+                }
+            }
+            .store(in: &cancellables)
+        EdgeMarketplaceUpdateCoordinator.shared.onMetadataPersisted = { [weak self] etag, checkedAt in
+            guard let self else { return }
+            self.preferences.marketplaceIndexETag = etag
+            self.preferences.lastMarketplaceUpdateCheckAt = checkedAt
+        }
+        EdgeMarketplaceUpdateCoordinator.shared.scheduleStartupCheck(
+            extensionManager: extensionManager,
+            preferences: preferences
+        )
         hotkeyManager.start(
             preferences: preferences,
             onToggleDrawer: { [weak self] in
@@ -754,6 +817,9 @@ final class EdgeDeckCoordinator: ObservableObject {
             },
             onToggleSearch: { [weak self] in
                 self?.toggleSearch()
+            },
+            onToggleRecord: { [weak self] in
+                self?.toggleQuickWindowRecording()
             }
         )
     }
@@ -766,6 +832,11 @@ final class EdgeDeckCoordinator: ObservableObject {
         screenshotStore.onNewScreenshotsDetected = nil
         fileWatchCoordinator.stop()
         hotkeyManager.stop()
+        EdgeWindowPickerOverlayController.shared.dismiss(notifyCancel: false)
+        EdgeRecordingHUDController.shared.hide()
+        EdgeScreenRecorderEngine.shared.onRecordingFinished = nil
+        EdgePermissionDragGuideController.shared.dismiss()
+        EdgeMarketplaceUpdateCoordinator.shared.cancelScheduledStartupCheck()
         for side in EdgeDockSide.allCases {
             hoverSensors[side]?.stop()
             venomControllers[side]?.tearDown()
@@ -1070,6 +1141,20 @@ final class EdgeDeckCoordinator: ObservableObject {
 
     func openAICollector() {
         openDrawer(on: .left, initialRailMode: .aiCollector)
+    }
+
+    func toggleQuickWindowRecording() {
+        EdgeScreenRecorderEngine.shared.toggleInteractiveWindowRecording(
+            preferences: preferences,
+            store: .shared,
+            onPermissionMissing: { [weak self] in
+                self?.openScreenshotShelf()
+                NotificationCenter.default.post(
+                    name: EdgeScreenRecorderEngine.didFinishRecordingRevealNotification,
+                    object: nil
+                )
+            }
+        )
     }
 
     func togglePinnedSortMode() {
@@ -1807,6 +1892,19 @@ final class EdgeDeckAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         EdgeDeckCoordinator.shared.startRuntime()
+        EdgePermissionOnboardingWindowController.shared.showIfNeeded(
+            hasCompletedOnboarding: EdgeDeckPreferences.shared.hasCompletedPermissionOnboarding,
+            preferences: EdgeDeckPreferences.shared,
+            skinStore: EdgeSkinStore.shared,
+            screenshotStore: EdgeScreenshotShelfStore.shared,
+            arguments: arguments,
+            onScreenshotFolderChanged: {
+                EdgeDeckCoordinator.shared.syncFileWatchScreenshotDirectories()
+            },
+            onComplete: {
+                EdgeDeckPreferences.shared.hasCompletedPermissionOnboarding = true
+            }
+        )
 
         if arguments.contains(EdgeDeckLaunchArguments.openWorkbenchFlag) {
             EdgeDeckCoordinator.shared.openWorkbench()
@@ -1878,6 +1976,7 @@ struct EdgeDeckApp: App {
     }
 }
 
+@MainActor
 private struct EdgeMenuBarPopoverView: View {
     @ObservedObject var preferences: EdgeDeckPreferences
     @ObservedObject var extensionManager: EdgeExtensionManager
@@ -1885,6 +1984,9 @@ private struct EdgeMenuBarPopoverView: View {
     @ObservedObject var skinStore: EdgeSkinStore
     @ObservedObject var coordinator: EdgeDeckCoordinator
     @ObservedObject private var memoryRegistry = EdgeMemoryRegistry.shared
+    @ObservedObject private var permissionManager = EdgePermissionManager.shared
+    @ObservedObject private var appUpdater = EdgeAppUpdateManager.shared
+    @ObservedObject private var marketplaceUpdates = EdgeMarketplaceUpdateCoordinator.shared
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.edgeAppearanceMode) private var appearanceMode
     @Environment(\.edgeActiveSkin) private var activeSkin
@@ -1913,6 +2015,7 @@ private struct EdgeMenuBarPopoverView: View {
         .frame(width: 288)
         .onAppear {
             _ = memoryRegistry.refreshSnapshot()
+            permissionManager.refreshStatuses(preferences: preferences)
         }
     }
 
@@ -2015,11 +2118,20 @@ private struct EdgeMenuBarPopoverView: View {
                         Text("插件市场")
                             .font(.system(size: 12, weight: .semibold))
                             .lineLimit(1)
-                        Text("\(EdgeMarketplaceCatalog.curatedItems.count)")
-                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Capsule(style: .continuous).fill(accent.opacity(0.16)))
+                        if marketplaceUpdates.updateCount > 0 {
+                            Text("有 \(marketplaceUpdates.updateCount) 个更新")
+                                .font(.system(size: 9.5, weight: .bold).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule(style: .continuous).fill(accent))
+                        } else {
+                            Text("\(EdgeMarketplaceCatalog.curatedItems.count)")
+                                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Capsule(style: .continuous).fill(accent.opacity(0.16)))
+                        }
                     }
                     .foregroundStyle(accent)
                     .frame(maxWidth: .infinity)
@@ -2085,6 +2197,18 @@ private struct EdgeMenuBarPopoverView: View {
                 coordinator.openScreenshotShelf()
             }
 
+            let isRecordingNow: Bool = {
+                if case .recording = EdgeScreenRecorderEngine.shared.state { return true }
+                return false
+            }()
+            menuRowButton(
+                title: isRecordingNow ? "停止窗口录屏" : "点选窗口录屏",
+                symbol: isRecordingNow ? "stop.circle.fill" : "record.circle",
+                trailingText: preferences.recordShortcut == .disabled ? nil : preferences.recordShortcut.displayName
+            ) {
+                coordinator.toggleQuickWindowRecording()
+            }
+
             menuRowButton(
                 title: "皮肤市场与毒液设置",
                 symbol: "paintpalette",
@@ -2108,6 +2232,26 @@ private struct EdgeMenuBarPopoverView: View {
             ) {
                 coordinator.openWorkbench()
             }
+
+            menuRowButton(
+                title: "系统权限与启动引导",
+                symbol: "checkmark.shield",
+                trailingText: permissionManager.summary.compactBadgeText
+            ) {
+                EdgePermissionOnboardingWindowController.shared.show(
+                    preferences: preferences,
+                    skinStore: skinStore,
+                    screenshotStore: coordinator.screenshotStore,
+                    onScreenshotFolderChanged: {
+                        coordinator.syncFileWatchScreenshotDirectories()
+                    },
+                    onComplete: {
+                        preferences.hasCompletedPermissionOnboarding = true
+                    }
+                )
+            }
+
+            EdgeMenuBarUpdateRow(updateManager: appUpdater)
         }
     }
 
