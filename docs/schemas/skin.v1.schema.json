@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://edgedeck.io/schemas/skin.v1.schema.json",
   "title": "EdgeDeck Declarative Skin Protocol v1",
-  "description": "Pure-data declarative skin specification for EdgeDeck (~/Library/Application Support/EdgeDeck/Skins/<skin-id>/skin.json). Strictly forbids images, custom fonts, URLs, or executable code; UTF-8 JSON must be <= 64 KB (65536 bytes). Enforced at runtime by EdgeSkinSanitizer.",
+  "description": "Pure-data declarative skin specification for EdgeDeck (~/Library/Application Support/EdgeDeck/Skins/<skin-id>/skin.json). Supports optional local static background image inside the skin folder (<= 4 MB, symlink-free, png/webp/jpg/jpeg/heic); strictly forbids custom fonts, remote URLs, or executable code. UTF-8 JSON must be <= 64 KB (65536 bytes). Enforced at runtime by EdgeSkinSanitizer.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -166,6 +166,75 @@
           "maximum": 1.0,
           "default": 0.35,
           "description": "Edge micro-glow opacity around the liquid bulge, clamped to [0.0, 1.0]."
+        }
+      }
+    },
+    "background": {
+      "type": "object",
+      "description": "Optional backward-compatible local background image configuration for rich sidebar/drawer skins. Omitting this field keeps pure-color/glass behavior.",
+      "additionalProperties": false,
+      "required": [
+        "imagePath"
+      ],
+      "properties": {
+        "imagePath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240,
+          "pattern": "^(?!/)(?!.*\\\\)(?!.*://)(?!.*(?:^|/)\\.\\.(?:/|$)).+\\.(png|webp|jpg|jpeg|heic|PNG|WEBP|JPG|JPEG|HEIC)$",
+          "description": "Relative path inside the skin directory (e.g. 'bg.webp' or 'assets/bg.png'). Must stay inside the skin folder without symlinks and be <= 4 MB."
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 0.95,
+          "default": 0.38,
+          "description": "Background image opacity clamped to [0.05, 0.95]."
+        },
+        "blurRadius": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 24.0,
+          "default": 0.0,
+          "description": "Optional Gaussian blur radius in points clamped to [0.0, 24.0]."
+        },
+        "scrimHex": {
+          "$ref": "#/$defs/hexColor",
+          "description": "Optional readability scrim tint hex color. When omitted, falls back to palette.baseHex."
+        },
+        "scrimOpacity": {
+          "type": "number",
+          "minimum": 0.15,
+          "maximum": 0.92,
+          "default": 0.52,
+          "description": "Readability scrim overlay opacity clamped to [0.15, 0.92] to guarantee crisp foreground text contrast."
+        },
+        "contentMode": {
+          "type": "string",
+          "enum": [
+            "fill",
+            "fit",
+            "top",
+            "bottom"
+          ],
+          "default": "fill",
+          "description": "Image aspect scaling/placement mode. Unknown values safely fall back to 'fill'."
+        },
+        "alignment": {
+          "type": "string",
+          "enum": [
+            "center",
+            "top",
+            "bottom",
+            "leading",
+            "trailing",
+            "topLeading",
+            "topTrailing",
+            "bottomLeading",
+            "bottomTrailing"
+          ],
+          "default": "center",
+          "description": "Image alignment anchor within the deck surface. Unknown values safely fall back to 'center'."
         }
       }
     }

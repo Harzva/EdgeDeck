@@ -3,10 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>EdgeDeck v0.4.0 — 极轻原生 macOS 边缘甲板与 AI 工作台</title>
-  <meta name="description" content="EdgeDeck 是一款约 18 MB 内存、0.0% 静止 CPU、零 TCC 权限的 macOS 边缘效率平台：Venom 液态边缘、12+ 卡片/三线框双表面皮肤、悬停聚焦组件、左侧 AI 智能体扩展坞与免编译插件生态。">
+  <title>EdgeDeck v0.9.1 — 极轻原生 macOS 三边甲板、贴顶灵动岛与 AI 工作台</title>
+  <meta name="description" content="EdgeDeck 是一款约 18 MB 内存、0.0% 静止 CPU、零 TCC 权限的 macOS 三边效率平台：贴顶灵动岛、全周 Venom 液态磁吸、52 款皮肤与 10 套三边联名套装、18 款官方免编译插件、57 枚图标包与左侧 AI 多账号工作台。">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%234F6BFF'/%3E%3Cstop offset='40%25' stop-color='%239B5CFF'/%3E%3Cstop offset='72%25' stop-color='%23EC5C8B'/%3E%3Cstop offset='100%25' stop-color='%23F58840'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%230B0B10'/%3E%3Crect x='2' y='2' width='60' height='60' rx='14' fill='none' stroke='url(%23g)' stroke-width='2.5' opacity='0.9'/%3E%3Crect x='14' y='13' width='36' height='7' rx='3.5' fill='url(%23g)'/%3E%3Crect x='14' y='25' width='8' height='26' rx='4' fill='%23F7F7FA' opacity='0.88'/%3E%3Crect x='42' y='25' width='8' height='26' rx='4' fill='%23F7F7FA' opacity='0.88'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./tri-edge.css">
 </head>
 <body class="deck-right">
   <a class="skip-link" href="#hero">跳到主要内容</a>
@@ -14,266 +15,220 @@
   <!-- Top-center luminous editorial aurora -->
   <div class="hero-aurora" aria-hidden="true"></div>
 
-  <!-- Live drag-to-snap architectural ghost preview -->
-  <div id="snap-ghost" class="snap-ghost" data-side="top" aria-hidden="true">
-    <svg class="snap-ghost-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
-      <path class="snap-ghost-fill" d=""></path>
-      <path class="snap-ghost-rim" d=""></path>
-    </svg>
-    <span class="snap-ghost-label" id="snap-ghost-label">松手停靠到顶部</span>
+  <!-- Swivora-style Auto-Tour Ghost Cursor & Step Pill -->
+  <div id="ed-tour-cursor" class="ed-tour-cursor" aria-hidden="true"></div>
+  <div id="ed-tour-pill" class="ed-tour-pill" role="status" aria-live="polite">
+    <span class="ed-tour-dot" aria-hidden="true"></span>
+    <span id="ed-tour-pill-text">正在演示三边互动…</span>
   </div>
 
-  <!-- LIVE Interactive Architectural Edge Panel (flush to Right / Top / Left edge) -->
-  <aside id="live-deck" class="live-deck arch-panel" data-side="right" data-theme="dark" data-skin="obsidian" data-surface="cards" aria-label="EdgeDeck 实时交互边缘甲板">
-    <div class="arch-blur-layer" aria-hidden="true"></div>
-    <svg class="arch-bg-svg" aria-hidden="true" focusable="false">
-      <defs>
-        <linearGradient id="liveObsidianFill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#060609" stop-opacity="0.95"/>
-          <stop offset="100%" stop-color="#0B0B10" stop-opacity="0.96"/>
-        </linearGradient>
-        <linearGradient id="livePorcelainFill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#FBFBFD" stop-opacity="0.91"/>
-          <stop offset="100%" stop-color="#F3F4F8" stop-opacity="0.93"/>
-        </linearGradient>
-        <linearGradient id="liveDarkRim" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stop-color="rgba(255,255,255,0.24)"/>
-          <stop offset="48%" stop-color="rgba(157,180,255,0.16)"/>
-          <stop offset="100%" stop-color="rgba(255,255,255,0.08)"/>
-        </linearGradient>
-        <linearGradient id="liveLightRim" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="rgba(255,255,255,0.96)"/>
-          <stop offset="100%" stop-color="rgba(255,255,255,0.68)"/>
-        </linearGradient>
-      </defs>
-      <path class="arch-fill" d=""></path>
-      <path class="arch-outer-rim" d=""></path>
-      <path class="arch-rim" d=""></path>
-    </svg>
-
-    <div class="arch-content">
-      <!-- Drag grip + edge & theme switcher -->
-      <header class="deck-header">
-        <div id="deck-drag-handle" class="deck-drag-handle" role="button" tabindex="0" aria-label="按住拖动或轻甩切换左、顶、右停靠边" title="拖住轻甩即可换边">
-          <span class="deck-grip-pill" aria-hidden="true"></span>
-          <span class="deck-drag-hint">拖动轻甩</span>
+  <!-- 1. COMPACT TOP DYNAMIC ISLAND (True-to-Mac 316x38 -> Peek 452x86 -> Expanded 504x128) -->
+  <aside id="ed-top-island" class="ed-top-island" data-state="compact" role="region" aria-label="EdgeDeck 贴顶灵动岛" aria-expanded="false" title="悬停展开皮肤横幅，点击展开空投暂存带">
+    <div class="ed-island-bg" aria-hidden="true"></div>
+    <div class="ed-island-scrim" aria-hidden="true"></div>
+    <div class="ed-island-inner">
+      <div class="ed-island-compact-row">
+        <div class="ed-island-id">
+          <span class="ed-island-avatar" aria-hidden="true"></span>
+          <span id="ed-island-title" class="ed-island-title">伏黑惠 · 十影嵌合</span>
         </div>
-
-        <div class="deck-toolbar">
-          <div class="deck-edge-group" role="group" aria-label="选择停靠边缘">
-            <button type="button" class="deck-edge-btn" data-dock-btn="left" aria-pressed="false" title="停靠到左侧">左</button>
-            <button type="button" class="deck-edge-btn" data-dock-btn="top" aria-pressed="false" title="停靠到顶部">顶</button>
-            <button type="button" class="deck-edge-btn is-active" data-dock-btn="right" aria-pressed="true" title="停靠到右侧">右</button>
-          </div>
-
-          <div class="deck-surface-group" role="group" aria-label="切换卡片或三线框双表面">
-            <button type="button" class="deck-surface-btn is-active" data-surface-btn="cards" aria-pressed="true" title="卡片容器风格">卡片</button>
-            <button type="button" class="deck-surface-btn" data-surface-btn="hairline" aria-pressed="false" title="极简三线框风格">三线</button>
-          </div>
-
-          <button type="button" id="deck-theme-toggle" class="deck-icon-chip" aria-label="快速切换黑曜石深色或素瓷浅色" title="切换深色 / 素瓷浅色">
-            <svg class="icon-sun" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-              <circle cx="8" cy="8" r="3"/>
-              <path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"/>
-            </svg>
-            <svg class="icon-moon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M13.2 9.8A5.5 5.5 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7Z"/>
-            </svg>
-          </button>
+        <div class="ed-island-badges">
+          <span id="ed-island-drop-count" class="ed-island-pill">2 暂存</span>
+          <span id="ed-island-venom-pill" class="ed-island-pill ed-island-pill-accent">Venom ON</span>
         </div>
-
-        <div class="deck-skin-strip" role="group" aria-label="切换边缘皮肤主题">
-          <div class="skin-dots">
-            <button type="button" class="skin-dot is-active" data-skin-btn="obsidian" title="Obsidian 曜石纯黑" aria-label="Obsidian 曜石纯黑" aria-pressed="true" style="--sw-base:#09090F;--sw-accent:#6E9BFF"></button>
-            <button type="button" class="skin-dot" data-skin-btn="midnight" title="Midnight 午夜深蓝" aria-label="Midnight 午夜深蓝" aria-pressed="false" style="--sw-base:#0B162C;--sw-accent:#7CC4FF"></button>
-            <button type="button" class="skin-dot" data-skin-btn="graphite" title="Graphite 钛金石墨" aria-label="Graphite 钛金石墨" aria-pressed="false" style="--sw-base:#1A1A1F;--sw-accent:#F5B864"></button>
-            <button type="button" class="skin-dot" data-skin-btn="emerald" title="Emerald 幽谷墨绿" aria-label="Emerald 幽谷墨绿" aria-pressed="false" style="--sw-base:#091B15;--sw-accent:#34D399"></button>
-            <button type="button" class="skin-dot" data-skin-btn="amethyst" title="Amethyst 暮夜紫晶" aria-label="Amethyst 暮夜紫晶" aria-pressed="false" style="--sw-base:#150D22;--sw-accent:#C084FC"></button>
-            <button type="button" class="skin-dot" data-skin-btn="cyber-neon" title="Cyber Neon 赛博霓虹" aria-label="Cyber Neon 赛博霓虹" aria-pressed="false" style="--sw-base:#080814;--sw-accent:#22D3EE"></button>
-            <button type="button" class="skin-dot skin-dot-light" data-skin-btn="porcelain" title="Porcelain 素瓷浅色" aria-label="Porcelain 素瓷浅色" aria-pressed="false" style="--sw-base:#F6F7FB;--sw-accent:#3B5BFF"></button>
-          </div>
-          <span id="deck-skin-name" class="deck-skin-name">曜石纯黑</span>
-        </div>
-      </header>
-
-      <!-- Concentric Inner Widget Deck (Focus Hover-Peek + Cards/Hairline Dual Surface) -->
-      <div class="deck-widgets" id="deck-widgets">
-        <!-- Widget 1: System Pulse (Pinned Expanded by Default) -->
-        <section class="deck-card deck-pulse is-expanded is-pinned" data-focus-row="pulse" data-pinned="true" aria-label="系统状态环">
-          <div class="deck-card-head focus-row-head" role="button" tabindex="0" aria-expanded="true">
-            <span class="deck-card-title-wrap">
-              <span class="focus-dot-icon" aria-hidden="true"></span>
-              <span class="deck-card-title">系统状态</span>
-              <span class="focus-pin-mark" title="已固定展开">●</span>
-            </span>
-            <div class="deck-card-meta">
-              <span id="pulse-compact-metric" class="focus-summary-metric mono-num">18% · 17 MB</span>
-              <span id="pulse-time" class="mono-num">09:41</span>
-              <button type="button" class="focus-pin-btn" data-toggle-pin="pulse" title="切换固定 / 悬停聚焦">固定</button>
-              <button type="button" id="pulse-refresh" class="deck-mini-btn" aria-label="刷新系统状态">刷新</button>
-            </div>
-          </div>
-          <div class="focus-row-body">
-            <div class="pulse-rings-row">
-              <div class="pulse-ring-item" data-metric="cpu">
-                <div class="ring-wrap">
-                  <svg viewBox="0 0 56 56" width="52" height="52" aria-hidden="true">
-                    <defs>
-                      <linearGradient id="ringCpuGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                        <stop offset="0%" stop-color="#4F6BFF"/>
-                        <stop offset="100%" stop-color="#7EA6FF"/>
-                      </linearGradient>
-                    </defs>
-                    <circle class="ring-track" cx="28" cy="28" r="23"/>
-                    <circle id="ring-cpu-arc" class="ring-arc ring-cpu" cx="28" cy="28" r="23" stroke="url(#ringCpuGrad)"/>
-                  </svg>
-                  <span id="ring-cpu-val" class="ring-val mono-num">18%</span>
-                </div>
-                <span class="ring-name">CPU</span>
-                <span id="ring-cpu-sub" class="ring-sub mono-num">负载 1.4</span>
-              </div>
-
-              <div class="pulse-ring-item" data-metric="mem">
-                <div class="ring-wrap">
-                  <svg viewBox="0 0 56 56" width="52" height="52" aria-hidden="true">
-                    <defs>
-                      <linearGradient id="ringMemGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                        <stop offset="0%" stop-color="#22C58B"/>
-                        <stop offset="100%" stop-color="#5EEAD4"/>
-                      </linearGradient>
-                    </defs>
-                    <circle class="ring-track" cx="28" cy="28" r="23"/>
-                    <circle id="ring-mem-arc" class="ring-arc ring-mem" cx="28" cy="28" r="23" stroke="url(#ringMemGrad)"/>
-                  </svg>
-                  <span id="ring-mem-val" class="ring-val mono-num">54%</span>
-                </div>
-                <span class="ring-name">内存</span>
-                <span id="ring-mem-sub" class="ring-sub mono-num">17/32G</span>
-              </div>
-
-              <div class="pulse-ring-item" data-metric="disk">
-                <div class="ring-wrap">
-                  <svg viewBox="0 0 56 56" width="52" height="52" aria-hidden="true">
-                    <defs>
-                      <linearGradient id="ringDiskGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                        <stop offset="0%" stop-color="#8B5CF6"/>
-                        <stop offset="100%" stop-color="#EC6090"/>
-                      </linearGradient>
-                    </defs>
-                    <circle class="ring-track" cx="28" cy="28" r="23"/>
-                    <circle id="ring-disk-arc" class="ring-arc ring-disk" cx="28" cy="28" r="23" stroke="url(#ringDiskGrad)"/>
-                  </svg>
-                  <span id="ring-disk-val" class="ring-val mono-num">68%</span>
-                </div>
-                <span class="ring-name">磁盘</span>
-                <span id="ring-disk-sub" class="ring-sub mono-num">342G 剩</span>
-              </div>
-            </div>
-            <div class="self-footprint-line">
-              <span class="footprint-dot" aria-hidden="true"></span>
-              <span>EdgeDeck 自身 <strong class="mono-num">17 MB</strong> · 极低耗</span>
-            </div>
-          </div>
-        </section>
-
-        <!-- Widget 2: Quick Capture (Focus Hover-Peek) -->
-        <section class="deck-card deck-capture" data-focus-row="capture" data-pinned="false" aria-label="随手记与暂存">
-          <div class="deck-card-head focus-row-head" role="button" tabindex="0" aria-expanded="false">
-            <span class="deck-card-title-wrap">
-              <span class="focus-dot-icon tone-violet" aria-hidden="true"></span>
-              <span class="deck-card-title">随手记与暂存</span>
-            </span>
-            <div class="deck-card-meta">
-              <span id="capture-count" class="deck-pill-badge">2 项</span>
-              <button type="button" class="focus-pin-btn" data-toggle-pin="capture" title="切换固定 / 悬停聚焦">悬停</button>
-            </div>
-          </div>
-          <div class="focus-row-body">
-            <form id="capture-form" class="capture-form">
-              <input id="capture-input" class="capture-input" type="text" placeholder="记一句灵感或暂存链接，回车保存" maxlength="60" autocomplete="off">
-            </form>
-            <ul id="capture-list" class="capture-list">
-              <li class="capture-item">
-                <span class="capture-dot dot-rose" aria-hidden="true"></span>
-                <span class="capture-text">设计走查 · 三线框对比</span>
-                <span class="capture-tag">刚才</span>
-              </li>
-              <li class="capture-item">
-                <span class="capture-dot dot-cobalt" aria-hidden="true"></span>
-                <span class="capture-text">v0.4.0 发布清单.md</span>
-                <span class="capture-tag">暂存</span>
-              </li>
-            </ul>
-          </div>
-        </section>
-
-        <!-- Widget 3: Extensions (Focus Hover-Peek) -->
-        <section class="deck-card deck-extensions is-expanded" data-focus-row="extensions" data-pinned="false" aria-label="扩展工作台">
-          <div class="deck-card-head focus-row-head" role="button" tabindex="0" aria-expanded="true">
-            <span class="deck-card-title-wrap">
-              <span class="focus-dot-icon tone-emerald" aria-hidden="true"></span>
-              <span class="deck-card-title">官方扩展市场</span>
-            </span>
-            <div class="deck-card-meta">
-              <span class="deck-pill-badge tone-ok">16 款就绪</span>
-              <button type="button" class="focus-pin-btn" data-toggle-pin="extensions" title="切换固定 / 悬停聚焦">悬停</button>
-            </div>
-          </div>
-          <div class="focus-row-body">
-            <div class="ext-list">
-              <div class="ext-row">
-                <div class="ext-row-info">
-                  <span class="ext-name">任务管理器</span>
-                  <span class="ext-detail">应用内存聚合 · 后台红线预警</span>
-                </div>
-                <button type="button" class="deck-mini-btn" data-run-ext="taskmgr">探测</button>
-              </div>
-              <div class="ext-row">
-                <div class="ext-row-info">
-                  <span class="ext-name">HTML 工作台雷达</span>
-                  <span class="ext-detail">一键钉入左侧 · 零复制软链</span>
-                </div>
-                <button type="button" class="deck-mini-btn" data-run-ext="radar">扫描</button>
-              </div>
-              <div class="ext-row">
-                <div class="ext-row-info">
-                  <span class="ext-name">系统快捷控制</span>
-                  <span class="ext-detail">防休眠 · 隐藏文件 · 代理雷达</span>
-                </div>
-                <button type="button" class="deck-mini-btn" data-run-ext="sysctrl">切换</button>
-              </div>
-            </div>
-            <p id="deck-toast" class="deck-toast" role="status" aria-live="polite"></p>
-          </div>
-        </section>
       </div>
-
-      <!-- Iconic 3-Control Bottom Dock Bar -->
-      <footer class="deck-bottom-bar" aria-label="甲板底栏控制">
-        <button type="button" id="deck-customize-btn" class="dock-circle-btn" aria-label="切换外观风格" title="切换黑曜石 / 素瓷外观">
-          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="10" cy="10" r="2.7"/>
-            <path d="M16.1 10a6.1 6.1 0 0 0-.08-.96l1.48-1.15a.45.45 0 0 0 .1-.58l-1.4-2.42a.45.45 0 0 0-.55-.2l-1.74.7a6.2 6.2 0 0 0-1.66-.96l-.26-1.85a.45.45 0 0 0-.45-.38H8.46a.45.45 0 0 0-.45.38l-.26 1.85a6.2 6.2 0 0 0-1.66.96l-1.74-.7a.45.45 0 0 0-.55.2L2.4 7.31a.45.45 0 0 0 .1.58l1.48 1.15a6.3 6.3 0 0 0 0 1.92L2.5 12.11a.45.45 0 0 0-.1.58l1.4 2.42a.45.45 0 0 0 .55.2l1.74-.7c.5.4 1.06.72 1.66.96l.26 1.85a.45.45 0 0 0 .45.38h2.8a.45.45 0 0 0 .45-.38l.26-1.85c.6-.24 1.16-.56 1.66-.96l1.74.7a.45.45 0 0 0 .55-.2l1.4-2.42a.45.45 0 0 0-.1-.58l-1.48-1.15c.05-.31.08-.63.08-.96Z"/>
-          </svg>
-        </button>
-        <button type="button" id="deck-search-btn" class="dock-center-pill" aria-label="打开全局快搜">
-          <span>搜索</span>
-          <kbd>⌃⌥Space</kbd>
-        </button>
-        <button type="button" id="deck-new-ext-btn" class="dock-circle-btn" aria-label="30 秒新建扩展" title="30 秒新建扩展">
-          <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-            <path d="M9 3.8v10.4M3.8 9h10.4"/>
-          </svg>
-        </button>
-      </footer>
+      <div class="ed-island-peek-band">
+        <button type="button" id="ed-island-drop-btn" class="ed-island-drop-slot">+ 模拟拖入空投</button>
+        <div class="ed-island-send-group" aria-label="快捷直传目标">
+          <button type="button" class="ed-island-send-btn" data-island-send="Claude">发 Claude</button>
+          <button type="button" class="ed-island-send-btn" data-island-send="Codex">发 Codex</button>
+          <button type="button" class="ed-island-send-btn" data-island-send="访达">进访达</button>
+        </div>
+      </div>
+      <div class="ed-island-expanded-band">
+        <div id="ed-island-staged-list" class="ed-island-staged-list"></div>
+        <button type="button" id="ed-island-collapse-btn" class="ed-island-collapse-btn">收起</button>
+      </div>
     </div>
   </aside>
 
-  <!-- Compact restore pill when tucked on narrow screens or footer -->
-  <button type="button" id="deck-peek-tab" class="deck-peek-tab" aria-label="展开实时 EdgeDeck 边缘甲板" hidden>
-    <span class="peek-dot" aria-hidden="true"></span>
-    <span>EdgeDeck 演示</span>
+  <!-- 2. PERIMETER VENOM LIQUID SENSORS (Left & Right Real Viewport Bezels) -->
+  <button type="button" id="ed-venom-left" class="ed-venom-sensor" data-edge="left" aria-label="悬停或点击左缘毒液磁吸，弹出左侧 AI 扩展坞">
+    <svg class="ed-venom-svg" viewBox="0 0 44 290" preserveAspectRatio="none" aria-hidden="true">
+      <path class="ed-venom-fill" d=""></path>
+      <path class="ed-venom-rim" d=""></path>
+    </svg>
+    <span class="ed-venom-label">左缘 · AI 扩展坞</span>
   </button>
+
+  <button type="button" id="ed-venom-right" class="ed-venom-sensor" data-edge="right" aria-label="悬停或点击右缘毒液磁吸，弹出右侧 Bento 小组件">
+    <svg class="ed-venom-svg" viewBox="0 0 44 290" preserveAspectRatio="none" aria-hidden="true">
+      <path class="ed-venom-fill" d=""></path>
+      <path class="ed-venom-rim" d=""></path>
+    </svg>
+    <span class="ed-venom-label">右缘 · Bento 小组件</span>
+  </button>
+
+  <!-- 3. INDEPENDENT LEFT EDGE POPUP: AI & MULTI-HOME AGENT DOCK -->
+  <aside id="ed-left-dock" class="ed-edge-drawer" data-side="left" data-theme="dark" aria-label="EdgeDeck 左侧 AI 智能体扩展坞">
+    <div class="ed-drawer-shell">
+      <div class="ed-drawer-skin-bg" aria-hidden="true"></div>
+      <div class="ed-drawer-scrim" aria-hidden="true"></div>
+      <div class="ed-drawer-body">
+        <header class="ed-drawer-head">
+          <div class="ed-drawer-badge-wrap">
+            <span class="ed-drawer-kicker">LEFT AI DOCK</span>
+            <strong id="ed-left-skin-tag" class="ed-drawer-title">苍穹六眼 · 无量空处</strong>
+          </div>
+          <div class="ed-drawer-actions">
+            <button type="button" class="ed-drawer-chip-btn" data-ed-close-drawer>收起</button>
+          </div>
+        </header>
+
+        <section class="ed-drawer-card">
+          <div class="ed-card-head">
+            <span>AI 智能体 &amp; CLI 扩展坞</span>
+            <span class="ed-card-sub">4 运行中</span>
+          </div>
+          <div class="ed-ai-app-grid">
+            <button type="button" class="ed-ai-app-pill" data-ed-launch-app="Antigravity"><i class="ed-live-dot"></i><span>Antigravity</span></button>
+            <button type="button" class="ed-ai-app-pill" data-ed-launch-app="Claude Code"><i class="ed-live-dot"></i><span>Claude</span></button>
+            <button type="button" class="ed-ai-app-pill" data-ed-launch-app="Codex CLI"><i class="ed-live-dot"></i><span>Codex</span></button>
+            <button type="button" class="ed-ai-app-pill" data-ed-launch-app="Cursor IDE"><i class="ed-live-dot is-idle"></i><span>Cursor</span></button>
+          </div>
+        </section>
+
+        <section class="ed-drawer-card">
+          <div class="ed-card-head">
+            <span>多 Home 账号额度</span>
+            <span class="ed-card-sub">实时健康色条</span>
+          </div>
+          <div class="ed-quota-list">
+            <div class="ed-quota-row">
+              <div class="ed-quota-meta"><span>Google Ultra · 主账号</span><strong class="mono-num">84%</strong></div>
+              <div class="ed-quota-track"><div class="ed-quota-bar" style="width:84%;background:#34D399"></div></div>
+            </div>
+            <div class="ed-quota-row">
+              <div class="ed-quota-meta"><span>Codex Multi-Home (3)</span><strong class="mono-num">62%</strong></div>
+              <div class="ed-quota-track"><div class="ed-quota-bar" style="width:62%;background:#38BDF8"></div></div>
+            </div>
+            <div class="ed-quota-row">
+              <div class="ed-quota-meta"><span>Claude Work · 隔离 Home</span><strong class="mono-num">31%</strong></div>
+              <div class="ed-quota-track"><div class="ed-quota-bar" style="width:31%;background:#F59E0B"></div></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="ed-drawer-card">
+          <div class="ed-card-head">
+            <span>截图标签架 &amp; 空投暂存</span>
+            <span class="ed-card-sub">零 TCC</span>
+          </div>
+          <div class="ed-tag-rail">
+            <button type="button" class="ed-tag-chip is-active" data-ed-shot-tag="all">全部</button>
+            <button type="button" class="ed-tag-chip" data-ed-shot-tag="ui">#灵感</button>
+            <button type="button" class="ed-tag-chip" data-ed-shot-tag="bug">#Bug</button>
+            <button type="button" class="ed-tag-chip" data-ed-shot-tag="rec">#录屏净版</button>
+          </div>
+          <div class="ed-shot-strip">
+            <button type="button" class="ed-shot-mini" data-ed-drop-file="灵动岛实拍.png">
+              <strong>灵动岛实拍.png</strong>
+              <span>点击空投至顶岛 ↑</span>
+            </button>
+            <button type="button" class="ed-shot-mini" data-ed-drop-file="演示录屏-净版.mp4">
+              <strong>演示录屏-净版.mp4</strong>
+              <span>点击空投至顶岛 ↑</span>
+            </button>
+          </div>
+        </section>
+
+        <p id="ed-left-toast" class="ed-drawer-toast" role="status" aria-live="polite"></p>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 4. INDEPENDENT RIGHT EDGE POPUP: BENTO WIDGET DECK -->
+  <aside id="ed-right-deck" class="ed-edge-drawer" data-side="right" data-theme="dark" data-surface="cards" aria-label="EdgeDeck 右侧 Bento 小组件甲板">
+    <div class="ed-drawer-shell">
+      <div class="ed-drawer-skin-bg" aria-hidden="true"></div>
+      <div class="ed-drawer-scrim" aria-hidden="true"></div>
+      <div class="ed-drawer-body">
+        <header class="ed-drawer-head">
+          <div class="ed-drawer-badge-wrap">
+            <span class="ed-drawer-kicker">RIGHT BENTO DECK</span>
+            <strong id="ed-right-skin-tag" class="ed-drawer-title">宿傩 · 伏魔御厨</strong>
+          </div>
+          <div class="ed-drawer-actions">
+            <button type="button" class="ed-drawer-chip-btn is-active" data-ed-surface="cards" aria-pressed="true">卡片</button>
+            <button type="button" class="ed-drawer-chip-btn" data-ed-surface="hairline" aria-pressed="false">三线</button>
+            <button type="button" class="ed-drawer-chip-btn" data-ed-close-drawer>收起</button>
+          </div>
+        </header>
+
+        <section class="ed-drawer-card">
+          <div class="ed-card-head">
+            <span>Bento 实时状态磁贴</span>
+            <span class="ed-card-sub mono-num">17 MB · 0.0%</span>
+          </div>
+          <div class="ed-bento-grid">
+            <button type="button" class="ed-bento-tile" data-ed-bento="系统体检：CPU 18% · 内存 17/32G · EdgeDeck 仅 17 MB">
+              <span class="ed-bento-val">18%</span>
+              <span class="ed-bento-lbl">CPU 负载</span>
+              <span class="ed-bento-sub">0 后台红线</span>
+            </button>
+            <button type="button" class="ed-bento-tile" data-ed-bento="18 款官方免编译插件已就绪 · SHA-256 指纹已校验">
+              <span class="ed-bento-val">18 款</span>
+              <span class="ed-bento-lbl">官方插件</span>
+              <span class="ed-bento-sub">免编译热载</span>
+            </button>
+            <button type="button" class="ed-bento-tile" data-ed-bento="剪贴板路径直粘贴已就绪 · 识别本地路径与 URL">
+              <span class="ed-bento-val">12 条</span>
+              <span class="ed-bento-lbl">剪贴板路径</span>
+              <span class="ed-bento-sub">一键直达</span>
+            </button>
+            <button type="button" class="ed-bento-tile" data-ed-bento="GitHub RepoAtlas v2：14 个本地仓库同步健康">
+              <span class="ed-bento-val">14 仓</span>
+              <span class="ed-bento-lbl">RepoAtlas</span>
+              <span class="ed-bento-sub">实时雷达</span>
+            </button>
+          </div>
+        </section>
+
+        <section class="ed-drawer-card">
+          <div class="ed-card-head">
+            <span>随手记 &amp; 顶岛联动</span>
+            <span class="ed-card-sub">回车空投</span>
+          </div>
+          <form id="ed-right-capture-form" class="capture-form">
+            <input id="ed-right-capture-input" class="capture-input" type="text" placeholder="输入灵感或文件名，回车空投到顶岛…" maxlength="48" autocomplete="off">
+          </form>
+        </section>
+
+        <section class="ed-drawer-card">
+          <div class="ed-card-head">
+            <span>快捷入口</span>
+            <span class="ed-card-sub">⌃⌥Space</span>
+          </div>
+          <div class="ed-ai-app-grid">
+            <button type="button" class="ed-ai-app-pill" id="deck-search-btn"><span>⌘ 全局快搜</span></button>
+            <button type="button" class="ed-ai-app-pill" id="deck-new-ext-btn"><span>✦ AI 建组件</span></button>
+          </div>
+        </section>
+
+        <p id="ed-right-toast" class="ed-drawer-toast" role="status" aria-live="polite"></p>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 5. FLOATING DESKTOP LIVE CONTROL HUD -->
+  <nav class="ed-desktop-hud" aria-label="实时桌面三边互动控制台">
+    <button type="button" class="ed-hud-btn" data-ed-open="left" aria-pressed="false">左缘 AI 坞</button>
+    <button type="button" class="ed-hud-btn" data-ed-open="right" aria-pressed="false">右缘小组件</button>
+    <button type="button" class="ed-hud-btn" data-ed-open="top" aria-pressed="false">顶缘灵动岛</button>
+    <span class="ed-hud-sep" aria-hidden="true"></span>
+    <button type="button" class="ed-hud-btn is-venom-on" data-ed-venom-toggle aria-pressed="true"><span class="hud-venom-txt">毒液模式 ON</span></button>
+    <button type="button" class="ed-hud-btn ed-hud-hide-sm" data-ed-replay-tour>重播演练 ↻</button>
+  </nav>
 
   <main id="top" class="page-main">
     <!-- 1. HERO SECTION -->
@@ -281,7 +236,7 @@
       <div class="hero-copy">
         <div class="eyebrow-badge">
           <span class="badge-glyph" aria-hidden="true"></span>
-          <span>v0.4.0 · macOS 13+ · ~18 MB 内存 · 0.0% 静止 CPU · 零 TCC</span>
+          <span>v0.9.1 · macOS 13+ · ~18 MB 内存 · 0.0% 静止 CPU · 零 TCC</span>
         </div>
 
         <h1 class="hero-title">
@@ -290,49 +245,53 @@
         </h1>
 
         <p class="hero-lead">
-          EdgeDeck 静静贴合 Mac 的左、右与顶部边缘：悬停触发 Venom 液态磁吸，在 12+ 卡片与极简三线框皮肤间自由切换；左侧收拢全部 AI 应用、网页工作台与截图架，右侧按悬停聚焦展开 16 款官方与免编译自建小组件。
+          EdgeDeck 静静贴合 Mac 的左、右与顶部边缘：顶部是仅 38pt 厚的紧凑灵动岛，左右开启全周 Venom 液态磁吸，内置 52 款皮肤（含 10 套三边联名套装）、57 枚图标包与 18 款免编译官方小组件。现在就把鼠标移到屏幕左、右或顶部亲手试试。
         </p>
 
         <div class="hero-cta-row">
-          <a href="https://github.com/Harzva/EdgeDeck/releases/latest" target="_blank" rel="noopener noreferrer" class="btn-primary">下载 macOS 版 v0.4.0</a>
+          <a href="https://github.com/Harzva/EdgeDeck/releases/latest" target="_blank" rel="noopener noreferrer" class="btn-primary">下载 macOS 版 v0.9.1</a>
           <a href="https://github.com/Harzva/EdgeDeck" target="_blank" rel="noopener noreferrer" class="btn-secondary">GitHub 开源仓库</a>
         </div>
 
         <div class="hero-micro-row">
-          <button type="button" id="hero-fling-top-btn" class="micro-trigger-btn">
-            <span>试着把右侧甲板甩到顶部</span>
-            <span class="micro-arrow" aria-hidden="true">↗</span>
+          <button type="button" class="micro-trigger-btn" data-ed-replay-tour>
+            <span>重播左→右→顶互动演练</span>
+            <span class="micro-arrow" aria-hidden="true">↻</span>
           </button>
-          <a href="#plugins" class="micro-trigger-btn">
-            <span>16 款官方插件交互手册</span>
+          <a href="#skins-gallery" class="micro-trigger-btn">
+            <span>52 款皮肤 · 10 套三边联名</span>
             <span class="micro-arrow" aria-hidden="true">↓</span>
           </a>
-          <a href="#showcase" class="micro-trigger-btn">
-            <span>浏览 9 张实机 Retina 截图</span>
+          <a href="#plugins" class="micro-trigger-btn">
+            <span>18 款官方插件手册</span>
+            <span class="micro-arrow" aria-hidden="true">↓</span>
+          </a>
+          <a href="#whats-new" class="micro-trigger-btn">
+            <span>v0.9.1+ 新特性一览</span>
             <span class="micro-arrow" aria-hidden="true">↓</span>
           </a>
         </div>
 
         <ul class="hero-checks" aria-label="核心特性摘要">
           <li>17 MB 静止占用 · 0.0% Idle CPU</li>
-          <li>零辅助功能与录屏权限</li>
-          <li>12+ 卡片 / 三线框双表面皮肤</li>
-          <li>16 款官方免编译组件 · Agent 直创</li>
+          <li>贴顶紧凑灵动岛 · 全周毒液磁吸</li>
+          <li>52 款皮肤 · 10 套三边联名套装</li>
+          <li>18 款官方插件 · 57 枚精选图标包</li>
         </ul>
 
         <!-- Inline control bar shown neatly on compact/mobile viewports -->
         <div class="inline-demo-controls" aria-label="切换边缘停靠与外观预览">
-          <span class="inline-demo-label">实时预览</span>
-          <div class="segmented-pills" role="group" aria-label="选择停靠方向">
-            <button type="button" class="seg-pill" data-dock-btn="left" aria-pressed="false">左侧</button>
-            <button type="button" class="seg-pill" data-dock-btn="top" aria-pressed="false">顶部</button>
-            <button type="button" class="seg-pill is-active" data-dock-btn="right" aria-pressed="true">右侧</button>
+          <span class="inline-demo-label">快速体验</span>
+          <div class="segmented-pills" role="group" aria-label="选择弹出边缘">
+            <button type="button" class="seg-pill" data-ed-open="left" aria-pressed="false">左侧</button>
+            <button type="button" class="seg-pill" data-ed-open="top" aria-pressed="false">顶岛</button>
+            <button type="button" class="seg-pill" data-ed-open="right" aria-pressed="false">右侧</button>
           </div>
           <div class="segmented-pills" role="group" aria-label="选择表面形态">
-            <button type="button" class="seg-pill is-active" data-surface-btn="cards" aria-pressed="true">卡片</button>
-            <button type="button" class="seg-pill" data-surface-btn="hairline" aria-pressed="false">三线框</button>
+            <button type="button" class="seg-pill is-active" data-ed-surface="cards" aria-pressed="true">卡片</button>
+            <button type="button" class="seg-pill" data-ed-surface="hairline" aria-pressed="false">三线框</button>
           </div>
-          <button type="button" class="seg-pill seg-theme-btn" data-theme-toggle-btn>切换浅 / 深</button>
+          <button type="button" class="seg-pill seg-theme-btn" data-ed-venom-toggle>毒液模式</button>
         </div>
       </div>
 
@@ -354,6 +313,10 @@
                 <span class="menubar-pill">EdgeDeck</span>
                 <span class="mono-num">周五 09:41</span>
               </div>
+            </div>
+            <div class="stage-mini-island" aria-hidden="true">
+              <span class="stage-mini-island-dot"></span>
+              <span id="stage-mini-island-text">伏黑惠 · 十影嵌合</span>
             </div>
 
             <!-- Desktop background hint cards -->
@@ -463,13 +426,100 @@
       </div>
     </section>
 
-    <!-- 1.5 FLAGSHIP REAL-SCREENSHOT EDITORIAL & BENTO SHOWCASE GALLERY (9 RETINA PNGs) -->
-    <section id="showcase" class="centered-section showcase-section" aria-label="EdgeDeck v0.4.0 实机 Retina 截图画廊">
+    <!-- 1.2 WHAT'S NEW v0.4 -> v0.9.1+ BENTO MATRIX -->
+    <section id="whats-new" class="centered-section" aria-label="EdgeDeck v0.9.1 全新能力一览">
       <div class="section-header-centered">
-        <span class="section-pill">v0.4.0 实机截图</span>
+        <span class="section-pill">v0.5 → v0.9.1+ 全面进化</span>
+        <h2 class="section-title">不止轻盈，三边皆是高能工作台。</h2>
+        <p class="section-lead">
+          在严守 17–18 MB 物理内存与 0.0% 静止 CPU 红线的前提下，EdgeDeck 已演进为涵盖贴顶灵动岛、全周毒液物理、多 Home 智能体调度、Bento 小组件与 52 款皮肤生态的完整桌面壳层。
+        </p>
+      </div>
+
+      <div class="whats-new-grid">
+        <article class="wn-card">
+          <span class="wn-tag">顶缘 · Dynamic Island</span>
+          <h3>紧凑贴顶灵动岛</h3>
+          <p>平时仅 38pt 贴顶头像条，悬停流态展露顶缘角色皮肤横幅，点击展开空投暂存带与一键直传，原生避让刘海与 Tendedero。</p>
+          <button type="button" class="wn-action-btn" data-ed-open="top">立即展开顶部灵动岛 →</button>
+        </article>
+
+        <article class="wn-card">
+          <span class="wn-tag">全周 · Perimeter Venom</span>
+          <h3>120Hz 全周毒液磁吸</h3>
+          <p>基于 CADisplayLink 弹簧物理引擎，左、右、顶边缘随光标实时液态隆起，支持突出度、阻尼与霓虹微光实时微调，关闭即零显存残留。</p>
+          <button type="button" class="wn-action-btn" data-ed-venom-toggle>切换毒液模式体验 →</button>
+        </article>
+
+        <article class="wn-card">
+          <span class="wn-tag">左缘 · Multi-Home &amp; Relay</span>
+          <h3>多 Home 账号额度与直传</h3>
+          <p>聚合 Google、Codex、Claude、Kimi 隔离 Home，展示健康度彩条与 CLI/APP 一键直拉；支持剪贴板路径栏、文件夹叠层卡片与 AppDropRelay。</p>
+          <button type="button" class="wn-action-btn" data-ed-open="left">弹出左侧 AI 扩展坞 →</button>
+        </article>
+
+        <article class="wn-card">
+          <span class="wn-tag">右缘 · Bento &amp; Focus</span>
+          <h3>Bento 磁贴 + 悬停聚焦</h3>
+          <p>右侧甲板全新升级 Bento 网格与悬停详情聚焦，无缝切换同心圆玻璃卡片与物理 1px 三线框，内置 18 款官方免编译小组件。</p>
+          <button type="button" class="wn-action-btn" data-ed-open="right">弹出右侧 Bento 甲板 →</button>
+        </article>
+
+        <article class="wn-card">
+          <span class="wn-tag">媒体 · Shelf &amp; Recorder</span>
+          <h3>标签截图架与录屏净化</h3>
+          <p>零 TCC 截图架新增意图标签轨与多图拖拽；内置当前桌面窗口预览录屏与一键净版剪辑中心，成品直接回流工作台。</p>
+          <a href="#showcase" class="wn-action-btn">查看实机画面细节 →</a>
+        </article>
+
+        <article class="wn-card">
+          <span class="wn-tag">生态 · 57 枚图标 &amp; AGSet</span>
+          <h3>图标包市场与 Sparkle 2</h3>
+          <p>内置 2 套 MIT/CC0 图标包共 57 枚精致矢量 Logo；接入 Sparkle 2 签名自动更新、市场自动升级与 AGSet 0.1 声明式设置协议。</p>
+          <a href="#plugins" class="wn-action-btn">浏览 18 款官方插件 →</a>
+        </article>
+      </div>
+    </section>
+
+    <!-- 1.3 52 SKINS & 10 TRI-EDGE CHARACTER SETS LIVE STUDIO -->
+    <section id="skins-gallery" class="centered-section" aria-label="52 款皮肤与 10 套三边联名套装交互体验">
+      <div class="section-header-centered">
+        <span class="section-pill">52 款皮肤 · 10 套三边联名套装</span>
+        <h2 class="section-title">左、右、顶三边联名，一键换装整块屏幕。</h2>
+        <p class="section-lead">
+          除 12 款极简声明式双表面皮肤外，全新内置 40 款高精插画与二次元角色皮肤，并编排为 10 套「左+右+顶」三边宇宙联名套装。点击任意套装，直接替换当前网页真实三边弹窗！
+        </p>
+      </div>
+
+      <div id="tri-sets-bar" class="tri-sets-bar" role="group" aria-label="10 套三边联名皮肤套装"></div>
+
+      <div class="active-set-stage">
+        <div class="active-set-head">
+          <div>
+            <h3 id="active-set-title" class="active-set-title">当前三边联名：咒术领域展开</h3>
+            <p id="active-set-sub" class="active-set-sub">左、右、顶三边自动匹配同宇宙角色立绘与毒液霓虹色，点击任意卡片即可立即弹出对应边缘体验</p>
+          </div>
+          <button type="button" class="btn-secondary btn-sm" data-ed-replay-tour>用当前套装重演三边互动 ↻</button>
+        </div>
+        <div id="active-set-trio" class="active-set-trio"></div>
+      </div>
+
+      <div class="skins-filter-row" role="tablist" aria-label="筛选全部 52 款皮肤">
+        <button type="button" class="plugin-filter-pill is-active" role="tab" aria-selected="true" data-skins-filter="featured">精选角色 12</button>
+        <button type="button" class="plugin-filter-pill" role="tab" aria-selected="false" data-skins-filter="all">全部 52 款</button>
+        <button type="button" class="plugin-filter-pill" role="tab" aria-selected="false" data-skins-filter="builtin">声明式极简 12</button>
+      </div>
+
+      <div id="skins-wall-grid" class="skins-wall-grid"></div>
+    </section>
+
+    <!-- 1.5 FLAGSHIP REAL-SCREENSHOT EDITORIAL & BENTO SHOWCASE GALLERY (9 RETINA PNGs) -->
+    <section id="showcase" class="centered-section showcase-section" aria-label="EdgeDeck v0.9.1 实机 Retina 截图画廊">
+      <div class="section-header-centered">
+        <span class="section-pill">v0.9.1 实机截图</span>
         <h2 class="section-title">每一像素，皆为原生实拍。</h2>
         <p class="section-lead">
-          以下 9 张均为 EdgeDeck v0.4.0 实机 Retina 渲染截图。点击任意画面可放大检视细节，感受 17 MB 静止内存下的苹果级材质工艺与零噪音布局。
+          以下 9 张均为 EdgeDeck 实机 Retina 渲染截图。点击任意画面可放大检视细节，感受 17 MB 静止内存下的苹果级材质工艺与零噪音布局。
         </p>
       </div>
 
@@ -581,18 +631,18 @@
         <article class="showcase-studio-card">
           <div class="studio-card-info">
             <span class="showcase-kicker">04 · ZERO-COMPILE WIDGET MARKET</span>
-            <h3 class="showcase-card-title">免编译插件市场 · 16 款官方小组件展示即手册与参数微调</h3>
+            <h3 class="showcase-card-title">免编译插件市场 · 18 款官方小组件展示即手册与参数微调</h3>
             <p class="showcase-card-desc">
-              首启默认推荐 5 款零权限必备组件（系统快捷控制、剪贴板历史、进程体检、空间窗口与专注热力图），完整收录 16 款官方扩展。每一款均配有可交互曲面舞台与 3 条场景化用法，代码与用户配置物理分离，支持实时微调 <code>configSchema</code> 而不破坏 SHA-256 指纹。
+              首启默认推荐 5 款零权限必备组件（系统快捷控制、剪贴板历史、进程体检、空间窗口与专注热力图），完整收录 18 款官方扩展。每一款均配有可交互曲面舞台与 3 条场景化用法，代码与用户配置物理分离，支持实时微调 <code>configSchema</code> 而不破坏 SHA-256 指纹。
             </p>
             <div class="studio-tags">
-              <span>16 款官方套件</span>
+              <span>18 款官方套件</span>
               <span>5 款零权限推荐套装</span>
               <span>configSchema 实时微调</span>
               <span>SHA-256 + 防字节码污染</span>
             </div>
           </div>
-          <button type="button" class="showcase-figure-btn showcase-figure-wide" data-lightbox-src="./assets/showcase-widget-market.png" data-lightbox-title="免编译插件市场与参数微调（16 款官方小组件）" data-lightbox-desc="展示即使用手册 · 5 款零权限新手推荐套装 · SHA-256 指纹保护与 configSchema 实时微调">
+          <button type="button" class="showcase-figure-btn showcase-figure-wide" data-lightbox-src="./assets/showcase-widget-market.png" data-lightbox-title="免编译插件市场与参数微调（18 款官方小组件）" data-lightbox-desc="展示即使用手册 · 5 款零权限新手推荐套装 · SHA-256 指纹保护与 configSchema 实时微调">
             <img src="./assets/showcase-widget-market.png" alt="EdgeDeck 免编译插件市场实机截图" loading="lazy">
             <span class="showcase-zoom-pill">点击放大检视</span>
           </button>
@@ -600,19 +650,19 @@
 
         <article class="showcase-studio-card studio-card-reversed">
           <div class="studio-card-info">
-            <span class="showcase-kicker">05 · 12+ SKINS &amp; LIVE SKIN STUDIO</span>
-            <h3 class="showcase-card-title">12+ 声明式皮肤陈列室与实时工坊</h3>
+            <span class="showcase-kicker">05 · 52 SKINS &amp; LIVE SKIN STUDIO</span>
+            <h3 class="showcase-card-title">52 款声明式与角色皮肤 · 10 套三边联名套装</h3>
             <p class="showcase-card-desc">
-              内置曜石纯黑、曜石三线、午夜深蓝、钛金石墨、幽谷墨绿、暮夜紫晶、素瓷浅色、赛博霓虹、森林苔藓、日落铜金、纸墨终端等 12 款原生皮肤；顶部一键切换「跟随皮肤 / 卡片 / 三线」，右侧实时调节基底色、强调色、玻璃透明度、液态凸起强度与边缘微光，并实时校验 WCAG 可读对比度（18.9:1）。
+              内置 12 款声明式极简皮肤 + 40 款高精二次元/国漫/科幻角色皮肤，并支持 10 套「左+右+顶」三边联名；顶部一键切换「跟随皮肤 / 卡片 / 三线」，右侧实时调节基底色、强调色、玻璃透明度、液态凸起强度与边缘微光，并实时校验 WCAG 可读对比度（18.9:1）。
             </p>
             <div class="studio-tags">
-              <span>12 款内置皮肤</span>
+              <span>52 款内置皮肤</span>
+              <span>10 套三边联名</span>
               <span>WCAG 对比度实时校验</span>
               <span>JSON 皮肤包导入导出</span>
-              <span>实时曲面预览</span>
             </div>
           </div>
-          <button type="button" class="showcase-figure-btn showcase-figure-wide" data-lightbox-src="./assets/showcase-skin-studio.png" data-lightbox-title="12+ 声明式皮肤陈列室与实时皮肤工坊" data-lightbox-desc="支持卡片/三线框双表面全局切换、实时 WCAG 对比度测算、Venom 液态强度微调与 JSON 导入导出">
+          <button type="button" class="showcase-figure-btn showcase-figure-wide" data-lightbox-src="./assets/showcase-skin-studio.png" data-lightbox-title="52 款皮肤陈列室与实时皮肤工坊" data-lightbox-desc="支持卡片/三线框双表面全局切换、实时 WCAG 对比度测算、Venom 液态强度微调与 JSON 导入导出">
             <img src="./assets/showcase-skin-studio.png" alt="EdgeDeck 皮肤陈列室与实时皮肤工坊实机截图" loading="lazy">
             <span class="showcase-zoom-pill">点击放大检视</span>
           </button>
@@ -839,10 +889,10 @@
       </div>
     </section>
 
-    <!-- 3.5 OFFICIAL 16-PLUGIN SHOWCASE = USER MANUAL + 5-STARTER BUNDLE -->
+    <!-- 3.5 OFFICIAL 18-PLUGIN SHOWCASE = USER MANUAL + 5-STARTER BUNDLE -->
     <section id="plugins" class="centered-section plugins-manual-section" aria-label="官方插件市场与交互式使用手册">
       <div class="section-header-centered plugins-manual-header">
-        <span class="section-pill">展示即使用手册 · 16 款官方组件</span>
+        <span class="section-pill">展示即使用手册 · 18 款官方组件</span>
         <h2 class="section-title">每一款插件，看一眼就懂怎么用。</h2>
         <p class="section-lead">
           告别枯燥的技术清单。点击任意渐变舞台即可在无隙贴边曲面上切换真实交互状态；新用户还可一键打开「5 款零权限推荐套装」，默认勾选、开箱即用。
@@ -857,9 +907,9 @@
 
       <div class="plugins-filter-bar" role="tablist" aria-label="筛选官方插件分类">
         <button type="button" class="plugin-filter-pill is-active" role="tab" aria-selected="true" data-plugin-filter="starter">推荐必装 5</button>
-        <button type="button" class="plugin-filter-pill" role="tab" aria-selected="false" data-plugin-filter="all">全部 16</button>
+        <button type="button" class="plugin-filter-pill" role="tab" aria-selected="false" data-plugin-filter="all">全部 18</button>
         <button type="button" class="plugin-filter-pill" role="tab" aria-selected="false" data-plugin-filter="system">系统与监控 4</button>
-        <button type="button" class="plugin-filter-pill" role="tab" aria-selected="false" data-plugin-filter="workspace">工作台 6</button>
+        <button type="button" class="plugin-filter-pill" role="tab" aria-selected="false" data-plugin-filter="workspace">工作台 8</button>
         <button type="button" class="plugin-filter-pill" role="tab" aria-selected="false" data-plugin-filter="ai">AI 与算力 2</button>
         <button type="button" class="plugin-filter-pill" role="tab" aria-selected="false" data-plugin-filter="connector">效率连接器 4</button>
       </div>
@@ -868,7 +918,7 @@
 
       <div class="plugins-expand-footer">
         <button type="button" id="plugin-manual-expand-btn" class="btn-secondary">
-          展开全部 16 款官方插件手册
+          展开全部 18 款官方插件手册
         </button>
       </div>
     </section>
@@ -1053,7 +1103,7 @@
         </div>
 
         <div class="footer-badges">
-          <span class="footer-badge">EdgeDeck v0.4.0 · macOS 13+</span>
+          <span class="footer-badge">EdgeDeck v0.9.1 · macOS 13+</span>
           <span class="footer-badge">17 MB 静止内存 · 0.0% Idle CPU</span>
           <span class="footer-badge">MicroShell-RS 免编译生态 · MIT</span>
         </div>
@@ -1061,32 +1111,32 @@
         <nav class="footer-columns" aria-label="站点导航">
           <div class="footer-col">
             <h4>产品亮点</h4>
+            <a href="#whats-new">v0.9.1+ 全新进化</a>
+            <a href="#skins-gallery">52 款皮肤 · 10 联名</a>
             <a href="#showcase">9 张实机截图</a>
-            <a href="#edges">三边建筑曲线</a>
-            <a href="#extensions">免编译扩展</a>
             <a href="#privacy">零权限与隐私</a>
           </div>
           <div class="footer-col">
             <h4>开始使用</h4>
-            <a href="https://github.com/Harzva/EdgeDeck/releases/latest" target="_blank" rel="noopener noreferrer">下载 macOS 版 v0.4.0</a>
+            <a href="https://github.com/Harzva/EdgeDeck/releases/latest" target="_blank" rel="noopener noreferrer">下载 macOS 版 v0.9.1</a>
             <a href="https://github.com/Harzva/EdgeDeck" target="_blank" rel="noopener noreferrer">GitHub 开源仓库</a>
             <button type="button" class="footer-link-btn" data-open-modal="prompt">复制 AI 扩展提示词</button>
             <a href="#top">返回顶部</a>
           </div>
           <div class="footer-col">
             <h4>官方生态</h4>
-            <a href="#plugins">16 款官方插件手册</a>
+            <a href="#plugins">18 款官方插件手册</a>
             <button type="button" class="footer-link-btn" data-open-starter-bundle>5 款零权限推荐套装</button>
-            <a href="#showcase">12+ 卡片与三线框皮肤</a>
+            <a href="#skins-gallery">52 款皮肤与 10 套联名</a>
             <a href="#ecosystem">Tendedero 顶边礼让</a>
             <a href="https://github.com/Harzva/EdgeDeck/blob/main/skills/microshell-rs-arch/SKILL.md" target="_blank" rel="noopener noreferrer">MicroShell-RS 架构指南</a>
           </div>
           <div class="footer-col">
             <h4>实时交互体验</h4>
-            <button type="button" class="footer-link-btn" data-footer-dock="left">停靠到左侧</button>
-            <button type="button" class="footer-link-btn" data-footer-dock="top">停靠到顶部三栏</button>
-            <button type="button" class="footer-link-btn" data-footer-dock="right">停靠到右侧</button>
-            <button type="button" class="footer-link-btn" data-surface-toggle-btn>切换卡片 / 三线框</button>
+            <button type="button" class="footer-link-btn" data-ed-open="left">弹出左侧 AI 扩展坞</button>
+            <button type="button" class="footer-link-btn" data-ed-open="top">展开顶部灵动岛</button>
+            <button type="button" class="footer-link-btn" data-ed-open="right">弹出右侧 Bento 甲板</button>
+            <button type="button" class="footer-link-btn" data-ed-venom-toggle>切换全周毒液模式</button>
           </div>
         </nav>
 
@@ -1188,7 +1238,7 @@
       <div class="starter-dialog-footer">
         <span class="starter-trust-note">官方内置组件自动记录 SHA-256 目录树指纹，后续脚本变动自动触发重审保护</span>
         <div class="starter-dialog-actions">
-          <button type="button" id="starter-browse-all-btn" class="btn-secondary btn-sm">先逛全部 16 款手册</button>
+          <button type="button" id="starter-browse-all-btn" class="btn-secondary btn-sm">先逛全部 18 款手册</button>
           <a href="https://github.com/Harzva/EdgeDeck/releases/latest" target="_blank" rel="noopener noreferrer" class="btn-secondary btn-sm">下载 macOS 版 EdgeDeck</a>
           <button type="button" id="starter-copy-guide-btn" class="btn-primary btn-sm">复制已选套装启用指引（5 款）</button>
         </div>
@@ -1217,6 +1267,8 @@
     </div>
   </dialog>
 
+  <script src="./skins-data.js"></script>
+  <script src="./tri-edge.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

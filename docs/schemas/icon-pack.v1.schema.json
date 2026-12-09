@@ -1,0 +1,199 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://edgedeck.io/schemas/icon-pack.v1.schema.json",
+  "title": "EdgeDeck Declarative Logo Pack Protocol v1",
+  "description": "Pure-data declarative Logo Icon Pack specification for EdgeDeck (~/Library/Application Support/EdgeDeck/IconPacks/<pack-id>/pack.json or bundled-icon-packs/<pack-id>/pack.json). Zero executable code; UTF-8 JSON <= 256 KB; individual icon assets <= 512 KB (png/webp/jpg/jpeg/icns/svg), symlink-free inside the pack folder.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "name",
+    "entries"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1,
+      "description": "Declarative logo pack protocol version (must be 1)."
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$",
+      "description": "Unique ASCII pack identifier matching its folder name under IconPacks/<pack-id>/."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Human-readable pack display name shown in the Appearance Marketplace."
+    },
+    "subtitle": {
+      "type": "string",
+      "maxLength": 160,
+      "default": "",
+      "description": "Short summary of what services, workbenches, or tools this pack covers."
+    },
+    "version": {
+      "type": "string",
+      "maxLength": 32,
+      "default": "1.0.0",
+      "description": "Semantic version string."
+    },
+    "author": {
+      "type": "string",
+      "maxLength": 64,
+      "default": "Custom",
+      "description": "Pack author or maintainer label."
+    },
+    "category": {
+      "type": "string",
+      "maxLength": 40,
+      "default": "general",
+      "description": "Logical pack category (e.g. 'ecosystem', 'web-dev', 'ai', 'general')."
+    },
+    "enabledByDefault": {
+      "type": "boolean",
+      "default": true,
+      "description": "Whether the pack is enabled automatically before the user customizes pack toggles."
+    },
+    "entries": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "iconFile",
+          "match"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$",
+            "description": "Unique ASCII entry identifier within this pack."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Display label for this logo entry."
+          },
+          "iconFile": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240,
+            "pattern": "^(?!/)(?!.*\\\\)(?!.*://)(?!.*(?:^|/)\\.\\.(?:/|$)).+\\.(png|webp|jpg|jpeg|icns|svg|PNG|WEBP|JPG|JPEG|ICNS|SVG)$",
+            "description": "Relative path inside the pack directory pointing to a static icon image (<= 512 KB, symlink-free)."
+          },
+          "badgeStyle": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "backgroundHex": {
+                "$ref": "#/$defs/hexColor",
+                "description": "Optional badge backing color behind transparent icons."
+              },
+              "paddingRatio": {
+                "type": "number",
+                "minimum": 0.0,
+                "maximum": 0.35,
+                "default": 0.12,
+                "description": "Inner inset ratio around the icon glyph, clamped to [0.0, 0.35]."
+              },
+              "cornerStyle": {
+                "type": "string",
+                "enum": [
+                  "rounded",
+                  "fullBleed"
+                ],
+                "description": "Badge corner framing style ('rounded' or 'fullBleed')."
+              }
+            }
+          },
+          "match": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Deterministic tiered match rules evaluated with zero disk I/O and zero regex.",
+            "properties": {
+              "hostPorts": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 3,
+                  "maxLength": 120
+                },
+                "description": "Tier 5 (score 500): exact host:port rules with loopback normalization (127.0.0.1 == localhost == [::1] == 0.0.0.0)."
+              },
+              "domains": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "description": "Tier 4 (score 400 + min(len, 80)): exact domain or subdomain suffix match (leading www. stripped)."
+              },
+              "urlPatterns": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "description": "Tier 3 (score 300 + min(nonWildcardChars, 80)): case-insensitive '*' wildcard glob match on full URL."
+              },
+              "ports": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                },
+                "description": "Tier 3 (score 300): port match on loopback or private LAN hosts."
+              },
+              "pathKeywords": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "description": "Tier 2 (score 200 + min(len, 80)): case-insensitive substring match on URL path or localHTML/target file path."
+              },
+              "titleKeywords": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "description": "Tier 1 (score 100 + min(len, 80)): case-insensitive substring match on pinned item title (and CLI executable/subtitle)."
+              },
+              "priorityBoost": {
+                "type": "integer",
+                "minimum": -50,
+                "maximum": 50,
+                "default": 0,
+                "description": "Optional fine-tuning score adjustment clamped to [-50, 50]."
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "hexColor": {
+      "type": "string",
+      "pattern": "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3})$",
+      "description": "sRGB hex color string in #RRGGBB or #RGB format."
+    }
+  }
+}
