@@ -15,9 +15,18 @@
   const state = {
     setIndex: 0,
     leftOpen: false,
+    leftPinned: false,
     rightOpen: false,
     islandState: "compact",
     venomOn: true,
+    preset: "showcase",
+    leftFilter: "all",
+    leftSearch: "",
+    stashCount: 2,
+    demoAddCursor: 0,
+    pomoSeconds: 25 * 60,
+    pomoRunning: false,
+    pomoTimer: null,
     introTimers: [],
     introDone: false,
     accent: "#6366f1",
@@ -29,7 +38,7 @@
     toastEl.textContent = msg;
     toastEl.classList.add("is-show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toastEl.classList.remove("is-show"), 1600);
+    toastTimer = setTimeout(() => toastEl.classList.remove("is-show"), 1700);
   }
 
   function setLeftOpen(open) {
@@ -53,6 +62,7 @@
   function setIslandState(next) {
     state.islandState = next;
     topIsland.dataset.state = next;
+    body.classList.toggle("has-island-expanded", next === "expanded");
     const pop = document.getElementById("island-pop");
     const expanded = document.getElementById("island-expanded");
     if (pop) {
@@ -97,6 +107,111 @@
     if (announce) showToast(enabled ? "已开启全周边缘磁吸" : "已关闭边缘磁吸");
   }
 
+  function updateLeftListView() {
+    const listView = document.getElementById("left-list-view");
+    const shotsView = document.getElementById("left-shots-view");
+    const groupsWrap = document.getElementById("left-groups-wrap");
+    const starterEmpty = document.getElementById("left-starter-empty");
+    const searchEmpty = document.getElementById("left-search-empty");
+    const countEl = document.getElementById("left-item-count");
+
+    const isShots = state.leftFilter === "shots";
+    if (listView) listView.hidden = isShots;
+    if (shotsView) shotsView.hidden = !isShots;
+
+    if (state.preset === "starter") {
+      if (groupsWrap) groupsWrap.hidden = true;
+      if (starterEmpty) starterEmpty.hidden = false;
+      if (searchEmpty) searchEmpty.hidden = true;
+      if (countEl) countEl.textContent = "0";
+      return;
+    }
+
+    if (groupsWrap) groupsWrap.hidden = false;
+    if (starterEmpty) starterEmpty.hidden = true;
+
+    const q = state.leftSearch.trim().toLowerCase();
+    let totalVisible = 0;
+
+    panelLeft.querySelectorAll(".real-group").forEach((group) => {
+      const groupCat = group.dataset.group;
+      let groupVisible = 0;
+      group.querySelectorAll(".real-app-row").forEach((row) => {
+        const catOk = state.leftFilter === "all" || state.leftFilter === row.dataset.cat;
+        const kw = ((row.dataset.kw || "") + " " + row.textContent).toLowerCase();
+        const searchOk = !q || kw.includes(q);
+        const show = catOk && searchOk;
+        row.hidden = !show;
+        if (show) groupVisible += 1;
+      });
+      const showGroup = (state.leftFilter === "all" || state.leftFilter === groupCat) && groupVisible > 0;
+      group.hidden = !showGroup;
+      const badge = group.querySelector(".real-group-head i");
+      if (badge) badge.textContent = String(groupVisible);
+      totalVisible += groupVisible;
+    });
+
+    if (searchEmpty) searchEmpty.hidden = totalVisible > 0;
+    if (countEl) countEl.textContent = String(totalVisible);
+  }
+
+  function setPreset(nextPreset, announce = false) {
+    state.preset = nextPreset === "starter" ? "starter" : "showcase";
+    const isStarter = state.preset === "starter";
+
+    if (panelLeft) {
+      panelLeft.dataset.preset = state.preset;
+      const leftBadge = panelLeft.querySelector(".example-badge");
+      if (leftBadge) leftBadge.textContent = isStarter ? "初始极简" : "官方示例";
+    }
+    const leftPresetBtn = document.getElementById("left-preset-btn");
+    if (leftPresetBtn) leftPresetBtn.textContent = isStarter ? "看官方示例" : "看初始空态";
+
+    if (panelRight) panelRight.dataset.preset = state.preset;
+    const rightBadge = document.getElementById("right-preset-badge");
+    if (rightBadge) rightBadge.textContent = isStarter ? "初始极简" : "官方示例";
+    const rightSwitch = document.getElementById("right-mode-switch");
+    if (rightSwitch) rightSwitch.textContent = isStarter ? "官方示例" : "初始极简";
+
+    const rightStarter = document.getElementById("right-starter-empty");
+    const rightStack = document.getElementById("right-plugins-stack");
+    if (rightStarter) rightStarter.hidden = !isStarter;
+    if (rightStack) rightStack.hidden = isStarter;
+
+    if (macStage) macStage.dataset.preset = state.preset;
+    const stageTag = document.getElementById("stage-preset-tag");
+    if (stageTag) stageTag.textContent = isStarter ? "初始极简" : "官方示例";
+    const stageExtras = document.getElementById("stage-right-extras");
+    const stageNote = document.getElementById("stage-starter-note");
+    if (stageExtras) stageExtras.hidden = isStarter;
+    if (stageNote) stageNote.hidden = !isStarter;
+    const stageBtn = document.getElementById("stage-preset-btn");
+    if (stageBtn) {
+      stageBtn.classList.toggle("is-active", isStarter);
+      stageBtn.setAttribute("aria-pressed", String(isStarter));
+    }
+
+    if (isStarter && state.leftFilter === "shots") {
+      setLeftFilter("all");
+    } else {
+      updateLeftListView();
+    }
+
+    if (announce) {
+      showToast(isStarter ? "已切换「初始极简」：下载开箱零负担" : "已切换「官方示例」：装满插件后的三边工作台");
+    }
+  }
+
+  function setLeftFilter(filter) {
+    state.leftFilter = filter;
+    panelLeft.querySelectorAll("[data-left-filter]").forEach((btn) => {
+      const active = btn.dataset.leftFilter === filter;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", String(active));
+    });
+    updateLeftListView();
+  }
+
   function shortName(name) {
     if (!name) return "";
     const parts = name.split("·");
@@ -113,15 +228,20 @@
       const el = document.getElementById(id);
       if (el) el.style.backgroundImage = bgUrl;
     });
-    ["stage-left-art", "stage-right-art", "stage-top-art"].forEach((id) => {
+    ["stage-left-art", "stage-right-art", "stage-top-art", "island-avatar", "stage-top-avatar"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.src = skin.image;
     });
+    const label = shortName(skin.name);
     const setNameEl = document.getElementById("island-set-name");
-    if (setNameEl) setNameEl.textContent = shortName(skin.name);
+    if (setNameEl) setNameEl.textContent = label;
+    const compactTitle = document.getElementById("island-compact-title");
+    if (compactTitle) compactTitle.textContent = `${label} · 空投`;
+    const stageIslandLabel = document.querySelector(".stage-island-label");
+    if (stageIslandLabel) stageIslandLabel.textContent = `${label} · 空投`;
     venom.pulseAll();
     flashStageRim();
-    showToast(`已切换皮肤：${shortName(skin.name)}`);
+    showToast(`已切换皮肤：${label}`);
   }
 
   function applyTriEdgeSet(index, announce = false) {
@@ -144,6 +264,13 @@
     setBg("right-skin-bg", rightSkin);
     setBg("island-skin-bg", topSkin);
     setTxt("island-set-name", set.setName);
+
+    setSrc("island-avatar", topSkin);
+    setSrc("stage-top-avatar", topSkin);
+    const topTitle = topSkin ? (topSkin.id === "kakashi-chidori-mist" ? "卡卡西 · 空投" : `${shortName(topSkin.name)} · 空投`) : "EdgeDeck · 空投";
+    setTxt("island-compact-title", topTitle);
+    const stageIslandLabel = document.querySelector(".stage-island-label");
+    if (stageIslandLabel) stageIslandLabel.textContent = topTitle;
 
     setSrc("stage-left-art", leftSkin);
     setSrc("stage-right-art", rightSkin);
@@ -428,15 +555,95 @@
 
     const schedule = (ms, fn) => state.introTimers.push(setTimeout(fn, ms));
     schedule(260, () => { venom.pulseEdge("left"); setLeftOpen(true); });
-    schedule(980, () => setLeftOpen(false));
-    schedule(1160, () => { venom.pulseEdge("right"); setRightOpen(true); });
-    schedule(1880, () => setRightOpen(false));
-    schedule(2040, () => { venom.pulseEdge("top"); setIslandState("peek"); });
-    schedule(2760, () => {
+    schedule(1040, () => setLeftOpen(false));
+    schedule(1220, () => { venom.pulseEdge("right"); setRightOpen(true); });
+    schedule(2000, () => setRightOpen(false));
+    schedule(2160, () => { venom.pulseEdge("top"); setIslandState("peek"); });
+    schedule(2880, () => {
       setIslandState("compact");
       state.introDone = true;
       state.introTimers = [];
     });
+  }
+
+  function addIslandDropDemo() {
+    const stashRow = document.getElementById("island-stash-row");
+    const addBtn = stashRow ? stashRow.querySelector('[data-action="island-add-drop"]') : null;
+    if (!stashRow || !addBtn) return;
+    const samples = [
+      { tag: "MD", name: "产品思路.md" },
+      { tag: "PDF", name: "发布海报.pdf" },
+      { tag: "ZIP", name: "图标素材.zip" },
+    ];
+    const item = samples[(state.stashCount - 2) % samples.length];
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "stash-chip";
+    chip.dataset.action = "toast";
+    chip.dataset.toast = `已复制 ${item.name}`;
+    chip.innerHTML = `<i>${item.tag}</i><span>${item.name}</span>`;
+    stashRow.insertBefore(chip, addBtn);
+    state.stashCount += 1;
+    const badge = document.getElementById("island-stash-count");
+    if (badge) badge.textContent = `已暂存 ${state.stashCount} 项`;
+    showToast(`已暂存至顶岛空投带：${item.name}`);
+  }
+
+  function addLeftDemoItem() {
+    if (state.preset === "starter") setPreset("showcase", false);
+    if (state.leftFilter === "shots") setLeftFilter("all");
+    const appGroup = panelLeft.querySelector('.real-group[data-group="app"]');
+    if (!appGroup) return;
+    const pool = [
+      { name: "Codex", path: "/Applications/Codex.app", icon: "./assets/icons/codex.png", kw: "codex ai" },
+      { name: "Gemini", path: "/Applications/Gemini.app", icon: "./assets/icons/gemini.png", kw: "gemini ai" },
+      { name: "微信", path: "/Applications/WeChat.app", icon: "./assets/icons/weixin.png", kw: "wechat 微信" },
+    ];
+    const picked = pool[state.demoAddCursor % pool.length];
+    state.demoAddCursor += 1;
+    const existing = Array.from(appGroup.querySelectorAll(".real-app-row strong")).some((el) => el.textContent === picked.name);
+    if (existing) {
+      showToast(`${picked.name} 已在左侧工作台`);
+      return;
+    }
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "real-app-row";
+    row.dataset.cat = "app";
+    row.dataset.kw = picked.kw;
+    row.dataset.action = "toast";
+    row.dataset.toast = `已启动 ${picked.name}`;
+    row.innerHTML = `<span class="app-ico-wrap"><img src="${picked.icon}" alt="" width="30" height="30" /><em class="run-dot" title="运行中"></em></span><span class="app-meta"><strong>${picked.name}</strong><small><i class="run-txt">● 运行中</i> · ${picked.path}</small></span><span class="row-copy" aria-hidden="true">⧉</span>`;
+    appGroup.appendChild(row);
+    updateLeftListView();
+    showToast(`已固定到左侧工作台：${picked.name}`);
+  }
+
+  function formatPomo(sec) {
+    const m = String(Math.floor(sec / 60)).padStart(2, "0");
+    const s = String(sec % 60).padStart(2, "0");
+    return `${m}:${s}`;
+  }
+
+  function togglePomodoro() {
+    const btn = document.getElementById("pomo-toggle");
+    if (!btn) return;
+    state.pomoRunning = !state.pomoRunning;
+    btn.classList.toggle("is-running", state.pomoRunning);
+    btn.setAttribute("aria-pressed", String(state.pomoRunning));
+    if (state.pomoRunning) {
+      btn.textContent = `${formatPomo(state.pomoSeconds)} 暂停`;
+      state.pomoTimer = setInterval(() => {
+        state.pomoSeconds = state.pomoSeconds > 0 ? state.pomoSeconds - 1 : 25 * 60;
+        btn.textContent = `${formatPomo(state.pomoSeconds)} 暂停`;
+      }, 1000);
+      showToast("番茄专注已开始");
+    } else {
+      clearInterval(state.pomoTimer);
+      state.pomoTimer = null;
+      btn.textContent = `${formatPomo(state.pomoSeconds)} 继续`;
+      showToast("番茄专注已暂停");
+    }
   }
 
   function bindEvents() {
@@ -450,6 +657,16 @@
       islandLeaveTimer = setTimeout(() => {
         if (state.islandState === "peek") setIslandState("compact");
       }, 220);
+    });
+    topIsland.addEventListener("focusin", () => {
+      clearTimeout(islandLeaveTimer);
+      cancelIntro();
+      if (state.islandState === "compact") setIslandState("peek");
+    });
+    topIsland.addEventListener("focusout", (e) => {
+      if (!topIsland.contains(e.relatedTarget) && state.islandState === "peek") {
+        setIslandState("compact");
+      }
     });
     topIsland.addEventListener("click", (e) => {
       if (e.target.closest("a, button")) return;
@@ -468,24 +685,35 @@
       rightHandle.addEventListener("click", () => { cancelIntro(); setRightOpen(!state.rightOpen); });
     }
 
+    const leftSearch = document.getElementById("left-search");
+    if (leftSearch) {
+      leftSearch.addEventListener("input", () => {
+        state.leftSearch = leftSearch.value;
+        if (state.leftSearch && state.leftFilter === "shots") setLeftFilter("all");
+        else updateLeftListView();
+      });
+    }
+
     panelLeft.addEventListener("click", (e) => {
-      const tab = e.target.closest("[data-left-tab]");
-      if (tab) {
-        const key = tab.dataset.leftTab;
-        panelLeft.querySelectorAll("[data-left-tab]").forEach((t) => {
-          const active = t.dataset.leftTab === key;
-          t.classList.toggle("is-active", active);
-          t.setAttribute("aria-selected", String(active));
-        });
-        panelLeft.querySelectorAll("[data-left-pane]").forEach((p) => {
-          p.classList.toggle("is-active", p.dataset.leftPane === key);
-        });
+      const filterBtn = e.target.closest("[data-left-filter]");
+      if (filterBtn) {
+        setLeftFilter(filterBtn.dataset.leftFilter);
         return;
       }
-      const shot = e.target.closest("[data-shot-pin]");
-      if (shot) {
-        const pinned = shot.classList.toggle("is-pinned");
-        shot.setAttribute("aria-pressed", String(pinned));
+      const pinPanelBtn = e.target.closest('[data-pin-panel="left"]');
+      if (pinPanelBtn) {
+        state.leftPinned = !state.leftPinned;
+        pinPanelBtn.setAttribute("aria-pressed", String(state.leftPinned));
+        showToast(state.leftPinned ? "已固定左侧工作台" : "已取消固定");
+        return;
+      }
+      const pinShotBtn = e.target.closest("[data-shot-pin]");
+      if (pinShotBtn) {
+        e.stopPropagation();
+        const card = pinShotBtn.closest("[data-shot-card]");
+        if (!card) return;
+        const pinned = card.classList.toggle("is-pinned");
+        pinShotBtn.setAttribute("aria-pressed", String(pinned));
         showToast(pinned ? "已置顶该截图" : "已取消置顶");
       }
     });
@@ -502,10 +730,28 @@
         });
         return;
       }
-      const chip = e.target.closest("[data-chip-toggle]");
-      if (chip) {
-        const on = chip.classList.toggle("is-on");
-        chip.setAttribute("aria-pressed", String(on));
+      const focusBtn = e.target.closest("[data-focus-toggle]");
+      if (focusBtn) {
+        const expanded = focusBtn.classList.toggle("is-open");
+        focusBtn.setAttribute("aria-expanded", String(expanded));
+        return;
+      }
+      if (e.target.closest("#pomo-toggle")) {
+        togglePomodoro();
+        return;
+      }
+      const tile = e.target.closest("[data-ctrl-tile]");
+      if (tile) {
+        const on = tile.classList.toggle("is-on");
+        tile.setAttribute("aria-pressed", String(on));
+        const kind = tile.dataset.ctrlTile;
+        const val = tile.querySelector("strong");
+        if (val) {
+          if (kind === "caffeine") val.textContent = on ? "已开启" : "关闭";
+          else if (kind === "hidden") val.textContent = on ? "已显示" : "已隐藏";
+          else if (kind === "vpn") val.textContent = on ? "en1 · VPN" : "en1 · 直连";
+        }
+        showToast(on ? `已开启 ${tile.querySelector("span").textContent}` : `已切换 ${tile.querySelector("span").textContent}`);
       }
     });
 
@@ -548,8 +794,26 @@
       else if (action === "close-right") setRightOpen(false);
       else if (action === "peek-island") setIslandState(state.islandState === "compact" ? "expanded" : "compact");
       else if (action === "expand-island") setIslandState(state.islandState === "expanded" ? "peek" : "expanded");
-      else if (action === "toggle-venom") setVenom(!state.venomOn, true);
-      else if (action === "pulse-venom") { setVenom(true, false); venom.pulseAll(); flashStageRim(); showToast("光标贴近左右顶缘即可感受磁吸"); }
+      else if (action === "island-add-drop") addIslandDropDemo();
+      else if (action === "left-add-demo") addLeftDemoItem();
+      else if (action === "toggle-preset") setPreset(state.preset === "showcase" ? "starter" : "showcase", true);
+      else if (action === "set-preset-showcase") setPreset("showcase", true);
+      else if (action === "right-install-demo") {
+        if (state.preset === "starter") setPreset("showcase", false);
+        if (panelMusic) {
+          const showing = panelMusic.hidden;
+          panelMusic.hidden = !showing;
+          showToast(showing ? "已安装小组件：音乐脉冲" : "已移除音乐脉冲小组件");
+        }
+      } else if (action === "jump-widgets") {
+        setRightOpen(false);
+        const sec = document.getElementById("widgets");
+        if (sec) sec.scrollIntoView({ behavior: "smooth" });
+      } else if (action === "jump-skins") {
+        setRightOpen(false);
+        const sec = document.getElementById("skins");
+        if (sec) sec.scrollIntoView({ behavior: "smooth" });
+      } else if (action === "toggle-venom") setVenom(!state.venomOn, true);
       else if (action === "next-set") applyTriEdgeSet(state.setIndex + 1, true);
       else if (action === "replay-intro") runIntroChoreography(true);
       else if (action === "toast") showToast(btn.dataset.toast);
@@ -611,8 +875,8 @@
     });
 
     document.addEventListener("click", (e) => {
-      if (e.target.closest("#panel-left, #panel-right, #top-island, [data-action], [data-edge-role], .edge-handle, .mobile-dock, .stage-hot")) return;
-      if (state.leftOpen) setLeftOpen(false);
+      if (e.target.closest("#panel-left, #panel-right, #top-island, #lightbox, [data-action], [data-edge-role], .edge-handle, .mobile-dock, .stage-hot")) return;
+      if (state.leftOpen && !state.leftPinned) setLeftOpen(false);
       if (state.rightOpen) setRightOpen(false);
       if (state.islandState === "expanded") setIslandState("compact");
     });
@@ -621,17 +885,30 @@
     window.addEventListener("pointerdown", () => { if (state.introTimers.length) cancelIntro(); }, { passive: true });
     window.addEventListener("keydown", (e) => {
       if (state.introTimers.length) cancelIntro();
-      if (e.key === "Escape") {
-        setLeftOpen(false);
-        setRightOpen(false);
+      if (e.key !== "Escape") return;
+      if (lightbox && lightbox.classList.contains("is-open")) {
+        closeLightbox();
+        return;
+      }
+      if (state.islandState !== "compact") {
         setIslandState("compact");
-        if (lightbox && lightbox.classList.contains("is-open")) closeLightbox();
+        return;
+      }
+      const activeEl = document.activeElement;
+      if (state.leftOpen && !state.leftPinned) {
+        setLeftOpen(false);
+        if (panelLeft.contains(activeEl) && leftHandle) leftHandle.focus();
+      }
+      if (state.rightOpen) {
+        setRightOpen(false);
+        if (panelRight.contains(activeEl) && rightHandle) rightHandle.focus();
       }
     });
   }
 
   buildSkinsGallery();
   applyTriEdgeSet(0, false);
+  setPreset("showcase", false);
   setVenom(true, false);
   bindEvents();
   runIntroChoreography(false);
