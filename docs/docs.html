@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EdgeDeck 文档中心 — 使用者文档 & 开发者文档</title>
+  <meta name="description" content="EdgeDeck 官方开源文档中心：涵盖 30 秒拼装上手指南、18 款官方小组件、52 款皮肤、MicroShell-RS 架构、免编译插件开发与注册表协议。" />
+  <link rel="icon" type="image/svg+xml" href="./assets/edgedeck-logo.svg" />
+  <link rel="stylesheet" href="./docs.css" />
+</head>
+<body>
+  <header class="docs-header">
+    <div class="docs-header-inner">
+      <div class="docs-brand-group">
+        <a class="docs-brand" href="./index.html" title="返回 EdgeDeck 官网首页">
+          <img src="./assets/edgedeck-logo.svg" alt="" width="24" height="24" />
+          <strong>EdgeDeck</strong>
+        </a>
+        <span class="docs-sep" aria-hidden="true">/</span>
+        <span class="docs-crumb">文档中心</span>
+      </div>
+
+      <nav class="docs-switcher" role="tablist" aria-label="文档分类">
+        <button type="button" class="doc-tab is-active" role="tab" aria-selected="true" data-doc="user">使用者文档</button>
+        <button type="button" class="doc-tab" role="tab" aria-selected="false" data-doc="dev">开发者文档</button>
+        <button type="button" class="doc-tab" role="tab" aria-selected="false" data-doc="agent">Agent 指南</button>
+        <button type="button" class="doc-tab" role="tab" aria-selected="false" data-doc="registry">注册表协议</button>
+      </nav>
+
+      <div class="docs-actions">
+        <label class="docs-search-box">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+          <input id="doc-search" type="search" placeholder="搜索文档内容... (⌘K)" autocomplete="off" aria-label="搜索当前文档" />
+          <span class="search-hits" id="search-hits" hidden></span>
+        </label>
+        <a class="docs-home-link" href="./index.html">← 官网</a>
+        <a class="docs-gh-link" id="doc-raw-link" href="https://github.com/Harzva/EdgeDeck/blob/main/docs/USER-GUIDE.md" target="_blank" rel="noopener">GitHub ↗</a>
+      </div>
+    </div>
+  </header>
+
+  <div class="docs-shell">
+    <aside class="docs-sidebar" aria-label="章节目录">
+      <div class="sidebar-card">
+        <div class="sidebar-head">
+          <span class="sidebar-label">本页目录</span>
+          <span class="sidebar-doc-badge" id="sidebar-badge">USER GUIDE</span>
+        </div>
+        <nav id="doc-toc" class="doc-toc"></nav>
+        <div class="sidebar-foot">
+          <a class="sidebar-cta" href="https://github.com/Harzva/EdgeDeck/releases/latest" target="_blank" rel="noopener">下载 macOS 正式版</a>
+          <a class="sidebar-sub" href="./index.html">返回三边交互体验 →</a>
+        </div>
+      </div>
+    </aside>
+
+    <main class="docs-main">
+      <details class="mobile-toc" id="mobile-toc-details">
+        <summary>展开本页章节目录</summary>
+        <nav id="mobile-toc" class="doc-toc"></nav>
+      </details>
+
+      <div class="doc-meta-bar">
+        <span class="doc-pill" id="doc-audience-pill">面向 macOS 用户 · 零权限开箱指南</span>
+        <span class="doc-switch-hint">
+          切换阅读：
+          <button type="button" class="inline-switch" id="doc-alt-btn" data-doc="dev">阅读开发者文档 →</button>
+        </span>
+      </div>
+
+      <article id="doc-article" class="prose" aria-live="polite">
+        <p class="loading-note">正在加载文档...</p>
+      </article>
+
+      <footer class="docs-footer">
+        <div class="docs-footer-row">
+          <span>EdgeDeck · MIT 开源 · Single-Source Markdown Docs</span>
+          <div class="docs-footer-links">
+            <a href="./index.html">交互主页</a>
+            <a href="./USER-GUIDE.md" target="_blank" rel="noopener">USER-GUIDE.md</a>
+            <a href="./DEVELOPER-GUIDE.md" target="_blank" rel="noopener">DEVELOPER-GUIDE.md</a>
+            <a href="https://github.com/Harzva/EdgeDeck/issues" target="_blank" rel="noopener">提交反馈</a>
+          </div>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <div id="docs-toast" class="docs-toast" role="status" aria-live="polite"></div>
+  <script src="./docs.js"></script>
+</body>
+</html>
