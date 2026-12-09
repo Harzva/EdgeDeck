@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="EdgeDeck">
+  <defs>
+    <linearGradient id="ed-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#090A12"/>
+      <stop offset="100%" stop-color="#141626"/>
+    </linearGradient>
+    <linearGradient id="ed-spec" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4F6BFF"/>
+      <stop offset="38%" stop-color="#9B5CFF"/>
+      <stop offset="72%" stop-color="#EC5C8B"/>
+      <stop offset="100%" stop-color="#F58840"/>
+    </linearGradient>
+    <linearGradient id="ed-rail" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#DCE4FF" stop-opacity="0.82"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#ed-bg)"/>
+  <rect x="5.5" y="5.5" width="117" height="117" rx="26.5" fill="none" stroke="url(#ed-spec)" stroke-width="3" opacity="0.92"/>
+  <rect x="26" y="24" width="76" height="14" rx="7" fill="url(#ed-spec)"/>
+  <rect x="26" y="48" width="17" height="54" rx="8.5" fill="url(#ed-rail)"/>
+  <rect x="85" y="48" width="17" height="54" rx="8.5" fill="url(#ed-rail)"/>
+  <circle cx="64" cy="75" r="7" fill="url(#ed-spec)" opacity="0.92"/>
+</svg>
