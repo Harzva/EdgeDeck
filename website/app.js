@@ -906,7 +906,106 @@
     });
   }
 
+  function bindSkinReel() {
+    const video = document.getElementById("skin-demo-video");
+    const playBtn = document.getElementById("reel-play-btn");
+    const muteBtn = document.getElementById("reel-mute-btn");
+    const fsBtn = document.getElementById("reel-fs-btn");
+    const titleEl = document.getElementById("reel-clip-title");
+    const frame = document.getElementById("skin-reel-frame");
+    if (!video || !frame) return;
+
+    const reduceMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let userPaused = false;
+
+    const syncPlayUI = () => {
+      const playing = !video.paused && !video.ended;
+      if (playBtn) {
+        playBtn.textContent = playing ? "❚❚" : "▶";
+        playBtn.setAttribute("aria-pressed", String(playing));
+      }
+    };
+
+    const togglePlay = () => {
+      if (video.paused) {
+        userPaused = false;
+        video.play().then(syncPlayUI).catch(() => {});
+      } else {
+        userPaused = true;
+        video.pause();
+        syncPlayUI();
+      }
+    };
+
+    video.addEventListener("click", togglePlay);
+    if (playBtn) playBtn.addEventListener("click", togglePlay);
+    video.addEventListener("play", syncPlayUI);
+    video.addEventListener("pause", syncPlayUI);
+
+    if (muteBtn) {
+      muteBtn.addEventListener("click", () => {
+        video.muted = !video.muted;
+        const unmuted = !video.muted;
+        muteBtn.classList.toggle("is-unmuted", unmuted);
+        muteBtn.setAttribute("aria-pressed", String(unmuted));
+        muteBtn.textContent = unmuted ? "静音" : "开声";
+        if (unmuted && video.paused) {
+          userPaused = false;
+          video.play().catch(() => {});
+        }
+        showToast(unmuted ? "已开启换装演示原声" : "已静音播放");
+      });
+    }
+
+    if (fsBtn) {
+      fsBtn.addEventListener("click", () => {
+        if (video.requestFullscreen) video.requestFullscreen().catch(() => {});
+        else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
+      });
+    }
+
+    frame.addEventListener("click", (e) => {
+      const tab = e.target.closest("[data-video-src]");
+      if (!tab) return;
+      const nextSrc = tab.dataset.videoSrc;
+      frame.querySelectorAll("[data-video-src]").forEach((b) => {
+        const on = b === tab;
+        b.classList.toggle("is-active", on);
+        b.setAttribute("aria-selected", String(on));
+      });
+      if (titleEl && tab.dataset.videoTitle) titleEl.textContent = tab.dataset.videoTitle;
+      if (video.getAttribute("src") !== nextSrc) {
+        video.src = nextSrc;
+        if (tab.dataset.videoPoster) video.poster = tab.dataset.videoPoster;
+        video.load();
+      }
+      userPaused = false;
+      video.play().then(syncPlayUI).catch(() => {});
+      showToast(`正在播放：${tab.dataset.videoTitle || "换装演示"}`);
+    });
+
+    if ("IntersectionObserver" in window && !reduceMotion()) {
+      const io = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            if (entry.isIntersecting && !userPaused) {
+              video.play().then(syncPlayUI).catch(() => {});
+            } else if (!entry.isIntersecting && !video.paused) {
+              video.pause();
+              syncPlayUI();
+            }
+          });
+        },
+        { threshold: 0.2 }
+      );
+      io.observe(frame);
+    } else {
+      syncPlayUI();
+    }
+  }
+
   buildSkinsGallery();
+  bindSkinReel();
   applyTriEdgeSet(0, false);
   setPreset("showcase", false);
   setVenom(true, false);

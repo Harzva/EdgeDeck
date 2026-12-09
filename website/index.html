@@ -645,33 +645,76 @@
         <p>点选任意套装，当前网页的三条边缘立刻同步换肤。</p>
       </div>
 
-      <div class="container">
-        <div id="set-rail" class="set-rail" role="tablist" aria-label="三边联动套装"></div>
-      </div>
+      <div class="container skin-cinema-grid">
+        <!-- Vertical 3:4 Live Skin Switching Video Reel -->
+        <div class="skin-reel-col">
+          <div class="skin-reel-frame" id="skin-reel-frame">
+            <video
+              id="skin-demo-video"
+              class="skin-reel-video"
+              src="./assets/video/tri-edge-sets.mp4"
+              poster="./assets/video/tri-edge-sets-poster.webp"
+              muted
+              loop
+              playsinline
+              preload="metadata"
+              aria-label="EdgeDeck 皮肤市场与三边联动换装实机演示视频"
+            ></video>
+            <div class="reel-controls" role="toolbar" aria-label="换装视频控制">
+              <button type="button" class="reel-btn" id="reel-play-btn" aria-label="播放或暂停" aria-pressed="true">❚❚</button>
+              <div class="reel-clip-tabs" role="tablist" aria-label="切换皮肤演示视频">
+                <button
+                  type="button"
+                  class="reel-clip-tab is-active"
+                  role="tab"
+                  aria-selected="true"
+                  data-video-src="./assets/video/tri-edge-sets.mp4"
+                  data-video-poster="./assets/video/tri-edge-sets-poster.webp"
+                  data-video-title="三边联动搭档套装"
+                >三边联动</button>
+                <button
+                  type="button"
+                  class="reel-clip-tab"
+                  role="tab"
+                  aria-selected="false"
+                  data-video-src="./assets/video/skin-market-show.mp4"
+                  data-video-poster="./assets/video/skin-market-show-poster.webp"
+                  data-video-title="皮肤市场换装秀"
+                >换装秀</button>
+              </div>
+              <button type="button" class="reel-btn reel-mute-btn" id="reel-mute-btn" aria-label="开启或关闭声音" aria-pressed="false">开声</button>
+              <button type="button" class="reel-btn" id="reel-fs-btn" aria-label="全屏观看" title="全屏观看">⛶</button>
+            </div>
+          </div>
+          <p class="reel-caption"><strong id="reel-clip-title">三边联动搭档套装</strong> · 默认静音循环，点「开声」听原声</p>
+        </div>
 
-      <div class="container">
-        <div class="triptych" id="skin-triptych">
-          <button type="button" class="triptych-card" data-edge-role="left">
-            <img id="trip-left-img" src="./assets/skins/ninja-gale-spiral.webp" alt="左缘皮肤" />
-            <div class="triptych-caption">
-              <span class="trip-edge">左缘</span>
-              <strong id="trip-left-name">螺旋忍者</strong>
-            </div>
-          </button>
-          <button type="button" class="triptych-card triptych-card-center" data-edge-role="top">
-            <img id="trip-top-img" src="./assets/skins/kakashi-chidori-mist.webp" alt="顶缘皮肤" />
-            <div class="triptych-caption">
-              <span class="trip-edge">顶缘</span>
-              <strong id="trip-top-name">写轮雷切</strong>
-            </div>
-          </button>
-          <button type="button" class="triptych-card" data-edge-role="right">
-            <img id="trip-right-img" src="./assets/skins/sasuke-susanoo-thunder.webp" alt="右缘皮肤" />
-            <div class="triptych-caption">
-              <span class="trip-edge">右缘</span>
-              <strong id="trip-right-name">须佐紫雷</strong>
-            </div>
-          </button>
+        <!-- Right Interactive Set Switcher & Tri-Edge Triptych -->
+        <div class="skin-interactive-col">
+          <div id="set-rail" class="set-rail" role="tablist" aria-label="三边联动套装"></div>
+          <div class="triptych" id="skin-triptych">
+            <button type="button" class="triptych-card" data-edge-role="left">
+              <img id="trip-left-img" src="./assets/skins/ninja-gale-spiral.webp" alt="左缘皮肤" />
+              <div class="triptych-caption">
+                <span class="trip-edge">左缘</span>
+                <strong id="trip-left-name">螺旋忍者</strong>
+              </div>
+            </button>
+            <button type="button" class="triptych-card triptych-card-center" data-edge-role="top">
+              <img id="trip-top-img" src="./assets/skins/kakashi-chidori-mist.webp" alt="顶缘皮肤" />
+              <div class="triptych-caption">
+                <span class="trip-edge">顶缘</span>
+                <strong id="trip-top-name">写轮雷切</strong>
+              </div>
+            </button>
+            <button type="button" class="triptych-card" data-edge-role="right">
+              <img id="trip-right-img" src="./assets/skins/sasuke-susanoo-thunder.webp" alt="右缘皮肤" />
+              <div class="triptych-caption">
+                <span class="trip-edge">右缘</span>
+                <strong id="trip-right-name">须佐紫雷</strong>
+              </div>
+            </button>
+          </div>
         </div>
       </div>
 
