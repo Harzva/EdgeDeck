@@ -43,7 +43,7 @@ EdgeDeck 是一款专为 macOS（macOS 13+）打造的原生桌面边缘壳层�
 
 ### 下载与安装
 
-1. 前往 [GitHub Releases](https://github.com/Harzva/EdgeDeck/releases/latest) 下载最新的安装包（如 `EdgeDeck-0.9.3.zip`）。
+1. 前往 [GitHub Releases](https://github.com/Harzva/EdgeDeck/releases/latest) 下载最新的安装包（如 `EdgeDeck-0.9.4.zip`）。
 2. 双击解压压缩包，将 **`EdgeDeck.app`** 拖入 **`/Applications`（应用程序）** 文件夹。
 3. 在「应用程序」或启动台中打开 EdgeDeck。
 

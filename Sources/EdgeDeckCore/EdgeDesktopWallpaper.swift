@@ -22,18 +22,21 @@ public enum EdgeDesktopWallpaperFiles {
               wallpaper.id.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }) else { return nil }
         let folder = root.appendingPathComponent("wallpapers", isDirectory: true)
         let file = folder.appendingPathComponent("\(wallpaper.id).jpg", isDirectory: false)
-        guard (try? folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])).map({
-            $0.isDirectory == true && $0.isSymbolicLink == false
-        }) == true, let properties = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+        let folderKeys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
+        guard let folderProperties = try? folder.resourceValues(forKeys: folderKeys),
+              folderProperties.isDirectory == true,
+              folderProperties.isSymbolicLink == false else { return nil }
+        let fileKeys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+        guard let properties = try? file.resourceValues(forKeys: fileKeys),
               properties.isRegularFile == true, properties.isSymbolicLink == false,
-              let size = properties.fileSize, (1...maxBytes).contains(size),
-              let source = CGImageSourceCreateWithURL(file as CFURL, nil),
-              CGImageSourceGetType(source) as String? == "public.jpeg",
-              CGImageSourceGetCount(source) == 1,
-              let metadata = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let size = properties.fileSize, (1...maxBytes).contains(size) else { return nil }
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
+        let imageType = CGImageSourceGetType(source) as String?
+        guard imageType == "public.jpeg", CGImageSourceGetCount(source) == 1 else { return nil }
+        guard let metadata = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = metadata[kCGImagePropertyPixelWidth] as? Int,
-              let height = metadata[kCGImagePropertyPixelHeight] as? Int,
-              (32...8192).contains(width), (32...4320).contains(height),
+              let height = metadata[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        guard (32...8192).contains(width), (32...4320).contains(height),
               width > height, width * height <= 24_000_000 else { return nil }
         return file
     }
