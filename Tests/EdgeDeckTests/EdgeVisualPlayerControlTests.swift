@@ -8,6 +8,16 @@ import XCTest
 @testable import EdgeDeck
 
 final class EdgeVisualPlayerControlTests: XCTestCase {
+    // Keep AVFoundation's non-Sendable tracks off the main actor. Only scalar
+    // metadata crosses the isolation boundary (including on older SDKs).
+    nonisolated private static func mediaMetadata(at url: URL) async throws -> (duration: Double, videos: Int, audios: Int) {
+        let asset = AVURLAsset(url: url)
+        let duration = try await asset.load(.duration).seconds
+        let videos = try await asset.loadTracks(withMediaType: .video).count
+        let audios = try await asset.loadTracks(withMediaType: .audio).count
+        return (duration, videos, audios)
+    }
+
     func testVisualControlNeedsClockGlyphAndScrubTrack() throws {
         let w=820,h=793
         let clock=CGRect(x:52.0/820,y:664.0/793,width:67.0/820,height:17.0/793)
@@ -88,12 +98,9 @@ final class EdgeVisualPlayerControlTests: XCTestCase {
         XCTAssertTrue(confirmed,engine.lastError ?? "Playback not confirmed")
         XCTAssertNil(engine.lastError)
         let item=try XCTUnwrap(store.items.first,engine.lastError ?? "No MP4")
-        let asset=AVURLAsset(url:item.videoURL)
-        let duration=try await asset.load(.duration).seconds
-        let videos=try await asset.loadTracks(withMediaType:.video)
-        let audios=try await asset.loadTracks(withMediaType:.audio)
-        print("EDGE_LIVE_QA saved=\(item.videoURL.path) assetDuration=\(duration) metadataDuration=\(item.durationSeconds) dimensions=\(item.width)x\(item.height) videoTracks=\(videos.count) audioTracks=\(audios.count) bytes=\(item.fileSizeBytes)")
-        XCTAssertEqual(videos.count,1); XCTAssertEqual(audios.count,1); XCTAssertGreaterThan(item.fileSizeBytes,10000)
+        let (duration, videos, audios) = try await Self.mediaMetadata(at: item.videoURL)
+        print("EDGE_LIVE_QA saved=\(item.videoURL.path) assetDuration=\(duration) metadataDuration=\(item.durationSeconds) dimensions=\(item.width)x\(item.height) videoTracks=\(videos) audioTracks=\(audios) bytes=\(item.fileSizeBytes)")
+        XCTAssertEqual(videos,1); XCTAssertEqual(audios,1); XCTAssertGreaterThan(item.fileSizeBytes,10000)
         if cap > 0 { XCTAssertGreaterThanOrEqual(duration,Double(cap)-1.0); XCTAssertLessThanOrEqual(duration,Double(cap)+0.5) } else { XCTAssertGreaterThan(duration,1) }
     }
 
@@ -119,11 +126,9 @@ final class EdgeVisualPlayerControlTests: XCTestCase {
         if engine.state != .idle { await engine.stopRecording(cancelled:true); XCTFail("Fixture recording failed to stop"); return }
         XCTAssertNil(engine.lastError)
         let item=try XCTUnwrap(store.items.first,engine.lastError ?? "No MP4")
-        let asset=AVURLAsset(url:item.videoURL)
-        let duration=try await asset.load(.duration).seconds
-        let videos=try await asset.loadTracks(withMediaType:.video), audios=try await asset.loadTracks(withMediaType:.audio)
-        print("EDGE_NATIVE_QA saved=\(item.videoURL.path) assetDuration=\(duration) videoTracks=\(videos.count) audioTracks=\(audios.count) dimensions=\(item.width)x\(item.height) bytes=\(item.fileSizeBytes)")
-        XCTAssertEqual(videos.count,1); XCTAssertEqual(audios.count,1); XCTAssertGreaterThan(item.fileSizeBytes,10000)
+        let (duration, videos, audios) = try await Self.mediaMetadata(at: item.videoURL)
+        print("EDGE_NATIVE_QA saved=\(item.videoURL.path) assetDuration=\(duration) videoTracks=\(videos) audioTracks=\(audios) dimensions=\(item.width)x\(item.height) bytes=\(item.fileSizeBytes)")
+        XCTAssertEqual(videos,1); XCTAssertEqual(audios,1); XCTAssertGreaterThan(item.fileSizeBytes,10000)
         XCTAssertGreaterThan(duration,2.5); XCTAssertLessThanOrEqual(duration,3.1)
     }
 
