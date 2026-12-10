@@ -145,7 +145,7 @@ EdgeDeck 是 **`MicroShell-RS`（Thin Native Shell + Performance Core + Zero-Com
 ## 快速开始（Quick Start）
 
 ### 1. 直接下载正式版（推荐）
-前往 [**GitHub Releases**](https://github.com/Harzva/EdgeDeck/releases/latest) 下载 `EdgeDeck-0.9.4.zip`，解压后将 `EdgeDeck.app` 拖入 `/Applications` 即可运行（支持 macOS 13+）。
+前往 [**GitHub Releases**](https://github.com/Harzva/EdgeDeck/releases/latest) 下载 `EdgeDeck-0.9.5.zip`，解压后将 `EdgeDeck.app` 拖入 `/Applications` 即可运行（支持 macOS 13+）。
 
 > 首次打开若 macOS 提示未公证开源应用，可在右键菜单选择「打开」，或在终端执行 `xattr -dr com.apple.quarantine /Applications/EdgeDeck.app`。
 

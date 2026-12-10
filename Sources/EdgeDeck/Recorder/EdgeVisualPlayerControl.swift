@@ -74,9 +74,13 @@ struct EdgeVisualPlayerControls: Equatable, Sendable {
             let aspect = Double(c.width)/Double(c.height), fill = Double(c.pixels.count)/Double(c.width*c.height)
             guard (0.50...1.20).contains(aspect), (0.37...0.84).contains(fill) else { return false }
             // A right-facing triangle has its tip at the vertical center, not the top/bottom.
-            let top = c.pixels.filter { $0/w <= c.y0 + max(1,c.height/4) }.map { $0%w }.max() ?? c.x0
-            let bottom = c.pixels.filter { $0/w >= c.y1 - max(1,c.height/4) }.map { $0%w }.max() ?? c.x0
-            let middle = c.pixels.filter { abs(Double($0/w)-c.center.y) <= Double(c.height)*0.20 }.map { $0%w }.max() ?? c.x0
+            let quarter = Swift.max(1, c.height / 4)
+            let top: Int = c.pixels.filter { $0 / w <= c.y0 + quarter }
+                .reduce(c.x0) { Swift.max($0, $1 % w) }
+            let bottom: Int = c.pixels.filter { $0 / w >= c.y1 - quarter }
+                .reduce(c.x0) { Swift.max($0, $1 % w) }
+            let middle: Int = c.pixels.filter { abs(Double($0 / w) - c.center.y) <= Double(c.height) * 0.20 }
+                .reduce(c.x0) { Swift.max($0, $1 % w) }
             return middle - max(top,bottom) >= max(1,c.width/6)
         }
         let bars = glyphs.filter { c in
