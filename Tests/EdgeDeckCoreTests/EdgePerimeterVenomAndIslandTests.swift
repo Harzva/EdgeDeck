@@ -195,7 +195,7 @@ final class EdgePerimeterVenomAndIslandTests: XCTestCase {
         XCTAssertTrue(spring.isSettled)
     }
 
-    func testFlatRazorDynamicIslandSingleRowHeightCeilingAndNotchAdaptation() {
+    func testTieredDynamicIslandHeightsStrictlyIncreasingAndNotchAdaptation() {
         // 1. MacBook Pro 14" Notch Screen (1512x982, 32pt physical camera notch, 192pt wide)
         let notchScreen = EdgeNotchSpec(
             screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982),
@@ -213,15 +213,22 @@ final class EdgePerimeterVenomAndIslandTests: XCTestCase {
         let notchExpanded = EdgeDynamicIslandGeometry.resolveLayout(state: .expanded, notch: notchScreen)
 
         for layout in [notchCompact, notchPeek, notchExpanded] {
-            // Pure Option A: flush 0pt to top screen edge & strictly single-row flat (<= 42pt)
+            // Always flush 0pt against the top screen bezel with hardware notch avoidance preserved
             XCTAssertEqual(layout.frame.maxY, notchScreen.screenFrame.maxY)
-            XCTAssertTrue(
-                layout.frame.height <= EdgeDynamicIslandGeometry.maxFlatHeight,
-                "State \(layout.state) exceeded 42pt flat ceiling: \(layout.frame.height)"
-            )
             XCTAssertEqual(layout.notchCutoutWidth, 192)
+            XCTAssertEqual(layout.notchCutoutHeight, notchScreen.razorCompactHeight)
             XCTAssertTrue(layout.singleSideWingWidth >= 50)
         }
+        // Strictly increasing tiered heights within target bands (36–40pt < 88–100pt < 128–144pt)
+        XCTAssertTrue(EdgeDynamicIslandGeometry.compactHeightRange.contains(notchCompact.frame.height))
+        XCTAssertTrue(EdgeDynamicIslandGeometry.peekHeightRange.contains(notchPeek.frame.height))
+        XCTAssertTrue(EdgeDynamicIslandGeometry.expandedHeightRange.contains(notchExpanded.frame.height))
+        XCTAssertTrue(notchCompact.frame.height < notchPeek.frame.height)
+        XCTAssertTrue(notchPeek.frame.height < notchExpanded.frame.height)
+        // Peek & Expanded extend cleanly below the physical notch cutout height for unobstructed lower bands
+        XCTAssertGreaterThan(notchPeek.frame.height - notchPeek.notchCutoutHeight, 50)
+        XCTAssertGreaterThan(notchExpanded.frame.height - notchExpanded.notchCutoutHeight, 90)
+        // Widths also strictly increase across states
         XCTAssertTrue(notchCompact.frame.width < notchPeek.frame.width)
         XCTAssertTrue(notchPeek.frame.width < notchExpanded.frame.width)
 
@@ -246,14 +253,22 @@ final class EdgePerimeterVenomAndIslandTests: XCTestCase {
         let extPeek = EdgeDynamicIslandGeometry.resolveLayout(state: .peek, notch: externalMonitor)
         let extExpanded = EdgeDynamicIslandGeometry.resolveLayout(state: .expanded, notch: externalMonitor)
 
-        XCTAssertEqual(extCompact.frame.height, 28)
-        XCTAssertEqual(extPeek.frame.height, 36)
-        XCTAssertEqual(extExpanded.frame.height, 40)
-        XCTAssertTrue(extExpanded.frame.height <= EdgeDynamicIslandGeometry.maxFlatHeight)
+        XCTAssertTrue(EdgeDynamicIslandGeometry.compactHeightRange.contains(extCompact.frame.height))
+        XCTAssertTrue(EdgeDynamicIslandGeometry.peekHeightRange.contains(extPeek.frame.height))
+        XCTAssertTrue(EdgeDynamicIslandGeometry.expandedHeightRange.contains(extExpanded.frame.height))
+        XCTAssertEqual(extCompact.frame.height, 38)
+        XCTAssertEqual(extPeek.frame.height, 94)
+        XCTAssertEqual(extExpanded.frame.height, 138)
+        XCTAssertLessThan(extCompact.frame.height, extPeek.frame.height)
+        XCTAssertLessThan(extPeek.frame.height, extExpanded.frame.height)
+        XCTAssertLessThan(extCompact.frame.width, extPeek.frame.width)
+        XCTAssertLessThan(extPeek.frame.width, extExpanded.frame.width)
         XCTAssertEqual(extCompact.frame.maxY, externalMonitor.screenFrame.maxY)
+        XCTAssertEqual(extPeek.frame.maxY, externalMonitor.screenFrame.maxY)
+        XCTAssertEqual(extExpanded.frame.maxY, externalMonitor.screenFrame.maxY)
         XCTAssertEqual(extExpanded.notchCutoutWidth, 0)
 
-        // Auto-hide 6pt breathing strip on non-notch when idle, and automatic wake when stashed drops exist
+        // Auto-hide 8pt breathing strip on non-notch when idle, and automatic wake when stashed drops exist
         let minimized = EdgeDynamicIslandGeometry.resolveLayout(
             state: .compact,
             notch: externalMonitor,
@@ -261,7 +276,7 @@ final class EdgePerimeterVenomAndIslandTests: XCTestCase {
             autoHideOnNonNotch: true
         )
         XCTAssertTrue(minimized.isMinimizedBreathingStrip)
-        XCTAssertEqual(minimized.frame.height, 6)
+        XCTAssertEqual(minimized.frame.height, 8)
 
         let wokenByStash = EdgeDynamicIslandGeometry.resolveLayout(
             state: .compact,
@@ -270,7 +285,79 @@ final class EdgePerimeterVenomAndIslandTests: XCTestCase {
             autoHideOnNonNotch: true
         )
         XCTAssertFalse(wokenByStash.isMinimizedBreathingStrip)
-        XCTAssertEqual(wokenByStash.frame.height, 28)
+        XCTAssertEqual(wokenByStash.frame.height, 38)
+    }
+
+    func testDynamicIslandHorizontalOffsetClampingMagneticSnapAndNotchDetachment() {
+        let externalMonitor = EdgeNotchSpec(
+            screenFrame: CGRect(x: 0, y: 0, width: 2560, height: 1440),
+            visibleFrame: CGRect(x: 0, y: 0, width: 2560, height: 1415),
+            safeAreaTopInset: 0
+        )
+
+        for state in EdgeDynamicIslandExpansionState.allCases {
+            let shifted = EdgeDynamicIslandGeometry.resolveLayout(
+                state: state,
+                notch: externalMonitor,
+                horizontalOffset: -400
+            )
+            XCTAssertEqual(shifted.frame.midX, 880, accuracy: 1.0)
+            XCTAssertEqual(shifted.frame.maxY, 1440)
+            XCTAssertLessThanOrEqual(shifted.frame.height, EdgeDynamicIslandGeometry.maxExpandedHeight)
+
+            let clampLeft = EdgeDynamicIslandGeometry.resolveLayout(
+                state: state,
+                notch: externalMonitor,
+                horizontalOffset: -5000
+            )
+            XCTAssertEqual(clampLeft.frame.minX, 16)
+
+            let clampRight = EdgeDynamicIslandGeometry.resolveLayout(
+                state: state,
+                notch: externalMonitor,
+                horizontalOffset: 5000
+            )
+            XCTAssertEqual(clampRight.frame.maxX, 2560 - 16)
+        }
+
+        // Magnetic center snap within ±12pt across all states
+        XCTAssertEqual(
+            EdgeDynamicIslandGeometry.clampHorizontalOffset(8, state: .compact, notch: externalMonitor, snapToCenter: true),
+            0
+        )
+        XCTAssertEqual(
+            EdgeDynamicIslandGeometry.clampHorizontalOffset(-12, state: .peek, notch: externalMonitor, snapToCenter: true),
+            0
+        )
+        XCTAssertEqual(
+            EdgeDynamicIslandGeometry.clampHorizontalOffset(25, state: .expanded, notch: externalMonitor, snapToCenter: true),
+            25
+        )
+
+        // MacBook Pro 14" notch screen: centered keeps 192pt cutout; shifted detaches cutout cleanly
+        let notchScreen = EdgeNotchSpec(
+            screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 944),
+            safeAreaTopInset: 32,
+            auxiliaryLeftWidth: 660,
+            auxiliaryRightWidth: 660
+        )
+        let notchCentered = EdgeDynamicIslandGeometry.resolveLayout(
+            state: .expanded,
+            notch: notchScreen,
+            horizontalOffset: 0
+        )
+        XCTAssertEqual(notchCentered.notchCutoutWidth, 192)
+        XCTAssertTrue(EdgeDynamicIslandGeometry.expandedHeightRange.contains(notchCentered.frame.height))
+
+        let notchDetached = EdgeDynamicIslandGeometry.resolveLayout(
+            state: .expanded,
+            notch: notchScreen,
+            horizontalOffset: -360
+        )
+        XCTAssertEqual(notchDetached.notchCutoutWidth, 0)
+        XCTAssertLessThan(notchDetached.frame.midX, notchScreen.notchCenterX - 200)
+        XCTAssertTrue(EdgeDynamicIslandGeometry.expandedHeightRange.contains(notchDetached.frame.height))
     }
 
     @MainActor
@@ -283,15 +370,21 @@ final class EdgePerimeterVenomAndIslandTests: XCTestCase {
         XCTAssertTrue(prefs.perimeterVenomEnabled)
         XCTAssertTrue(prefs.dynamicIslandEnabled)
         XCTAssertFalse(prefs.dynamicIslandAutoHideOnNonNotch)
+        XCTAssertEqual(prefs.dynamicIslandHorizontalOffset, 0)
 
         prefs.perimeterVenomEnabled = false
         prefs.dynamicIslandEnabled = false
         prefs.dynamicIslandAutoHideOnNonNotch = true
+        prefs.dynamicIslandHorizontalOffset = -240
 
         let reloaded = EdgeDeckPreferences(defaults: defaults)
         XCTAssertFalse(reloaded.perimeterVenomEnabled)
         XCTAssertFalse(reloaded.dynamicIslandEnabled)
         XCTAssertTrue(reloaded.dynamicIslandAutoHideOnNonNotch)
+        XCTAssertEqual(reloaded.dynamicIslandHorizontalOffset, -240)
+
+        reloaded.dynamicIslandHorizontalOffset = .nan
+        XCTAssertEqual(reloaded.dynamicIslandHorizontalOffset, 0)
 
         let sampleDrop = EdgeIslandDropItem(
             kind: .image,

@@ -221,6 +221,10 @@ public extension EdgeDrawerController {
         skin: EdgeSkinDefinition? = nil,
         surfaceStyleOverride: EdgeSurfaceStyle? = nil,
         focusHoverID: String? = nil,
+        widgetLayoutOverride: EdgeWidgetLayoutMode? = nil,
+        widgetTabOverride: EdgeWidgetDeckTab? = nil,
+        widgetDetailFocusID: String? = nil,
+        bodyWidthOverride: CGFloat? = nil,
         preferences: EdgeDeckPreferences,
         extensionManager: EdgeExtensionManager,
         skinStore: EdgeSkinStore? = nil,
@@ -243,6 +247,8 @@ public extension EdgeDrawerController {
         visualCheckAppearanceMode = resolvedMode
         visualCheckSkin = skin
         visualCheckSurfaceStyleOverride = surfaceStyleOverride
+        visualCheckWidgetLayoutOverride = widgetLayoutOverride
+        visualCheckWidgetTabOverride = widgetTabOverride
         visualCheckForcedRole = .widgetDeck
         visualCheckInitialRailMode = .list
         cachedWebViewSnapshots.removeAll()
@@ -255,31 +261,55 @@ public extension EdgeDrawerController {
         preferences.setSidePinned(side, pinned: true)
         preferences.pinned = true
         currentDockSide = side
-        currentBodyWidth = side.isHorizontal ? EdgePanelGeometry.defaultTopSize.width : EdgePanelGeometry.defaultVerticalWidth
+        if let bodyWidthOverride, !side.isHorizontal {
+            currentBodyWidth = EdgeSideConfig.clampRailWidth(bodyWidthOverride, for: side)
+        } else {
+            currentBodyWidth = side.isHorizontal ? EdgePanelGeometry.defaultTopSize.width : EdgePanelGeometry.defaultVerticalWidth
+        }
+
+        let allSnapshotIDs: [String] = preferences.visibleWidgetOrder.flatMap { widgetID -> [String] in
+            if widgetID == .extensions && !extensionManager.items.isEmpty {
+                return extensionManager.items.map { "ext:\($0.id)" }
+            }
+            return [widgetID.rawValue]
+        }
+        let orderedSnapshotIDs = preferences.orderedWidgetIDs(from: allSnapshotIDs, defaultOrder: allSnapshotIDs)
+
+        func resolveSnapshotWidgetID(_ raw: String) -> String {
+            if orderedSnapshotIDs.contains(raw) { return raw }
+            let extPrefixed = "ext:\(raw)"
+            if orderedSnapshotIDs.contains(extPrefixed) { return extPrefixed }
+            return raw
+        }
 
         if let rawHoverID = focusHoverID?.trimmingCharacters(in: .whitespacesAndNewlines), !rawHoverID.isEmpty {
-            let allIDs: [String] = preferences.visibleWidgetOrder.flatMap { widgetID -> [String] in
-                if widgetID == .extensions && !extensionManager.items.isEmpty {
-                    return extensionManager.items.map { "ext:\($0.id)" }
-                }
-                return [widgetID.rawValue]
+            let resolvedHoverID = resolveSnapshotWidgetID(rawHoverID)
+            // Backward compatibility: --focus-hover-id without explicit --widget-layout forces .list + .all.
+            if visualCheckWidgetLayoutOverride == nil {
+                visualCheckWidgetLayoutOverride = .list
             }
-            let orderedIDs = preferences.orderedWidgetIDs(from: allIDs, defaultOrder: allIDs)
-            let resolvedHoverID: String = {
-                if orderedIDs.contains(rawHoverID) {
-                    return rawHoverID
-                }
-                let extPrefixed = "ext:\(rawHoverID)"
-                if orderedIDs.contains(extPrefixed) {
-                    return extPrefixed
-                }
-                return rawHoverID
-            }()
+            if visualCheckWidgetTabOverride == nil {
+                visualCheckWidgetTabOverride = .all
+            }
             focusCoordinator.applySnapshotFocusHover(
                 id: resolvedHoverID,
-                orderedIDs: orderedIDs,
+                orderedIDs: orderedSnapshotIDs,
                 preferences: preferences.widgetFocusPreferences
             )
+        } else if let rawDetailID = widgetDetailFocusID?.trimmingCharacters(in: .whitespacesAndNewlines), !rawDetailID.isEmpty {
+            focusCoordinator.resetImmediately()
+            let resolvedDetailID = resolveSnapshotWidgetID(rawDetailID)
+            let isUntrustedExt: Bool = {
+                guard resolvedDetailID.hasPrefix("ext:") else { return false }
+                let bareID = String(resolvedDetailID.dropFirst(4))
+                if let ext = extensionManager.item(for: bareID) {
+                    return !ext.isTrusted
+                }
+                return false
+            }()
+            if !isUntrustedExt {
+                focusCoordinator.openDetailFocus(id: resolvedDetailID)
+            }
         } else {
             focusCoordinator.resetImmediately()
         }

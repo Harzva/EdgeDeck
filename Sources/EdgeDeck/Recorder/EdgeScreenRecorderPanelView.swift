@@ -17,6 +17,7 @@ internal struct EdgeScreenRecorderPanelView: View {
     @ObservedObject private var cleanupCenter = EdgeRecordingCleanupCenter.shared
     @AppStorage("EdgeDeck.autoCleanRecordings") private var autoCleanRecordings = false
     @AppStorage("EdgeDeck.followPlayerDuration") private var followPlayerDuration = false
+    @AppStorage(EdgePlaybackAutoStarter.userDefaultsKey) private var autoPlayFromStart = false
     @ObservedObject private var permissionManager = EdgePermissionManager.shared
     let onLaunchWindowPicker: @MainActor () -> Void
     let onStatusFeedback: @MainActor (String, String) -> Void
@@ -34,7 +35,11 @@ internal struct EdgeScreenRecorderPanelView: View {
     }
 
     private var isRecordingActive: Bool {
-        if case .recording = recorder.state { return true }
+        recorder.state.isActiveSession
+    }
+
+    private var isArmingPlayback: Bool {
+        if case .arming = recorder.state { return true }
         return false
     }
 
@@ -157,16 +162,20 @@ internal struct EdgeScreenRecorderPanelView: View {
             Button {
                 if isRecordingActive {
                     Task { @MainActor in
-                        await recorder.stopRecording(cancelled: false)
+                        await recorder.stopRecording(cancelled: isArmingPlayback)
                     }
                 } else {
                     onLaunchWindowPicker()
                 }
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: isRecordingActive ? "stop.circle.fill" : "record.circle.fill")
+                    Image(systemName: isArmingPlayback ? "xmark.circle.fill" : (isRecordingActive ? "stop.circle.fill" : "record.circle.fill"))
                         .font(.system(size: 11.5, weight: .semibold))
-                    Text(isRecordingActive ? "停止录制 (\(formatTime(recorder.elapsedSeconds)))" : "点选窗口录屏")
+                    Text(
+                        isArmingPlayback
+                            ? "取消准备…"
+                            : (isRecordingActive ? "停止录制 (\(formatTime(recorder.elapsedSeconds)))" : "点选窗口录屏")
+                    )
                         .font(.system(size: 11.5, weight: .semibold))
                         .lineLimit(1)
                 }
@@ -175,7 +184,11 @@ internal struct EdgeScreenRecorderPanelView: View {
                 .padding(.vertical, 6)
                 .background(
                     Capsule(style: .continuous)
-                        .fill(isRecordingActive ? Color(red: 0.90, green: 0.24, blue: 0.24) : tokens.accent)
+                        .fill(
+                            isArmingPlayback
+                                ? Color(red: 0.90, green: 0.58, blue: 0.16)
+                                : (isRecordingActive ? Color(red: 0.90, green: 0.24, blue: 0.24) : tokens.accent)
+                        )
                 )
             }
             .buttonStyle(.plain)
@@ -345,6 +358,65 @@ internal struct EdgeScreenRecorderPanelView: View {
                 .foregroundStyle(recorder.playerDurationNotice == nil ? tokens.tertiaryText : tokens.accent)
                 .lineLimit(2)
                 .accessibilityIdentifier("edgedeck.recorder.playerDurationNotice")
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Toggle("开录自动从头播放", isOn: $autoPlayFromStart)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(tokens.secondaryText)
+                    .disabled(isRecordingActive)
+                    .help("选中窗口点录制时，自动归零 00:00 并启动播放（浏览器/播放器/视频号）")
+                    .accessibilityIdentifier("edgedeck.recorder.autoPlayFromStart")
+
+                Text("选中窗口点录制时，自动归零 00:00 并启动播放（浏览器/播放器/视频号）")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(tokens.tertiaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 18)
+
+                if autoPlayFromStart {
+                    let activeSyncNotice = recorder.playbackSyncNotice
+                    let activeDurationNotice = followPlayerDuration ? nil : recorder.playerDurationNotice
+                    if let syncNotice = activeSyncNotice, !syncNotice.isEmpty {
+                        Label(syncNotice, systemImage: "play.circle")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(tokens.accent)
+                            .lineLimit(2)
+                            .padding(.leading, 18)
+                            .accessibilityIdentifier("edgedeck.recorder.playbackSyncNotice")
+                    }
+
+                    if let durationNotice = activeDurationNotice,
+                       !durationNotice.isEmpty,
+                       durationNotice != activeSyncNotice {
+                        Label(durationNotice, systemImage: "clock.badge.checkmark")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(tokens.accent)
+                            .lineLimit(2)
+                            .padding(.leading, 18)
+                    }
+
+                    if !permissionManager.isAccessibilityGranted {
+                        HStack(spacing: 4) {
+                            Image(systemName: "info.circle")
+                                .font(.system(size: 9))
+                                .foregroundStyle(tokens.tertiaryText)
+                            Text("开启辅助功能可提高播放器与视频号识别控制成功率")
+                                .font(.system(size: 9))
+                                .foregroundStyle(tokens.tertiaryText)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Button("去授权") {
+                                permissionManager.authorizeAccessibility(preferences: preferences)
+                            }
+                            .buttonStyle(.link)
+                            .font(.system(size: 9, weight: .medium))
+                            .accessibilityIdentifier("edgedeck.recorder.authorizeAccessibilityForPlayback")
+                        }
+                        .padding(.leading, 18)
+                    }
+                }
             }
         }
         .padding(9)

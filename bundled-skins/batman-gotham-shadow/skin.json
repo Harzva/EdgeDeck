@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "batman-gotham-shadow",
+  "name": "蝙蝠侠 · 哥谭蝠影",
+  "subtitle": "哥谭暗夜霓虹 · 右缘｜探照蝠灯破雨幕，暗金披风镇夜城",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#090B10",
+    "surfaceHex": "#131722",
+    "elevatedHex": "#1D2333",
+    "accentHex": "#FACC15",
+    "accentSecondaryHex": "#64748B",
+    "primaryTextHex": "#F8FAFC",
+    "secondaryTextHex": "#94A3B8"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#090B10",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

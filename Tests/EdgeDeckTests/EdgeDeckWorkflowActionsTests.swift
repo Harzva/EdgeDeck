@@ -118,7 +118,7 @@ final class EdgeDeckWorkflowActionsTests: XCTestCase {
         }
     }
 
-    private func assertError(_ code: String, action: () async throws -> [String: Any]) async {
+    private func assertError(_ code: String, action: @MainActor () async throws -> [String: Any]) async {
         do {
             _ = try await action()
             XCTFail("Expected \(code)")

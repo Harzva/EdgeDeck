@@ -17,35 +17,30 @@ public enum EdgeAccountQuotaRingPalette {
         accountHue: Double?,
         isDark: Bool
     ) -> Color {
-        if index == 0, let hue = accountHue, isNonGreenHue(hue) {
+        if index == 0, let hue = accountHue, isSafeHealthyHue(hue) {
             return Color(
                 hue: hue,
-                saturation: isDark ? 0.62 : 0.78,
-                brightness: isDark ? 0.98 : 0.64
+                saturation: isDark ? 0.64 : 0.78,
+                brightness: isDark ? 0.96 : 0.64
             )
         }
 
-        switch index {
+        switch index % 3 {
         case 0:
-            // Cobalt Blue
+            // Cobalt Blue (#3B82F6 dark / #2563EB light)
             return isDark
-                ? Color(red: 0.36, green: 0.61, blue: 1.00)
-                : Color(red: 0.15, green: 0.39, blue: 0.92)
+                ? Color(red: 0.231, green: 0.510, blue: 0.965)
+                : Color(red: 0.145, green: 0.388, blue: 0.922)
         case 1:
-            // Violet
+            // Twilight Purple (#8B5CF6 dark / #7C3AED light)
             return isDark
-                ? Color(red: 0.66, green: 0.55, blue: 0.98)
-                : Color(red: 0.49, green: 0.23, blue: 0.93)
-        case 2:
-            // Warm Tangerine
-            return isDark
-                ? Color(red: 0.98, green: 0.60, blue: 0.25)
-                : Color(red: 0.85, green: 0.43, blue: 0.04)
+                ? Color(red: 0.545, green: 0.361, blue: 0.965)
+                : Color(red: 0.486, green: 0.227, blue: 0.929)
         default:
-            // Indigo-Orchid
+            // Indigo (#6366F1 dark / #4F46E5 light)
             return isDark
-                ? Color(red: 0.79, green: 0.52, blue: 0.99)
-                : Color(red: 0.60, green: 0.20, blue: 0.85)
+                ? Color(red: 0.388, green: 0.400, blue: 0.945)
+                : Color(red: 0.310, green: 0.275, blue: 0.898)
         }
     }
 
@@ -61,17 +56,15 @@ public enum EdgeAccountQuotaRingPalette {
         guard let rem = window.remainingPercent else {
             return tokens.tertiaryText
         }
-        if rem <= 0 {
-            // Coral-Red for real exhaustion (0%)
+        if rem <= 5 {
+            // Rose Coral (#EF4444 dark / #DC2626 light) for critical low <= 5% or 0%
             return tokens.isDark
-                ? Color(red: 0.96, green: 0.36, blue: 0.31)
-                : Color(red: 0.84, green: 0.18, blue: 0.16)
+                ? Color(red: 0.937, green: 0.267, blue: 0.267)
+                : Color(red: 0.863, green: 0.149, blue: 0.149)
         }
-        if rem <= 25 {
-            // Amber-Orange for low remaining quota
-            return tokens.isDark
-                ? Color(red: 0.97, green: 0.64, blue: 0.14)
-                : Color(red: 0.82, green: 0.45, blue: 0.02)
+        if rem <= 20 {
+            // Amber Orange (#F59E0B dark / #D97706 light) for warning <= 20%
+            return amberWarningColor(isDark: tokens.isDark)
         }
         return healthyColor(index: index, accountHue: accountHue, isDark: tokens.isDark)
     }
@@ -82,12 +75,13 @@ public enum EdgeAccountQuotaRingPalette {
 
     public static func amberWarningColor(isDark: Bool) -> Color {
         isDark
-            ? Color(red: 0.97, green: 0.64, blue: 0.14)
-            : Color(red: 0.82, green: 0.45, blue: 0.02)
+            ? Color(red: 0.961, green: 0.620, blue: 0.043)
+            : Color(red: 0.851, green: 0.467, blue: 0.024)
     }
 
+    /// Safe cool non-green / non-amber / non-red band (cobalt → indigo → twilight purple).
     public static func isSafeHealthyHue(_ hue: Double) -> Bool {
-        (hue >= 0.08 && hue <= 0.14) || (hue >= 0.55 && hue <= 0.84)
+        hue >= 0.56 && hue <= 0.78
     }
 
     public static func isNonGreenHue(_ hue: Double) -> Bool {
@@ -105,6 +99,11 @@ public struct EdgeAccountQuotaDetailView: View {
     public let snapshot: EdgeAccountQuotaSnapshot?
     public let isLoading: Bool
     public let accountHue: Double?
+    public let isPinned: Bool
+    public let isAutoExpanded: Bool
+    public let finderPathHint: String?
+    public let onTogglePin: (@MainActor () -> Void)?
+    public let onRevealInFinder: (@MainActor () -> Void)?
     public let onRefresh: @MainActor () -> Void
 
     @State private var hoveredWindowID: String?
@@ -120,12 +119,22 @@ public struct EdgeAccountQuotaDetailView: View {
         snapshot: EdgeAccountQuotaSnapshot?,
         isLoading: Bool,
         accountHue: Double?,
+        isPinned: Bool = false,
+        isAutoExpanded: Bool = false,
+        finderPathHint: String? = nil,
+        onTogglePin: (@MainActor () -> Void)? = nil,
+        onRevealInFinder: (@MainActor () -> Void)? = nil,
         onRefresh: @escaping @MainActor () -> Void
     ) {
         self.accountName = accountName
         self.snapshot = snapshot
         self.isLoading = isLoading
         self.accountHue = accountHue
+        self.isPinned = isPinned
+        self.isAutoExpanded = isAutoExpanded
+        self.finderPathHint = finderPathHint
+        self.onTogglePin = onTogglePin
+        self.onRevealInFinder = onRevealInFinder
         self.onRefresh = onRefresh
     }
 
@@ -150,8 +159,19 @@ public struct EdgeAccountQuotaDetailView: View {
         return (windows[idx], idx)
     }
 
+    private var liveUpdatedDisplayText: String? {
+        if let date = snapshot?.updatedAt {
+            let diff = abs(Date().timeIntervalSince(date))
+            if diff < 86_400, let rel = EdgeAccountQuotaParser.formatRelativeUpdatedAt(date) {
+                return rel
+            }
+        }
+        return snapshot?.updatedAtText
+    }
+
     public var body: some View {
         let currentFocusID = focusedWindowID
+        let focusBinding = $focusedWindowID
         VStack(alignment: .leading, spacing: 6) {
             headerRow
 
@@ -159,7 +179,7 @@ public struct EdgeAccountQuotaDetailView: View {
             case .loading:
                 loadingRow
             case .loaded:
-                loadedRingsSection(focusedID: currentFocusID)
+                loadedRingsSection(focusedID: currentFocusID, focusBinding: focusBinding)
             case .balanceOnly:
                 balanceOnlyRow
             case .needsLogin:
@@ -194,17 +214,27 @@ public struct EdgeAccountQuotaDetailView: View {
 
     private var headerRow: some View {
         let cobalt = EdgeAccountQuotaRingPalette.healthyColor(index: 0, accountHue: accountHue, isDark: tokens.isDark)
+        let indigo = EdgeAccountQuotaRingPalette.healthyColor(index: 2, accountHue: nil, isDark: tokens.isDark)
         let amber = EdgeAccountQuotaRingPalette.amberWarningColor(isDark: tokens.isDark)
+        let cachedLabel: String? = {
+            guard snapshot?.isCached == true else { return nil }
+            if let hhmm = snapshot?.updatedAtText, !hhmm.isEmpty {
+                return "缓存 · \(hhmm)"
+            }
+            return "缓存"
+        }()
 
-        return HStack(spacing: 5) {
+        return HStack(spacing: 4) {
             Text("剩余额度")
                 .font(.system(size: 9.5, weight: .semibold))
                 .foregroundStyle(tokens.secondaryText)
+                .lineLimit(1)
 
             if let plan = snapshot?.planLabel, !plan.isEmpty {
                 Text(plan)
                     .font(.system(size: 8, weight: .bold, design: .rounded))
                     .foregroundStyle(cobalt)
+                    .lineLimit(1)
                     .padding(.horizontal, 4.5)
                     .padding(.vertical, 1)
                     .background(
@@ -213,25 +243,74 @@ public struct EdgeAccountQuotaDetailView: View {
                     )
             }
 
-            if snapshot?.isCached == true {
-                Text("缓存")
+            if !isPinned && isAutoExpanded {
+                Text("智能")
                     .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(amber)
+                    .foregroundStyle(indigo)
+                    .lineLimit(1)
                     .padding(.horizontal, 4.5)
                     .padding(.vertical, 1)
                     .background(
                         Capsule(style: .continuous)
-                            .fill(amber.opacity(tokens.isDark ? 0.16 : 0.11))
+                            .fill(indigo.opacity(tokens.isDark ? 0.16 : 0.10))
                     )
+                    .help("由自适应注意力引擎根据运行状态、近 7 天频次或低余量自动展开；点击右侧图钉可永久固定")
             }
 
             Spacer(minLength: 4)
 
-            if let updated = snapshot?.updatedAtText, !updated.isEmpty {
+            if let cachedLabel {
+                Text(cachedLabel)
+                    .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(amber)
+                    .lineLimit(1)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(amber.opacity(tokens.isDark ? 0.16 : 0.11))
+                    )
+            } else if let updated = liveUpdatedDisplayText, !updated.isEmpty {
                 Text(updated)
                     .font(.system(size: 9, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(tokens.tertiaryText)
+                    .lineLimit(1)
+            }
+
+            if let onTogglePin {
+                Button(action: onTogglePin) {
+                    Image(systemName: isPinned ? "pin.fill" : "pin")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(isPinned ? cobalt : tokens.tertiaryText)
+                        .frame(width: 18, height: 18)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                .fill(isPinned ? cobalt.opacity(tokens.isDark ? 0.18 : 0.12) : .clear)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(isPinned
+                    ? "已固定此账号额度（跨重启常驻并置顶），点击取消固定"
+                    : "固定此账号额度：跨重启自动展开并在提供方内自动置顶")
+                .accessibilityLabel(isPinned ? "取消固定 \(accountName) 额度" : "固定 \(accountName) 额度")
+                .accessibilityIdentifier("edgedeck.dock.accountquota.pin.\(accountName)")
+            }
+
+            if let onRevealInFinder {
+                Button(action: onRevealInFinder) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(tokens.tertiaryText)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(finderPathHint.map { "在访达中打开账号目录：\($0)" } ?? "在访达中打开账号目录")
+                .accessibilityLabel("在访达中打开 \(accountName) 目录")
+                .accessibilityIdentifier("edgedeck.dock.accountquota.finder.\(accountName)")
             }
 
             Button(action: onRefresh) {
@@ -257,11 +336,14 @@ public struct EdgeAccountQuotaDetailView: View {
     }
 
     @ViewBuilder
-    private func loadedRingsSection(focusedID: String?) -> some View {
+    private func loadedRingsSection(
+        focusedID: String?,
+        focusBinding: FocusState<String?>.Binding
+    ) -> some View {
         let windows = snapshot?.windows ?? []
         LazyVGrid(columns: Self.ringColumns, alignment: .leading, spacing: 8) {
             ForEach(Array(windows.enumerated()), id: \.element.id) { index, window in
-                ringCell(window: window, index: index, focusedID: focusedID)
+                ringCell(window: window, index: index, focusedID: focusedID, focusBinding: focusBinding)
             }
         }
         .frame(maxWidth: 258, alignment: .leading)
@@ -276,7 +358,12 @@ public struct EdgeAccountQuotaDetailView: View {
         }
     }
 
-    private func ringCell(window: EdgeAccountQuotaWindow, index: Int, focusedID: String?) -> some View {
+    private func ringCell(
+        window: EdgeAccountQuotaWindow,
+        index: Int,
+        focusedID: String?,
+        focusBinding: FocusState<String?>.Binding
+    ) -> some View {
         let ringColor = EdgeAccountQuotaRingPalette.color(
             for: window,
             index: index,
@@ -308,10 +395,13 @@ public struct EdgeAccountQuotaDetailView: View {
                 selectedWindowID = window.id
             }
         } label: {
-            VStack(spacing: 3.5) {
+            VStack(spacing: 3) {
                 ZStack {
                     Circle()
-                        .stroke(trackColor, lineWidth: 2.8)
+                        .stroke(
+                            isExhausted ? ringColor.opacity(tokens.isDark ? 0.28 : 0.22) : trackColor,
+                            lineWidth: 2.8
+                        )
 
                     if progress > 0 {
                         Circle()
@@ -327,16 +417,16 @@ public struct EdgeAccountQuotaDetailView: View {
                     }
 
                     Text(pctText)
-                        .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
                         .monospacedDigit()
-                        .minimumScaleFactor(0.72)
+                        .minimumScaleFactor(0.75)
                         .lineLimit(1)
                         .foregroundStyle(
                             (window.isDisabled || window.remainingPercent == nil)
                                 ? tokens.tertiaryText
                                 : (isExhausted ? ringColor : tokens.primaryText)
                         )
-                        .padding(.horizontal, 3)
+                        .frame(width: 23.5)
                 }
                 .frame(width: 32, height: 32)
 
@@ -360,7 +450,7 @@ public struct EdgeAccountQuotaDetailView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .focused($focusedWindowID, equals: window.id)
+        .focused(focusBinding, equals: window.id)
         .onHover { hovering in
             if hovering {
                 hoveredWindowID = window.id
@@ -443,20 +533,40 @@ public struct EdgeAccountQuotaDetailView: View {
 
     private var balanceOnlyRow: some View {
         let cobalt = EdgeAccountQuotaRingPalette.healthyColor(index: 0, accountHue: accountHue, isDark: tokens.isDark)
-        return HStack(spacing: 6) {
-            Text("剩余余额")
+        let balanceValue = snapshot?.balanceText ?? "—"
+        let updatedPart = liveUpdatedDisplayText
+
+        return HStack(spacing: 5) {
+            Text("可用余额")
                 .font(.system(size: 9.5, weight: .medium))
                 .foregroundStyle(tokens.secondaryText)
 
-            Text(snapshot?.balanceText ?? "—")
-                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+            Text(balanceValue)
+                .font(.system(size: 10.5, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(cobalt)
                 .lineLimit(1)
 
-            Spacer(minLength: 4)
+            if let updatedPart, !updatedPart.isEmpty {
+                Text("· 更新于 \(updatedPart)")
+                    .font(.system(size: 8.5, weight: .regular, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(tokens.tertiaryText)
+                    .lineLimit(1)
+            }
         }
-        .padding(.vertical, 2)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4.5)
+        .background(
+            Capsule(style: .continuous)
+                .fill(cobalt.opacity(tokens.isDark ? 0.14 : 0.09))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(cobalt.opacity(tokens.isDark ? 0.30 : 0.22), lineWidth: 0.6)
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 1)
     }
 
     private var loadingRow: some View {

@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "botstudio-moss",
+  "name": "京都苔庭 · 绿意工坊",
+  "subtitle": "林间穿透光束与雨润苔藓庭院，静谧有机",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#08160F",
+    "surfaceHex": "#11261B",
+    "elevatedHex": "#1A3828",
+    "accentHex": "#8FBA4B",
+    "accentSecondaryHex": "#4ADE80",
+    "primaryTextHex": "#F2FAF5",
+    "secondaryTextHex": "#9CC0AC"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.18,
+    "hairlineOpacity": 0.12,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.0,
+    "bulgeSpread": 1.0,
+    "glowOpacity": 0.4
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.84,
+    "blurRadius": 0.0,
+    "scrimHex": "#08160F",
+    "scrimOpacity": 0.4,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

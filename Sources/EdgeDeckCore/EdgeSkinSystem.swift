@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Darwin
 import Foundation
 
 public enum EdgeSkinError: Error, Equatable, LocalizedError, Sendable {
@@ -9,6 +10,14 @@ public enum EdgeSkinError: Error, Equatable, LocalizedError, Sendable {
     case invalidSkinID(String)
     case builtInSkinReadOnly(String)
     case skinNotFound(String)
+    case invalidBackgroundPath(String)
+    case backgroundImageTooLarge(Int)
+    case invalidArchive(String)
+    case archivePathTraversal(String)
+    case archiveSymlinkRejected(String)
+    case archiveExecutableRejected(String)
+    case archiveTooLarge(UInt64)
+    case archiveTooManyFiles(Int)
     case io(String)
 
     public var errorDescription: String? {
@@ -25,6 +34,22 @@ public enum EdgeSkinError: Error, Equatable, LocalizedError, Sendable {
             return "Built-in skin cannot be overwritten or deleted: \(id)"
         case let .skinNotFound(id):
             return "Skin not found: \(id)"
+        case let .invalidBackgroundPath(path):
+            return "Invalid or disallowed skin background path: \(path)"
+        case let .backgroundImageTooLarge(size):
+            return "Skin background image exceeds 4 MB limit (\(size) bytes)"
+        case let .invalidArchive(message):
+            return "Invalid skin archive: \(message)"
+        case let .archivePathTraversal(entry):
+            return "Skin archive rejected due to unsafe path: \(entry)"
+        case let .archiveSymlinkRejected(entry):
+            return "Skin archive rejected due to symbolic link entry: \(entry)"
+        case let .archiveExecutableRejected(entry):
+            return "Skin archive rejected due to executable or script entry: \(entry)"
+        case let .archiveTooLarge(size):
+            return "Skin archive exceeds 5 MB limit (\(size) bytes)"
+        case let .archiveTooManyFiles(count):
+            return "Skin archive exceeds 16-file limit (\(count) files)"
         case let .io(message):
             return message
         }
@@ -204,6 +229,128 @@ public struct EdgeSkinLiquid: Codable, Equatable, Sendable {
     }
 }
 
+public enum EdgeSkinBackgroundContentMode: String, CaseIterable, Codable, Equatable, Identifiable, Sendable {
+    case fill
+    case fit
+    case top
+    case bottom
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .fill: return "铺满裁剪 (Fill)"
+        case .fit: return "完整适应 (Fit)"
+        case .top: return "顶部对齐 (Top)"
+        case .bottom: return "底部对齐 (Bottom)"
+        }
+    }
+}
+
+public enum EdgeSkinBackgroundAlignment: String, CaseIterable, Codable, Equatable, Identifiable, Sendable {
+    case center
+    case top
+    case bottom
+    case leading
+    case trailing
+    case topLeading
+    case topTrailing
+    case bottomLeading
+    case bottomTrailing
+
+    public var id: String { rawValue }
+}
+
+public struct EdgeSkinBackground: Codable, Equatable, Sendable {
+    public static let opacityRange: ClosedRange<Double> = 0.05...0.95
+    public static let blurRadiusRange: ClosedRange<Double> = 0.0...24.0
+    public static let scrimOpacityRange: ClosedRange<Double> = 0.15...0.92
+    public static let defaultOpacity: Double = 0.38
+    public static let defaultBlurRadius: Double = 0.0
+    public static let defaultScrimOpacity: Double = 0.52
+    public static let allowedImageExtensions: Set<String> = ["png", "webp", "jpg", "jpeg", "heic"]
+    public static let maxImageBytes: Int = 4_194_304 // 4 MB
+
+    public var imagePath: String
+    public var opacity: Double
+    public var blurRadius: Double
+    public var scrimHex: String?
+    public var scrimOpacity: Double
+    public var contentMode: EdgeSkinBackgroundContentMode
+    public var alignment: EdgeSkinBackgroundAlignment
+
+    public init(
+        imagePath: String,
+        opacity: Double = EdgeSkinBackground.defaultOpacity,
+        blurRadius: Double = EdgeSkinBackground.defaultBlurRadius,
+        scrimHex: String? = nil,
+        scrimOpacity: Double = EdgeSkinBackground.defaultScrimOpacity,
+        contentMode: EdgeSkinBackgroundContentMode = .fill,
+        alignment: EdgeSkinBackgroundAlignment = .center
+    ) {
+        self.imagePath = imagePath
+        self.opacity = opacity
+        self.blurRadius = blurRadius
+        self.scrimHex = scrimHex
+        self.scrimOpacity = scrimOpacity
+        self.contentMode = contentMode
+        self.alignment = alignment
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case imagePath
+        case opacity
+        case blurRadius
+        case scrimHex
+        case scrimOpacity
+        case contentMode
+        case alignment
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.imagePath = try container.decode(String.self, forKey: .imagePath)
+        self.opacity = try container.decodeIfPresent(Double.self, forKey: .opacity) ?? Self.defaultOpacity
+        self.blurRadius = try container.decodeIfPresent(Double.self, forKey: .blurRadius) ?? Self.defaultBlurRadius
+        self.scrimHex = try container.decodeIfPresent(String.self, forKey: .scrimHex)
+        self.scrimOpacity = try container.decodeIfPresent(Double.self, forKey: .scrimOpacity) ?? Self.defaultScrimOpacity
+        let rawContentMode = try container.decodeIfPresent(String.self, forKey: .contentMode)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        self.contentMode = rawContentMode.flatMap(EdgeSkinBackgroundContentMode.init(rawValue:)) ?? .fill
+        let rawAlignment = try container.decodeIfPresent(String.self, forKey: .alignment)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        self.alignment = rawAlignment.flatMap(EdgeSkinBackgroundAlignment.init(rawValue:)) ?? .center
+    }
+
+    /// Validates a skin-relative background image path. Rejects `..`, `.`, leading `/`, `\`, `://`,
+    /// control characters, empty segments, and non-whitelisted image extensions.
+    public static func sanitizeImagePath(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.count <= 240,
+              !trimmed.hasPrefix("/"),
+              !trimmed.hasPrefix("\\"),
+              !trimmed.hasPrefix("~"),
+              !trimmed.contains("\\"),
+              !trimmed.contains("://"),
+              !trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            return nil
+        }
+        let segments = trimmed.split(separator: "/", omittingEmptySubsequences: false)
+        guard !segments.isEmpty else { return nil }
+        for seg in segments {
+            if seg.isEmpty || seg == "." || seg == ".." || seg.hasPrefix("._") {
+                return nil
+            }
+        }
+        let ext = URL(fileURLWithPath: trimmed).pathExtension.lowercased()
+        guard allowedImageExtensions.contains(ext) else {
+            return nil
+        }
+        return trimmed
+    }
+}
+
 public struct EdgeSkinDefinition: Codable, Equatable, Identifiable, Sendable {
     public static let currentSchemaVersion = 1
 
@@ -216,6 +363,7 @@ public struct EdgeSkinDefinition: Codable, Equatable, Identifiable, Sendable {
     public var palette: EdgeSkinPalette
     public var material: EdgeSkinMaterial
     public var liquid: EdgeSkinLiquid
+    public var background: EdgeSkinBackground?
     public var isBuiltIn: Bool
 
     public init(
@@ -228,6 +376,7 @@ public struct EdgeSkinDefinition: Codable, Equatable, Identifiable, Sendable {
         palette: EdgeSkinPalette,
         material: EdgeSkinMaterial = EdgeSkinMaterial(),
         liquid: EdgeSkinLiquid = EdgeSkinLiquid(),
+        background: EdgeSkinBackground? = nil,
         isBuiltIn: Bool = false
     ) {
         self.schemaVersion = schemaVersion
@@ -239,7 +388,12 @@ public struct EdgeSkinDefinition: Codable, Equatable, Identifiable, Sendable {
         self.palette = palette
         self.material = material
         self.liquid = liquid
+        self.background = background
         self.isBuiltIn = isBuiltIn
+    }
+
+    public var hasBackgroundImage: Bool {
+        background != nil
     }
 
     public var nsAppearanceName: NSAppearance.Name {
@@ -267,6 +421,7 @@ public struct EdgeSkinDefinition: Codable, Equatable, Identifiable, Sendable {
         case palette
         case material
         case liquid
+        case background
     }
 
     public init(from decoder: Decoder) throws {
@@ -280,6 +435,7 @@ public struct EdgeSkinDefinition: Codable, Equatable, Identifiable, Sendable {
         self.palette = try container.decode(EdgeSkinPalette.self, forKey: .palette)
         self.material = try container.decodeIfPresent(EdgeSkinMaterial.self, forKey: .material) ?? EdgeSkinMaterial()
         self.liquid = try container.decodeIfPresent(EdgeSkinLiquid.self, forKey: .liquid) ?? EdgeSkinLiquid()
+        self.background = try container.decodeIfPresent(EdgeSkinBackground.self, forKey: .background)
         self.isBuiltIn = false
     }
 
@@ -294,6 +450,7 @@ public struct EdgeSkinDefinition: Codable, Equatable, Identifiable, Sendable {
         try container.encode(palette, forKey: .palette)
         try container.encode(material, forKey: .material)
         try container.encode(liquid, forKey: .liquid)
+        try container.encodeIfPresent(background, forKey: .background)
     }
 }
 
@@ -337,6 +494,12 @@ public enum EdgeSkinSanitizer {
     public static let bulgeIntensityRange: ClosedRange<Double> = 0.0...1.5
     public static let bulgeSpreadRange: ClosedRange<Double> = 0.5...1.5
     public static let glowOpacityRange: ClosedRange<Double> = 0.0...1.0
+    public static let backgroundOpacityRange: ClosedRange<Double> = EdgeSkinBackground.opacityRange
+    public static let backgroundBlurRadiusRange: ClosedRange<Double> = EdgeSkinBackground.blurRadiusRange
+    public static let backgroundScrimOpacityRange: ClosedRange<Double> = EdgeSkinBackground.scrimOpacityRange
+    public static let maxBackgroundImageBytes: Int = EdgeSkinBackground.maxImageBytes
+    public static let maxSkinArchiveBytes: UInt64 = 5_242_880 // 5 MB
+    public static let maxSkinArchiveFileCount: Int = 16
     public static let minimumTextContrastRatio: Double = 3.0
     public static let maxSkinJSONBytes: Int = 65_536
 
@@ -475,6 +638,52 @@ public enum EdgeSkinSanitizer {
             adjustments: &adjustments
         )
 
+        var resolvedBackground: EdgeSkinBackground? = nil
+        if let bg = skin.background {
+            if let cleanImagePath = EdgeSkinBackground.sanitizeImagePath(bg.imagePath) {
+                let bgOpacity = clampFinite(
+                    bg.opacity,
+                    range: backgroundOpacityRange,
+                    fallback: EdgeSkinBackground.defaultOpacity,
+                    label: "background.opacity",
+                    adjustments: &adjustments
+                )
+                let bgBlur = clampFinite(
+                    bg.blurRadius,
+                    range: backgroundBlurRadiusRange,
+                    fallback: EdgeSkinBackground.defaultBlurRadius,
+                    label: "background.blurRadius",
+                    adjustments: &adjustments
+                )
+                let bgScrimOpacity = clampFinite(
+                    bg.scrimOpacity,
+                    range: backgroundScrimOpacityRange,
+                    fallback: EdgeSkinBackground.defaultScrimOpacity,
+                    label: "background.scrimOpacity",
+                    adjustments: &adjustments
+                )
+                var cleanScrimHex: String? = nil
+                if let rawScrim = bg.scrimHex?.trimmingCharacters(in: .whitespacesAndNewlines), !rawScrim.isEmpty {
+                    if let parsed = parseHex(rawScrim) {
+                        cleanScrimHex = parsed.hexString
+                    } else {
+                        adjustments.append("background.scrimHex invalid hex cleared")
+                    }
+                }
+                resolvedBackground = EdgeSkinBackground(
+                    imagePath: cleanImagePath,
+                    opacity: bgOpacity,
+                    blurRadius: bgBlur,
+                    scrimHex: cleanScrimHex,
+                    scrimOpacity: bgScrimOpacity,
+                    contentMode: bg.contentMode,
+                    alignment: bg.alignment
+                )
+            } else {
+                adjustments.append("background.imagePath invalid or disallowed; background removed")
+            }
+        }
+
         let cleanSkin = EdgeSkinDefinition(
             schemaVersion: resolvedSchemaVersion,
             id: resolvedID,
@@ -503,9 +712,83 @@ public enum EdgeSkinSanitizer {
                 bulgeSpread: bulgeSpread,
                 glowOpacity: glowOpacity
             ),
+            background: resolvedBackground,
             isBuiltIn: skin.isBuiltIn
         )
         return EdgeSkinSanitizeResult(skin: cleanSkin, adjustments: adjustments)
+    }
+
+    /// Resolves a relative asset file inside `rootDirectory` with strict symlink-free containment,
+    /// regular-file check, and byte-size cap.
+    public static func resolveSafeAssetURL(
+        relativePath: String,
+        inside rootDirectory: URL,
+        allowedExtensions: Set<String>,
+        maxBytes: Int
+    ) -> URL? {
+        let trimmed = relativePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.count <= 240,
+              !trimmed.hasPrefix("/"),
+              !trimmed.hasPrefix("\\"),
+              !trimmed.hasPrefix("~"),
+              !trimmed.contains("\\"),
+              !trimmed.contains("://"),
+              !trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            return nil
+        }
+        let segments = trimmed.split(separator: "/", omittingEmptySubsequences: false)
+        guard !segments.isEmpty else { return nil }
+        for seg in segments {
+            if seg.isEmpty || seg == "." || seg == ".." || seg.hasPrefix("._") {
+                return nil
+            }
+        }
+        let ext = URL(fileURLWithPath: trimmed).pathExtension.lowercased()
+        guard allowedExtensions.contains(ext) else { return nil }
+
+        let resolvedRoot = rootDirectory.standardizedFileURL.resolvingSymlinksInPath()
+        let rootPrefix = resolvedRoot.path.hasSuffix("/") ? resolvedRoot.path : (resolvedRoot.path + "/")
+
+        // Walk every path segment under resolvedRoot with lstat to reject any symlink (even intra-tree).
+        var cursor = resolvedRoot
+        var st = stat()
+        for seg in segments {
+            cursor = cursor.appendingPathComponent(String(seg))
+            guard Darwin.lstat(cursor.path, &st) == 0 else { return nil }
+            let fileType = st.st_mode & S_IFMT
+            if fileType == S_IFLNK {
+                return nil
+            }
+        }
+        guard (st.st_mode & S_IFMT) == S_IFREG else {
+            return nil
+        }
+        guard st.st_size >= 0, Int64(st.st_size) <= Int64(maxBytes) else {
+            return nil
+        }
+        let finalURL = cursor.standardizedFileURL.resolvingSymlinksInPath()
+        guard finalURL.path.hasPrefix(rootPrefix) else {
+            return nil
+        }
+        return finalURL
+    }
+
+    /// Safely resolves `skin.background.imagePath` inside `skinDirectory` (symlink-free, <= 4 MB).
+    public static func resolveBackgroundImageURL(
+        for skin: EdgeSkinDefinition,
+        in skinDirectory: URL
+    ) -> URL? {
+        guard let background = skin.background,
+              let cleanPath = EdgeSkinBackground.sanitizeImagePath(background.imagePath) else {
+            return nil
+        }
+        return resolveSafeAssetURL(
+            relativePath: cleanPath,
+            inside: skinDirectory,
+            allowedExtensions: EdgeSkinBackground.allowedImageExtensions,
+            maxBytes: EdgeSkinBackground.maxImageBytes
+        )
     }
 
     /// Strictly decodes UTF-8 skin JSON (`<= 64 KB`), tolerating non-conforming NaN/Infinity tokens
@@ -976,29 +1259,83 @@ public enum EdgeSkinPresets {
     }
 }
 
+public struct EdgeTriEdgeSkinEdges: Codable, Equatable, Sendable {
+    public let left: String
+    public let right: String
+    public let top: String
+
+    public init(left: String, right: String, top: String) {
+        self.left = left
+        self.right = right
+        self.top = top
+    }
+
+    public func skinID(for side: EdgeDockSide) -> String {
+        switch side {
+        case .left: return left
+        case .right: return right
+        case .top: return top
+        }
+    }
+
+    public func contains(skinID: String) -> Bool {
+        left == skinID || right == skinID || top == skinID
+    }
+}
+
+public struct EdgeTriEdgeSkinSet: Codable, Equatable, Identifiable, Sendable {
+    public let setId: String
+    public let setName: String
+    public let edges: EdgeTriEdgeSkinEdges
+
+    public var id: String { setId }
+
+    public init(setId: String, setName: String, edges: EdgeTriEdgeSkinEdges) {
+        self.setId = setId
+        self.setName = setName
+        self.edges = edges
+    }
+}
+
+private struct EdgeTriEdgeSkinSetManifest: Decodable {
+    let schemaVersion: Int?
+    let sets: [EdgeTriEdgeSkinSet]
+}
+
 @MainActor
 public final class EdgeSkinStore: ObservableObject {
     public static let shared = EdgeSkinStore()
     public static let defaultSkinID = EdgeSkinPresets.obsidian.id
     public static let maxSkinJSONBytes = EdgeSkinSanitizer.maxSkinJSONBytes
+    public static let maxSkinArchiveBytes = EdgeSkinSanitizer.maxSkinArchiveBytes
+    public static let maxSkinArchiveFileCount = EdgeSkinSanitizer.maxSkinArchiveFileCount
 
     public let paths: EdgeAppPaths
     public let preferences: EdgeDeckPreferences
+    public let bundledSearchRoots: [URL]
 
     @Published public private(set) var skins: [EdgeSkinDefinition]
+    @Published public private(set) var bundledSkins: [EdgeSkinDefinition]
     @Published public private(set) var customSkins: [EdgeSkinDefinition]
+    @Published public private(set) var triEdgeSets: [EdgeTriEdgeSkinSet] = []
     @Published public private(set) var activeSkinID: String
     @Published public private(set) var loadErrors: [String] = []
 
+    private var bundledSkinIDs: Set<String> = []
+    private var bundledSkinDirectoriesByID: [String: URL] = [:]
+    private var userSkinDirectoriesByID: [String: URL] = [:]
     private var preferencesCancellable: AnyCancellable?
     private var isSyncingPreferences = false
 
     public init(
         paths: EdgeAppPaths = .shared,
-        preferences: EdgeDeckPreferences = .shared
+        preferences: EdgeDeckPreferences = .shared,
+        bundledSearchRoots: [URL]? = nil
     ) {
         self.paths = paths
         self.preferences = preferences
+        self.bundledSearchRoots = bundledSearchRoots ?? Self.defaultBundledSkinsSearchRoots()
+        self.bundledSkins = []
         self.customSkins = []
         self.skins = EdgeSkinPresets.all
         self.activeSkinID = preferences.activeSkinID
@@ -1019,6 +1356,10 @@ public final class EdgeSkinStore: ObservableObject {
             }
     }
 
+    public nonisolated static func defaultBundledSkinsSearchRoots() -> [URL] {
+        EdgePureDataArchive.defaultBundledResourceSearchRoots(folderName: "bundled-skins")
+    }
+
     public var activeSkin: EdgeSkinDefinition {
         skin(for: activeSkinID) ?? EdgeSkinPresets.obsidian
     }
@@ -1029,6 +1370,65 @@ public final class EdgeSkinStore: ObservableObject {
 
     public func skin(for id: String) -> EdgeSkinDefinition? {
         skins.first { $0.id == id }
+    }
+
+    public func triEdgeSet(containing skinID: String) -> EdgeTriEdgeSkinSet? {
+        triEdgeSets.first { $0.edges.contains(skinID: skinID) }
+    }
+
+    public func resolvedSkinID(
+        for side: EdgeDockSide,
+        baseSkinID: String? = nil,
+        triEdgeLinkingEnabled: Bool? = nil
+    ) -> String {
+        let baseID = baseSkinID ?? activeSkinID
+        let linking = triEdgeLinkingEnabled ?? preferences.triEdgeSkinLinkingEnabled
+        guard linking, let set = triEdgeSet(containing: baseID) else {
+            return baseID
+        }
+        let targetID = set.edges.skinID(for: side)
+        if skin(for: targetID) != nil || EdgeSkinPresets.preset(id: targetID) != nil {
+            return targetID
+        }
+        return baseID
+    }
+
+    public func resolvedSkin(
+        for side: EdgeDockSide,
+        baseSkinID: String? = nil,
+        triEdgeLinkingEnabled: Bool? = nil
+    ) -> EdgeSkinDefinition {
+        let resolvedID = resolvedSkinID(
+            for: side,
+            baseSkinID: baseSkinID,
+            triEdgeLinkingEnabled: triEdgeLinkingEnabled
+        )
+        return skin(for: resolvedID)
+            ?? EdgeSkinPresets.preset(id: resolvedID)
+            ?? activeSkin
+    }
+
+    public func skinDirectoryURL(for skinID: String) -> URL? {
+        if let userDir = userSkinDirectoriesByID[skinID] {
+            return userDir
+        }
+        return bundledSkinDirectoriesByID[skinID]
+    }
+
+    /// Safely resolves the skin's `background.imagePath`, validating symlink-free containment
+    /// inside the skin folder and enforcing the `<= 4 MB` image limit.
+    public func backgroundImageURL(for skin: EdgeSkinDefinition) -> URL? {
+        guard skin.background != nil else { return nil }
+        let userDir = paths.skinDirectory(for: skin.id)
+        if FileManager.default.fileExists(atPath: userDir.path),
+           let resolved = EdgeSkinSanitizer.resolveBackgroundImageURL(for: skin, in: userDir) {
+            return resolved
+        }
+        if let bundledDir = bundledSkinDirectoriesByID[skin.id],
+           let resolved = EdgeSkinSanitizer.resolveBackgroundImageURL(for: skin, in: bundledDir) {
+            return resolved
+        }
+        return nil
     }
 
     public func selectSkin(id: String) {
@@ -1043,79 +1443,141 @@ public final class EdgeSkinStore: ObservableObject {
         selectSkin(id: Self.defaultSkinID)
     }
 
+    public func reload() {
+        reloadCustomSkins()
+    }
+
     public func reloadCustomSkins() {
         let manager = FileManager.default
-        let rootURL = paths.skinsDirectory.standardizedFileURL
-        guard manager.fileExists(atPath: rootURL.path) else {
-            customSkins = []
-            skins = EdgeSkinPresets.all
-            loadErrors = []
-            if skin(for: activeSkinID) == nil {
-                activeSkinID = Self.defaultSkinID
-            }
-            return
-        }
-
-        let children: [URL]
-        do {
-            children = try manager.contentsOfDirectory(
-                at: rootURL,
-                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
-                options: [.skipsHiddenFiles]
-            )
-        } catch {
-            loadErrors = ["Unable to enumerate skins: \(error.localizedDescription)"]
-            return
-        }
-
-        var loaded: [EdgeSkinDefinition] = []
         var errors: [String] = []
-        var seenIDs = EdgeSkinPresets.builtInIDs
+        var loadedBundled: [EdgeSkinDefinition] = []
+        var newBundledDirs: [String: URL] = [:]
+        var seenBundledIDs = EdgeSkinPresets.builtInIDs
 
-        for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-            let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-            guard values?.isDirectory == true, values?.isSymbolicLink != true else { continue }
-            let skinFile = child.appendingPathComponent("skin.json", isDirectory: false)
-            guard manager.fileExists(atPath: skinFile.path) else { continue }
-
-            do {
-                let resolvedFile = try EdgeExtensionPathPolicy.resolve(relativePath: "skin.json", inside: child)
-                let attrs = try manager.attributesOfItem(atPath: resolvedFile.path)
-                if let fileSize = attrs[.size] as? Int, fileSize > Self.maxSkinJSONBytes {
-                    throw EdgeSkinError.fileTooLarge(fileSize)
+        // 1. Discover bundled rich skins from `bundled-skins/<skin-id>/skin.json`.
+        for searchRoot in bundledSearchRoots {
+            let rootURL = searchRoot.standardizedFileURL
+            guard manager.fileExists(atPath: rootURL.path),
+                  let children = try? manager.contentsOfDirectory(
+                      at: rootURL,
+                      includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                      options: [.skipsHiddenFiles]
+                  ) else {
+                continue
+            }
+            for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                guard values?.isDirectory == true, values?.isSymbolicLink != true else { continue }
+                let skinFile = child.appendingPathComponent("skin.json", isDirectory: false)
+                guard manager.fileExists(atPath: skinFile.path) else { continue }
+                do {
+                    let loadedSkin = try Self.loadSkinFromDirectory(child, isBuiltIn: true)
+                    guard !seenBundledIDs.contains(loadedSkin.id) else { continue }
+                    seenBundledIDs.insert(loadedSkin.id)
+                    newBundledDirs[loadedSkin.id] = child.standardizedFileURL
+                    loadedBundled.append(loadedSkin)
+                } catch {
+                    errors.append("bundled/\(child.lastPathComponent): \(error.localizedDescription)")
                 }
-                let data = try Data(contentsOf: resolvedFile)
-                let sanitized = try EdgeSkinSanitizer.decodeSkinJSON(from: data).skin
-                var custom = sanitized
-                custom.isBuiltIn = false
-                guard custom.id == child.lastPathComponent else {
-                    throw EdgeSkinError.invalidSkinID("directory \(child.lastPathComponent) does not match skin id \(custom.id)")
-                }
-                guard !seenIDs.contains(custom.id) else {
-                    throw EdgeSkinError.builtInSkinReadOnly(custom.id)
-                }
-                seenIDs.insert(custom.id)
-                loaded.append(custom)
-            } catch {
-                errors.append("\(child.lastPathComponent): \(error.localizedDescription)")
             }
         }
 
-        customSkins = loaded
-        skins = EdgeSkinPresets.all + loaded
+        // 2. Discover user skins from `~/Library/Application Support/EdgeDeck/Skins/<skin-id>/skin.json`.
+        var loadedCustom: [EdgeSkinDefinition] = []
+        var newUserDirs: [String: URL] = [:]
+        var seenUserIDs = seenBundledIDs
+        let userRootURL = paths.skinsDirectory.standardizedFileURL
+
+        if manager.fileExists(atPath: userRootURL.path) {
+            do {
+                let children = try manager.contentsOfDirectory(
+                    at: userRootURL,
+                    includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                    options: [.skipsHiddenFiles]
+                )
+                for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                    let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                    guard values?.isDirectory == true, values?.isSymbolicLink != true else { continue }
+                    let skinFile = child.appendingPathComponent("skin.json", isDirectory: false)
+                    guard manager.fileExists(atPath: skinFile.path) else { continue }
+                    do {
+                        let custom = try Self.loadSkinFromDirectory(child, isBuiltIn: false)
+                        guard !seenUserIDs.contains(custom.id) else {
+                            throw EdgeSkinError.builtInSkinReadOnly(custom.id)
+                        }
+                        seenUserIDs.insert(custom.id)
+                        newUserDirs[custom.id] = child.standardizedFileURL
+                        loadedCustom.append(custom)
+                    } catch {
+                        errors.append("\(child.lastPathComponent): \(error.localizedDescription)")
+                    }
+                }
+            } catch {
+                errors.append("Unable to enumerate skins: \(error.localizedDescription)")
+            }
+        }
+
+        bundledSkins = loadedBundled
+        bundledSkinIDs = Set(loadedBundled.map(\.id))
+        bundledSkinDirectoriesByID = newBundledDirs
+        userSkinDirectoriesByID = newUserDirs
+        customSkins = loadedCustom
+        skins = EdgeSkinPresets.all + loadedBundled + loadedCustom
+        triEdgeSets = Self.loadTriEdgeSets(from: bundledSearchRoots)
         loadErrors = errors
         if skin(for: activeSkinID) == nil {
             activeSkinID = Self.defaultSkinID
         }
     }
 
+    private static func loadTriEdgeSets(from searchRoots: [URL]) -> [EdgeTriEdgeSkinSet] {
+        let manager = FileManager.default
+        var loaded: [EdgeTriEdgeSkinSet] = []
+        var seenSetIDs = Set<String>()
+        for searchRoot in searchRoots {
+            let fileURL = searchRoot
+                .standardizedFileURL
+                .appendingPathComponent("tri-edge-sets.json", isDirectory: false)
+            guard manager.fileExists(atPath: fileURL.path),
+                  let data = try? Data(contentsOf: fileURL),
+                  let manifest = try? JSONDecoder().decode(EdgeTriEdgeSkinSetManifest.self, from: data) else {
+                continue
+            }
+            for item in manifest.sets where !seenSetIDs.contains(item.setId) {
+                seenSetIDs.insert(item.setId)
+                loaded.append(item)
+            }
+        }
+        return loaded
+    }
+
+    private static func loadSkinFromDirectory(_ directoryURL: URL, isBuiltIn: Bool) throws -> EdgeSkinDefinition {
+        let manager = FileManager.default
+        let resolvedFile = try EdgeExtensionPathPolicy.resolve(relativePath: "skin.json", inside: directoryURL)
+        let attrs = try manager.attributesOfItem(atPath: resolvedFile.path)
+        if let fileSize = attrs[.size] as? Int, fileSize > maxSkinJSONBytes {
+            throw EdgeSkinError.fileTooLarge(fileSize)
+        }
+        let data = try Data(contentsOf: resolvedFile)
+        var decoded = try EdgeSkinSanitizer.decodeSkinJSON(from: data).skin
+        decoded.isBuiltIn = isBuiltIn
+        guard decoded.id == directoryURL.lastPathComponent else {
+            throw EdgeSkinError.invalidSkinID("directory \(directoryURL.lastPathComponent) does not match skin id \(decoded.id)")
+        }
+        return decoded
+    }
+
+    private func isReadOnlySkinID(_ id: String) -> Bool {
+        EdgeSkinPresets.builtInIDs.contains(id) || bundledSkinIDs.contains(id)
+    }
+
     public func uniqueCustomSkinID(base: String) -> String {
         let safeBase = EdgeSkinSanitizer.sanitizeIdentifier(base)
         let existingIDs = Set(skins.map(\.id))
-        if !existingIDs.contains(safeBase) && !EdgeSkinPresets.builtInIDs.contains(safeBase) {
+        if !existingIDs.contains(safeBase) && !isReadOnlySkinID(safeBase) {
             return safeBase
         }
-        let customBase = EdgeSkinPresets.builtInIDs.contains(safeBase) ? "\(safeBase)-custom" : safeBase
+        let customBase = isReadOnlySkinID(safeBase) ? "\(safeBase)-custom" : safeBase
         if !existingIDs.contains(customBase) {
             return customBase
         }
@@ -1135,7 +1597,7 @@ public final class EdgeSkinStore: ObservableObject {
         guard EdgeExtensionManifest.isSafeIdentifier(sanitized.id) else {
             throw EdgeSkinError.invalidSkinID(sanitized.id)
         }
-        guard !EdgeSkinPresets.builtInIDs.contains(sanitized.id) else {
+        guard !isReadOnlySkinID(sanitized.id) else {
             throw EdgeSkinError.builtInSkinReadOnly(sanitized.id)
         }
 
@@ -1158,7 +1620,7 @@ public final class EdgeSkinStore: ObservableObject {
         guard EdgeExtensionManifest.isSafeIdentifier(id) else {
             throw EdgeSkinError.invalidSkinID(id)
         }
-        guard !EdgeSkinPresets.builtInIDs.contains(id) else {
+        guard !isReadOnlySkinID(id) else {
             throw EdgeSkinError.builtInSkinReadOnly(id)
         }
         let targetDir = paths.skinDirectory(for: id)
@@ -1203,6 +1665,49 @@ public final class EdgeSkinStore: ObservableObject {
         }
     }
 
+    /// Exports a skin (including its optional background image asset) as a `.edgedeckskin` ZIP archive.
+    @discardableResult
+    public func exportSkinArchive(_ skin: EdgeSkinDefinition, to destinationURL: URL) throws -> URL {
+        var sanitized = EdgeSkinSanitizer.sanitize(skin)
+        sanitized.isBuiltIn = false
+        let fm = FileManager.default
+        let stagingParent = fm.temporaryDirectory
+            .appendingPathComponent("edgedeck-skin-export-\(UUID().uuidString)", isDirectory: true)
+        let stagedDir = stagingParent.appendingPathComponent(sanitized.id, isDirectory: true)
+        try fm.createDirectory(at: stagedDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: stagingParent) }
+
+        if let bg = sanitized.background,
+           let sourceImageURL = backgroundImageURL(for: skin),
+           let cleanRel = EdgeSkinBackground.sanitizeImagePath(bg.imagePath) {
+            let destImageURL = stagedDir.appendingPathComponent(cleanRel, isDirectory: false)
+            try fm.createDirectory(at: destImageURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.copyItem(at: sourceImageURL, to: destImageURL)
+        } else if sanitized.background != nil {
+            sanitized.background = nil
+        }
+
+        let jsonData = try exportSkinJSON(sanitized)
+        try jsonData.write(to: stagedDir.appendingPathComponent("skin.json", isDirectory: false), options: .atomic)
+
+        do {
+            return try EdgePureDataArchive.createArchive(directory: stagedDir, to: destinationURL)
+        } catch let error as EdgePureDataArchiveError {
+            throw Self.mapArchiveError(error)
+        } catch {
+            throw EdgeSkinError.io(error.localizedDescription)
+        }
+    }
+
+    @discardableResult
+    public func importSkin(from sourceURL: URL) throws -> EdgeSkinDefinition {
+        let ext = sourceURL.pathExtension.lowercased()
+        if ext == "edgedeckskin" || ext == "zip" {
+            return try importSkinArchive(from: sourceURL)
+        }
+        return try importSkinJSON(from: sourceURL)
+    }
+
     @discardableResult
     public func importSkinJSON(from sourceURL: URL) throws -> EdgeSkinDefinition {
         let attrs = try? FileManager.default.attributesOfItem(atPath: sourceURL.path)
@@ -1222,9 +1727,451 @@ public final class EdgeSkinStore: ObservableObject {
     public func importSkinJSON(data: Data) throws -> EdgeSkinDefinition {
         var sanitized = try EdgeSkinSanitizer.decodeSkinJSON(from: data).skin
         sanitized.isBuiltIn = false
-        if EdgeSkinPresets.builtInIDs.contains(sanitized.id) {
+        if isReadOnlySkinID(sanitized.id) {
             sanitized.id = uniqueCustomSkinID(base: sanitized.id)
         }
         return try saveCustomSkin(sanitized)
+    }
+
+    /// Imports a `.edgedeckskin` ZIP archive (max 5 MB, max 16 files, strict Zip-Slip, symlink & executable checks).
+    @discardableResult
+    public func importSkinArchive(from archiveURL: URL) throws -> EdgeSkinDefinition {
+        let fm = FileManager.default
+        let limits = EdgePureDataArchive.Limits(
+            maxArchiveBytes: Self.maxSkinArchiveBytes,
+            maxFileCount: Self.maxSkinArchiveFileCount,
+            rejectExecutables: true
+        )
+        let stagingDir: URL
+        do {
+            stagingDir = try EdgePureDataArchive.preflightAndExtract(archiveURL: archiveURL, limits: limits)
+        } catch let error as EdgePureDataArchiveError {
+            throw Self.mapArchiveError(error)
+        }
+        defer { try? fm.removeItem(at: stagingDir) }
+
+        let sourceRoot: URL
+        do {
+            sourceRoot = try EdgePureDataArchive.locatePackageRoot(in: stagingDir, manifestFilename: "skin.json")
+        } catch let error as EdgePureDataArchiveError {
+            throw Self.mapArchiveError(error)
+        }
+
+        let skinFile = sourceRoot.appendingPathComponent("skin.json", isDirectory: false)
+        let skinAttrs = try? fm.attributesOfItem(atPath: skinFile.path)
+        if let size = skinAttrs?[.size] as? Int, size > Self.maxSkinJSONBytes {
+            throw EdgeSkinError.fileTooLarge(size)
+        }
+        let rawData = try Data(contentsOf: skinFile)
+        var sanitized = try EdgeSkinSanitizer.decodeSkinJSON(from: rawData).skin
+        sanitized.isBuiltIn = false
+
+        var resolvedBackgroundSource: (relPath: String, sourceURL: URL)?
+        if let bg = sanitized.background {
+            guard let cleanRel = EdgeSkinBackground.sanitizeImagePath(bg.imagePath) else {
+                throw EdgeSkinError.invalidBackgroundPath(bg.imagePath)
+            }
+            let candidatePath = sourceRoot.appendingPathComponent(cleanRel, isDirectory: false)
+            if let imgAttrs = try? fm.attributesOfItem(atPath: candidatePath.path),
+               let imgSize = imgAttrs[.size] as? Int,
+               imgSize > EdgeSkinBackground.maxImageBytes {
+                throw EdgeSkinError.backgroundImageTooLarge(imgSize)
+            }
+            guard let verifiedImage = EdgeSkinSanitizer.resolveBackgroundImageURL(for: sanitized, in: sourceRoot) else {
+                throw EdgeSkinError.invalidBackgroundPath(cleanRel)
+            }
+            resolvedBackgroundSource = (cleanRel, verifiedImage)
+        }
+
+        if isReadOnlySkinID(sanitized.id) {
+            sanitized.id = uniqueCustomSkinID(base: sanitized.id)
+        }
+
+        let skinsRoot = paths.skinsDirectory.standardizedFileURL
+        try fm.createDirectory(at: skinsRoot, withIntermediateDirectories: true)
+        let siblingStage = skinsRoot.appendingPathComponent(".edgedeck-skin-stage-\(UUID().uuidString)", isDirectory: true)
+        let stagedSkinDir = siblingStage.appendingPathComponent(sanitized.id, isDirectory: true)
+        try fm.createDirectory(at: stagedSkinDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: siblingStage) }
+
+        if let bgAsset = resolvedBackgroundSource {
+            let destImage = stagedSkinDir.appendingPathComponent(bgAsset.relPath, isDirectory: false)
+            try fm.createDirectory(at: destImage.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.copyItem(at: bgAsset.sourceURL, to: destImage)
+        }
+
+        let cleanJSON = try exportSkinJSON(sanitized)
+        try cleanJSON.write(to: stagedSkinDir.appendingPathComponent("skin.json", isDirectory: false), options: .atomic)
+
+        let targetDir = paths.skinDirectory(for: sanitized.id)
+        if fm.fileExists(atPath: targetDir.path) {
+            _ = try fm.replaceItemAt(targetDir, withItemAt: stagedSkinDir, backupItemName: nil, options: [])
+        } else {
+            try fm.moveItem(at: stagedSkinDir, to: targetDir)
+        }
+
+        reloadCustomSkins()
+        return sanitized
+    }
+
+    private static func mapArchiveError(_ error: EdgePureDataArchiveError) -> EdgeSkinError {
+        switch error {
+        case let .invalidArchive(msg): return .invalidArchive(msg)
+        case let .pathTraversal(entry): return .archivePathTraversal(entry)
+        case let .symlinkRejected(entry): return .archiveSymlinkRejected(entry)
+        case let .executableRejected(entry): return .archiveExecutableRejected(entry)
+        case let .tooLarge(bytes): return .archiveTooLarge(bytes)
+        case let .tooManyFiles(count): return .archiveTooManyFiles(count)
+        case let .io(msg): return .io(msg)
+        }
+    }
+}
+
+public enum EdgePureDataArchiveError: Error, Equatable, Sendable {
+    case invalidArchive(String)
+    case pathTraversal(String)
+    case symlinkRejected(String)
+    case executableRejected(String)
+    case tooLarge(UInt64)
+    case tooManyFiles(Int)
+    case io(String)
+}
+
+/// Shared pure-data archive preflight, safe extraction, and clean ZIP packaging used by
+/// `.edgedeckskin` and `.edgelogopack` (zero executable code, strict Zip-Slip & symlink rejection).
+public enum EdgePureDataArchive {
+    public struct Limits: Equatable, Sendable {
+        public let maxArchiveBytes: UInt64
+        public let maxFileCount: Int
+        public let rejectExecutables: Bool
+
+        public init(maxArchiveBytes: UInt64, maxFileCount: Int, rejectExecutables: Bool = true) {
+            self.maxArchiveBytes = maxArchiveBytes
+            self.maxFileCount = maxFileCount
+            self.rejectExecutables = rejectExecutables
+        }
+    }
+
+    public static let disallowedExecutableExtensions: Set<String> = [
+        "sh", "bash", "zsh", "csh", "ksh", "fish", "command",
+        "py", "pyc", "pyo", "rb", "pl", "pm", "php",
+        "js", "mjs", "cjs", "ts", "jsx", "tsx",
+        "swift", "scpt", "applescript", "osa",
+        "exe", "bat", "cmd", "ps1", "msi", "dll",
+        "dmg", "pkg", "mpkg", "app", "dylib", "so", "bundle", "bin", "out",
+    ]
+
+    public static func defaultBundledResourceSearchRoots(folderName: String) -> [URL] {
+        var candidates: [URL] = []
+        if let resURL = Bundle.main.resourceURL {
+            candidates.append(resURL.appendingPathComponent(folderName, isDirectory: true))
+        }
+        let bundleParent = Bundle.main.bundleURL.deletingLastPathComponent()
+        candidates.append(bundleParent.appendingPathComponent(folderName, isDirectory: true))
+        candidates.append(
+            bundleParent.deletingLastPathComponent().appendingPathComponent(folderName, isDirectory: true)
+        )
+        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+        candidates.append(cwd.appendingPathComponent(folderName, isDirectory: true))
+        if var probe = Bundle.main.executableURL?.deletingLastPathComponent() {
+            for _ in 0..<6 {
+                candidates.append(probe.appendingPathComponent(folderName, isDirectory: true))
+                let parent = probe.deletingLastPathComponent()
+                if parent.path == probe.path { break }
+                probe = parent
+            }
+        }
+        var seen: Set<String> = []
+        return candidates.compactMap { raw in
+            let std = raw.standardizedFileURL
+            return seen.insert(std.path).inserted ? std : nil
+        }
+    }
+
+    public static func isDisallowedExecutablePath(_ entryPath: String) -> Bool {
+        let filename = URL(fileURLWithPath: entryPath).lastPathComponent
+        guard !filename.isEmpty else { return false }
+        let ext = URL(fileURLWithPath: filename).pathExtension.lowercased()
+        if !ext.isEmpty && disallowedExecutableExtensions.contains(ext) {
+            return true
+        }
+        return false
+    }
+
+    /// Inspects ZIP Central Directory headers BEFORE extraction.
+    public static func preflight(archiveURL: URL, limits: Limits) throws -> EdgeArchivePreflightReport {
+        let resolvedURL = archiveURL.standardizedFileURL
+        let attrs: [FileAttributeKey: Any]
+        do {
+            attrs = try FileManager.default.attributesOfItem(atPath: resolvedURL.path)
+        } catch {
+            throw EdgePureDataArchiveError.invalidArchive("cannot read archive attributes: \(error.localizedDescription)")
+        }
+        if let rawSize = attrs[.size] as? UInt64, rawSize > limits.maxArchiveBytes {
+            throw EdgePureDataArchiveError.tooLarge(rawSize)
+        }
+
+        let data: Data
+        do {
+            data = try Data(contentsOf: resolvedURL)
+        } catch {
+            throw EdgePureDataArchiveError.invalidArchive("cannot read archive: \(error.localizedDescription)")
+        }
+        guard data.count >= 22 else {
+            throw EdgePureDataArchiveError.invalidArchive("archive is truncated or not a ZIP file")
+        }
+
+        let minEOCD = max(0, data.count - 65_557)
+        var eocdOffset: Int?
+        var cursor = data.count - 22
+        while cursor >= minEOCD {
+            if readUInt32LE(data, at: cursor) == 0x0605_4b50 {
+                let commentLen = Int(readUInt16LE(data, at: cursor + 20))
+                if cursor + 22 + commentLen == data.count {
+                    eocdOffset = cursor
+                    break
+                }
+            }
+            if cursor == 0 { break }
+            cursor -= 1
+        }
+
+        guard let eocd = eocdOffset else {
+            throw EdgePureDataArchiveError.invalidArchive("ZIP End-of-Central-Directory header not found")
+        }
+
+        let entryCount = Int(readUInt16LE(data, at: eocd + 10))
+        let centralDirSize = Int(readUInt32LE(data, at: eocd + 12))
+        let centralDirOffset = Int(readUInt32LE(data, at: eocd + 16))
+        if entryCount == 0xFFFF || centralDirOffset == 0xFFFF_FFFF {
+            throw EdgePureDataArchiveError.tooLarge(limits.maxArchiveBytes + 1)
+        }
+        guard centralDirOffset >= 0,
+              centralDirSize >= 0,
+              centralDirOffset + centralDirSize <= eocd else {
+            throw EdgePureDataArchiveError.invalidArchive("corrupt ZIP central directory bounds")
+        }
+
+        var offset = centralDirOffset
+        var entries: [String] = []
+        var fileCount = 0
+        var totalUncompressed: UInt64 = 0
+
+        for _ in 0..<entryCount {
+            guard offset + 46 <= centralDirOffset + centralDirSize else {
+                throw EdgePureDataArchiveError.invalidArchive("truncated ZIP central directory record")
+            }
+            guard readUInt32LE(data, at: offset) == 0x0201_4b50 else {
+                throw EdgePureDataArchiveError.invalidArchive("invalid ZIP central directory signature")
+            }
+            let uncompressed32 = readUInt32LE(data, at: offset + 24)
+            if uncompressed32 == 0xFFFF_FFFF {
+                throw EdgePureDataArchiveError.tooLarge(UInt64(UInt32.max))
+            }
+            let nameLen = Int(readUInt16LE(data, at: offset + 28))
+            let extraLen = Int(readUInt16LE(data, at: offset + 30))
+            let commentLen = Int(readUInt16LE(data, at: offset + 32))
+            let externalAttr = readUInt32LE(data, at: offset + 38)
+            let nameStart = offset + 46
+            let nameEnd = nameStart + nameLen
+            guard nameEnd + extraLen + commentLen <= centralDirOffset + centralDirSize else {
+                throw EdgePureDataArchiveError.invalidArchive("ZIP entry extends past central directory")
+            }
+
+            let nameBytes = data[nameStart..<nameEnd]
+            guard !nameBytes.contains(0), let entryName = String(data: nameBytes, encoding: .utf8) else {
+                throw EdgePureDataArchiveError.pathTraversal("<non-utf8-or-nul>")
+            }
+
+            if entryName.hasPrefix("/") || entryName.hasPrefix("\\") || entryName.contains("\\") {
+                throw EdgePureDataArchiveError.pathTraversal(entryName)
+            }
+            let components = entryName.split(whereSeparator: { $0 == "/" || $0 == "\\" })
+            if components.contains(where: { $0 == ".." }) {
+                throw EdgePureDataArchiveError.pathTraversal(entryName)
+            }
+
+            let unixMode = (externalAttr >> 16) & 0xFFFF
+            let unixFileType = unixMode & 0o170000
+            if unixFileType == 0o120000 {
+                throw EdgePureDataArchiveError.symlinkRejected(entryName)
+            }
+            if unixFileType == 0o010000 || unixFileType == 0o020000 || unixFileType == 0o060000 || unixFileType == 0o140000 {
+                throw EdgePureDataArchiveError.invalidArchive("unsupported special file entry: \(entryName)")
+            }
+
+            let isDirEntry = entryName.hasSuffix("/") || unixFileType == 0o040000
+            let isMacOSMetadata = components.first == "__MACOSX"
+                || (components.last.map { $0.hasPrefix("._") } ?? false)
+            if !isDirEntry && !isMacOSMetadata {
+                if limits.rejectExecutables {
+                    if isDisallowedExecutablePath(entryName) {
+                        throw EdgePureDataArchiveError.executableRejected(entryName)
+                    }
+                    if unixFileType == 0o100000 && (unixMode & 0o111) != 0 {
+                        throw EdgePureDataArchiveError.executableRejected(entryName)
+                    }
+                }
+                fileCount += 1
+                if fileCount > limits.maxFileCount {
+                    throw EdgePureDataArchiveError.tooManyFiles(fileCount)
+                }
+            }
+
+            let (nextTotal, overflow) = totalUncompressed.addingReportingOverflow(UInt64(uncompressed32))
+            if overflow || nextTotal > limits.maxArchiveBytes {
+                throw EdgePureDataArchiveError.tooLarge(overflow ? UInt64.max : nextTotal)
+            }
+            totalUncompressed = nextTotal
+            entries.append(entryName)
+            offset = nameEnd + extraLen + commentLen
+        }
+
+        return EdgeArchivePreflightReport(
+            entryPaths: entries,
+            fileCount: fileCount,
+            totalUncompressedBytes: totalUncompressed
+        )
+    }
+
+    public static func preflightAndExtract(archiveURL: URL, limits: Limits) throws -> URL {
+        _ = try preflight(archiveURL: archiveURL, limits: limits)
+
+        let fm = FileManager.default
+        let stagingDir = fm.temporaryDirectory
+            .appendingPathComponent("edgedeck-pack-extract-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+
+        do {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+            process.arguments = ["-x", "-k", archiveURL.standardizedFileURL.path, stagingDir.path]
+            let stderrPipe = Pipe()
+            process.standardError = stderrPipe
+            process.standardOutput = FileHandle.nullDevice
+            process.standardInput = FileHandle.nullDevice
+            try process.run()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else {
+                let errText = String(data: stderrPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                throw EdgePureDataArchiveError.invalidArchive("ditto extract failed: \(errText)")
+            }
+
+            let macosxMeta = stagingDir.appendingPathComponent("__MACOSX", isDirectory: true)
+            if fm.fileExists(atPath: macosxMeta.path) {
+                try? fm.removeItem(at: macosxMeta)
+            }
+
+            try verifyExtractedTreeSafe(at: stagingDir, limits: limits)
+            return stagingDir
+        } catch {
+            try? fm.removeItem(at: stagingDir)
+            throw error
+        }
+    }
+
+    public static func verifyExtractedTreeSafe(at rootURL: URL, limits: Limits) throws {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(
+            at: rootURL,
+            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey],
+            options: []
+        ) else {
+            throw EdgePureDataArchiveError.invalidArchive("unable to inspect extracted archive tree")
+        }
+        var totalBytes: UInt64 = 0
+        var fileCount = 0
+        while let next = enumerator.nextObject() as? URL {
+            if next.lastPathComponent.hasPrefix("._") || next.lastPathComponent == ".DS_Store" {
+                try? fm.removeItem(at: next)
+                continue
+            }
+            var st = stat()
+            guard Darwin.lstat(next.path, &st) == 0 else { continue }
+            let fileType = st.st_mode & S_IFMT
+            if fileType == S_IFLNK {
+                throw EdgePureDataArchiveError.symlinkRejected(next.lastPathComponent)
+            }
+            if fileType == S_IFREG {
+                if limits.rejectExecutables {
+                    if isDisallowedExecutablePath(next.lastPathComponent) || (st.st_mode & 0o111) != 0 {
+                        throw EdgePureDataArchiveError.executableRejected(next.lastPathComponent)
+                    }
+                }
+                fileCount += 1
+                if fileCount > limits.maxFileCount {
+                    throw EdgePureDataArchiveError.tooManyFiles(fileCount)
+                }
+                let size = UInt64(max(0, st.st_size))
+                let (nextTotal, overflow) = totalBytes.addingReportingOverflow(size)
+                if overflow || nextTotal > limits.maxArchiveBytes {
+                    throw EdgePureDataArchiveError.tooLarge(overflow ? UInt64.max : nextTotal)
+                }
+                totalBytes = nextTotal
+            }
+        }
+    }
+
+    public static func locatePackageRoot(in stagingDir: URL, manifestFilename: String) throws -> URL {
+        let fm = FileManager.default
+        let directManifest = stagingDir.appendingPathComponent(manifestFilename, isDirectory: false)
+        if fm.fileExists(atPath: directManifest.path) {
+            return stagingDir
+        }
+        let children = try fm.contentsOfDirectory(
+            at: stagingDir,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+            options: [.skipsHiddenFiles]
+        )
+        let directories = children.filter { url in
+            let vals = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            return vals?.isDirectory == true && vals?.isSymbolicLink != true
+        }
+        if directories.count == 1,
+           fm.fileExists(atPath: directories[0].appendingPathComponent(manifestFilename).path) {
+            return directories[0]
+        }
+        throw EdgePureDataArchiveError.invalidArchive("archive must contain a single root \(manifestFilename)")
+    }
+
+    @discardableResult
+    public static func createArchive(directory: URL, to destinationURL: URL) throws -> URL {
+        let resolvedDir = directory.standardizedFileURL
+        let destination = destinationURL.standardizedFileURL
+        let fm = FileManager.default
+        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if fm.fileExists(atPath: destination.path) {
+            try fm.removeItem(at: destination)
+        }
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        process.arguments = ["-c", "-k", "--norsrc", "--keepParent", resolvedDir.path, destination.path]
+        let stderrPipe = Pipe()
+        process.standardError = stderrPipe
+        process.standardOutput = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+        do {
+            try process.run()
+            process.waitUntilExit()
+        } catch {
+            throw EdgePureDataArchiveError.io("Unable to launch ditto: \(error.localizedDescription)")
+        }
+        guard process.terminationStatus == 0 else {
+            let errText = String(data: stderrPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            throw EdgePureDataArchiveError.io("ditto export failed (\(process.terminationStatus)): \(errText)")
+        }
+        return destination
+    }
+
+    private static func readUInt16LE(_ data: Data, at offset: Int) -> UInt16 {
+        UInt16(data[offset]) | (UInt16(data[offset + 1]) << 8)
+    }
+
+    private static func readUInt32LE(_ data: Data, at offset: Int) -> UInt32 {
+        UInt32(data[offset])
+            | (UInt32(data[offset + 1]) << 8)
+            | (UInt32(data[offset + 2]) << 16)
+            | (UInt32(data[offset + 3]) << 24)
     }
 }

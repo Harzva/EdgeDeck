@@ -240,6 +240,105 @@ fn agent_sessions_emits_left_dock_app_badges_with_window_cutoff() {
 }
 
 #[test]
+fn agent_sessions_codex_excludes_app_bundle_and_internal_daemons() {
+    let tmp = TempDir::new("agent_sessions_codex_daemons");
+    let home = &tmp.path;
+
+    let idle_desktop_procs = vec![
+        ProcessEntry {
+            pid: 212,
+            comm: "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT".to_string(),
+            args: "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT --user-data-dir=/tmp/codex-home"
+                .to_string(),
+        },
+        ProcessEntry {
+            pid: 281,
+            comm: "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex".to_string(),
+            args: "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex app-server"
+                .to_string(),
+        },
+        ProcessEntry {
+            pid: 1669,
+            comm: "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex".to_string(),
+            args: "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex exec-server"
+                .to_string(),
+        },
+        ProcessEntry {
+            pid: 9908,
+            comm: "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-code-mode-host"
+                .to_string(),
+            args: "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-code-mode-host"
+                .to_string(),
+        },
+        ProcessEntry {
+            pid: 9910,
+            comm: "/opt/homebrew/bin/codex".to_string(),
+            args: "/opt/homebrew/bin/codex app-server --stdio".to_string(),
+        },
+        ProcessEntry {
+            pid: 9911,
+            comm: "/opt/homebrew/bin/codex".to_string(),
+            args: "/opt/homebrew/bin/codex mcp-server".to_string(),
+        },
+    ];
+
+    let cfg = AgentSessionsConfig {
+        enabled_agents: vec!["codex".to_string()],
+        active_window_minutes: 15,
+        include_idle_agents: true,
+        query_botstudio_cli: false,
+    };
+    let env = HashMap::new();
+    let idle_snap = agent_sessions::build_snapshot_with(
+        &cfg,
+        home,
+        &idle_desktop_procs,
+        1_700_000_000.0,
+        &env,
+        |_bin| (1, String::new()),
+    );
+    let idle_agents = idle_snap
+        .get("state")
+        .and_then(|s| s.get("agents"))
+        .and_then(JsonValue::as_array)
+        .unwrap();
+    assert_eq!(idle_agents[0].get_bool("running"), Some(true));
+    assert_eq!(idle_agents[0].get_f64("cliProcesses"), Some(0.0));
+    assert_eq!(idle_agents[0].get_f64("activeSessions"), Some(0.0));
+    assert_eq!(
+        idle_snap
+            .get("appBadges")
+            .and_then(JsonValue::as_array)
+            .unwrap()
+            .len(),
+        0
+    );
+
+    let mut with_real_cli = idle_desktop_procs;
+    with_real_cli.push(ProcessEntry {
+        pid: 9912,
+        comm: "/opt/homebrew/bin/codex".to_string(),
+        args: "/opt/homebrew/bin/codex --model gpt-5".to_string(),
+    });
+    let active_snap = agent_sessions::build_snapshot_with(
+        &cfg,
+        home,
+        &with_real_cli,
+        1_700_000_000.0,
+        &env,
+        |_bin| (1, String::new()),
+    );
+    let active_agents = active_snap
+        .get("state")
+        .and_then(|s| s.get("agents"))
+        .and_then(JsonValue::as_array)
+        .unwrap();
+    assert_eq!(active_agents[0].get_bool("running"), Some(true));
+    assert_eq!(active_agents[0].get_f64("cliProcesses"), Some(1.0));
+    assert_eq!(active_agents[0].get_f64("activeSessions"), Some(1.0));
+}
+
+#[test]
 fn repo_radar_scans_git_checkouts_and_merges_repoatlas_drift() {
     let tmp = TempDir::new("repo_radar");
     let home = &tmp.path;

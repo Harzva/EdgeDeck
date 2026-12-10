@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "zhizunbao-desert-dusk",
+  "name": "至尊宝 · 夕阳城墙",
+  "subtitle": "大圣西游三界 · 顶缘｜残阳赤沙映孤影，金箍未落忆城楼",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#140B0A",
+    "surfaceHex": "#241411",
+    "elevatedHex": "#361E19",
+    "accentHex": "#F97316",
+    "accentSecondaryHex": "#FBBF24",
+    "primaryTextHex": "#FFF7ED",
+    "secondaryTextHex": "#FED7AA"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#140B0A",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

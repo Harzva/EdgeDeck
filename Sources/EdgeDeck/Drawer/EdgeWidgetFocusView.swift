@@ -10,6 +10,12 @@ import SwiftUI
 public final class EdgeWidgetFocusCoordinator: ObservableObject {
     @Published public private(set) var stateMachine: EdgeWidgetFocusStateMachine
     @Published public private(set) var forcedHoverID: String?
+    /// Pure session-only single-widget detail focus ID (never persisted to disk).
+    @Published public var focusedDetailWidgetID: String?
+    /// Pure session-only search query shared with the Esc exit chain.
+    @Published public var searchText: String = ""
+    /// Session-only customize/settings mode flag shared with the Esc exit chain.
+    @Published public var isCustomizing: Bool = false
 
     private var pendingTask: Task<Void, Never>?
     private let sleepNanoseconds: @Sendable (UInt64) async throws -> Void
@@ -112,13 +118,58 @@ public final class EdgeWidgetFocusCoordinator: ObservableObject {
         _ = stateMachine.unlatchOffscreenAbove(id: id)
     }
 
+    /// Opens a single widget in full-width, full-height focus detail view.
+    public func openDetailFocus(id: String) {
+        pendingTask?.cancel()
+        pendingTask = nil
+        forcedHoverID = nil
+        isCustomizing = false
+        focusedDetailWidgetID = id
+    }
+
+    /// Exits single-widget focus detail view cleanly back to the Bento deck / list.
+    public func exitDetailFocus() {
+        focusedDetailWidgetID = nil
+    }
+
+    /// Executes the 4-level Escape exit chain:
+    /// 1. Clear search query -> 2. Exit detail focus -> 3. Exit customize -> 4. Signal drawer close.
+    /// Returns `true` if handled internally, `false` if the drawer controller should hide the panel.
+    public func handleEscapeKey() -> Bool {
+        switch EdgeDrawerEscapeAction.resolve(
+            searchText: searchText,
+            focusedDetailWidgetID: focusedDetailWidgetID,
+            isCustomizing: isCustomizing
+        ) {
+        case .clearSearch:
+            searchText = ""
+            return true
+        case .exitDetailFocus:
+            focusedDetailWidgetID = nil
+            return true
+        case .exitCustomizing:
+            isCustomizing = false
+            return true
+        case .closeDrawer:
+            return false
+        }
+    }
+
     /// Synchronously collapses all transient hover/latched widgets and cancels any pending tasks.
-    /// Call immediately when the drawer hides so reopen starts spotless with zero stale timers.
+    /// Call immediately when bulk-collapsing or resetting hover focus.
     public func resetImmediately() {
         pendingTask?.cancel()
         pendingTask = nil
         forcedHoverID = nil
+        focusedDetailWidgetID = nil
         _ = stateMachine.resetImmediately()
+    }
+
+    /// Full session reset called when the drawer panel hides so reopen starts cleanly at the deck.
+    public func resetForDrawerHide() {
+        searchText = ""
+        isCustomizing = false
+        resetImmediately()
     }
 
     private func handle(_ action: EdgeWidgetFocusAction) {
@@ -205,6 +256,7 @@ public struct EdgeFocusWidgetRow<ExpandedContent: View>: View {
     public let onMoveDown: @MainActor () -> Void
     public let onCollapseAll: @MainActor () -> Void
     public let onCollapseUnpinned: @MainActor () -> Void
+    public let onOpenDetailFocus: (@MainActor () -> Void)?
     private let expandedContent: (_ isExpanded: Bool) -> ExpandedContent
 
     @State private var isHeaderHovered = false
@@ -228,6 +280,7 @@ public struct EdgeFocusWidgetRow<ExpandedContent: View>: View {
         onMoveDown: @escaping @MainActor () -> Void,
         onCollapseAll: @escaping @MainActor () -> Void = {},
         onCollapseUnpinned: @escaping @MainActor () -> Void = {},
+        onOpenDetailFocus: (@MainActor () -> Void)? = nil,
         @ViewBuilder expandedContent: @escaping (_ isExpanded: Bool) -> ExpandedContent
     ) {
         self.widgetID = widgetID
@@ -248,6 +301,7 @@ public struct EdgeFocusWidgetRow<ExpandedContent: View>: View {
         self.onMoveDown = onMoveDown
         self.onCollapseAll = onCollapseAll
         self.onCollapseUnpinned = onCollapseUnpinned
+        self.onOpenDetailFocus = onOpenDetailFocus
         self.expandedContent = expandedContent
     }
 
@@ -295,6 +349,11 @@ public struct EdgeFocusWidgetRow<ExpandedContent: View>: View {
             }
         }
         .contextMenu {
+            if let onOpenDetailFocus {
+                Button("专注全卡查看") {
+                    onOpenDetailFocus()
+                }
+            }
             Button(isExpanded ? "收起卡片" : "展开卡片") {
                 onClickHeader()
             }

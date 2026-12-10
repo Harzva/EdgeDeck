@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "liangwenfeng-tide",
+  "name": "梁文峰 · 潮汐峰谷",
+  "subtitle": "观海背影与琥珀金潮汐波峰，沉稳深邃",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#081126",
+    "surfaceHex": "#101E3D",
+    "elevatedHex": "#1A2E57",
+    "accentHex": "#F5B749",
+    "accentSecondaryHex": "#60A5FA",
+    "primaryTextHex": "#F8FAFF",
+    "secondaryTextHex": "#A8B8D8"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.2,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.0,
+    "bulgeSpread": 1.0,
+    "glowOpacity": 0.42
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.84,
+    "blurRadius": 0.0,
+    "scrimHex": "#081126",
+    "scrimOpacity": 0.38,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

@@ -203,7 +203,7 @@ public enum EdgePinnedGroup: String, CaseIterable, Identifiable, Sendable {
         case .aiAgents: return "AI 智能体"
         case .cliAgents: return "AI 终端 CLI"
         case .mediaMaterials: return "自媒体素材"
-        case .webWorkbenches: return "网页工作台"
+        case .webWorkbenches: return "工作台"
         case .apps: return "常用应用"
         case .files: return "文件软链"
         case .snippets: return "常用文本"
@@ -280,7 +280,7 @@ public enum EdgePinnedFilter: String, CaseIterable, Identifiable, Sendable {
     public var displayName: String {
         switch self {
         case .all: return "全部"
-        case .web: return "网页"
+        case .web: return "工作台"
         case .apps: return "应用"
         case .files: return "文件"
         }
@@ -296,6 +296,27 @@ public enum EdgePinnedFilter: String, CaseIterable, Identifiable, Sendable {
             return kind == .application || kind == .cliAgent
         case .files:
             return kind == .fileLink || kind == .folderLink
+        }
+    }
+
+    public func matches(_ item: EdgePinnedItem) -> Bool {
+        switch self {
+        case .all:
+            return true
+        case .web:
+            if let tag = item.groupTag?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               !tag.isEmpty {
+                return item.resolvedGroup == .webWorkbenches || item.resolvedGroup == .mediaMaterials
+            }
+            return matches(item.kind)
+        case .apps:
+            return matches(item.kind)
+        case .files:
+            if let tag = item.groupTag?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               !tag.isEmpty {
+                return item.resolvedGroup == .files
+            }
+            return matches(item.kind)
         }
     }
 }
@@ -342,6 +363,7 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
     public var managedSymlinkPath: String?
     public var iconSymbol: String?
     public var faviconURLString: String?
+    public var customIconPath: String?
     public var side: EdgeDockSide
     public var preferredWidth: CGFloat
     public let createdAt: Date
@@ -352,6 +374,8 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
     public var handoff: EdgePinnedHandoffMetadata?
     public var launchCommand: String?
     public var launchWorkingDirectory: String?
+    public var workflowCommand: String?
+    public var workflowPlaceholder: String?
 
     public init(
         id: UUID = UUID(),
@@ -362,6 +386,7 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
         managedSymlinkPath: String? = nil,
         iconSymbol: String? = nil,
         faviconURLString: String? = nil,
+        customIconPath: String? = nil,
         side: EdgeDockSide = .left,
         preferredWidth: CGFloat = EdgePinnedItem.defaultPreferredWidth,
         createdAt: Date = Date(),
@@ -371,7 +396,9 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
         groupTag: String? = nil,
         handoff: EdgePinnedHandoffMetadata? = nil,
         launchCommand: String? = nil,
-        launchWorkingDirectory: String? = nil
+        launchWorkingDirectory: String? = nil,
+        workflowCommand: String? = nil,
+        workflowPlaceholder: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -381,6 +408,7 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
         self.managedSymlinkPath = kind.usesManagedSymlink ? managedSymlinkPath : nil
         self.iconSymbol = iconSymbol
         self.faviconURLString = faviconURLString
+        self.customIconPath = Self.sanitizeCustomIconPath(customIconPath)
         self.side = side
         self.preferredWidth = Self.clampPreferredWidth(preferredWidth)
         self.createdAt = createdAt
@@ -394,6 +422,10 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
         self.launchCommand = (normalizedCmd?.isEmpty == false) ? normalizedCmd : nil
         let normalizedDir = launchWorkingDirectory?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.launchWorkingDirectory = (normalizedDir?.isEmpty == false) ? normalizedDir : nil
+        let normalizedWorkflow = workflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.workflowCommand = (normalizedWorkflow?.isEmpty == false) ? normalizedWorkflow : nil
+        let normalizedPlaceholder = workflowPlaceholder?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.workflowPlaceholder = (normalizedPlaceholder?.isEmpty == false) ? normalizedPlaceholder : nil
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -405,6 +437,7 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
         case managedSymlinkPath
         case iconSymbol
         case faviconURLString
+        case customIconPath
         case side
         case preferredWidth
         case createdAt
@@ -415,6 +448,8 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
         case handoff
         case launchCommand
         case launchWorkingDirectory
+        case workflowCommand
+        case workflowPlaceholder
     }
 
     public init(from decoder: Decoder) throws {
@@ -427,6 +462,7 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
         let decodedSymlink = try container.decodeIfPresent(String.self, forKey: .managedSymlinkPath)
         let decodedIcon = try container.decodeIfPresent(String.self, forKey: .iconSymbol)
         let decodedFavicon = try container.decodeIfPresent(String.self, forKey: .faviconURLString)
+        let decodedCustomIconPath = try container.decodeIfPresent(String.self, forKey: .customIconPath)
         let decodedSide = try container.decodeIfPresent(EdgeDockSide.self, forKey: .side) ?? .left
         let decodedWidth = try container.decodeIfPresent(CGFloat.self, forKey: .preferredWidth) ?? Self.defaultPreferredWidth
         let decodedCreatedAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
@@ -437,6 +473,8 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
         let decodedHandoff = try container.decodeIfPresent(EdgePinnedHandoffMetadata.self, forKey: .handoff)
         let decodedLaunchCommand = try container.decodeIfPresent(String.self, forKey: .launchCommand)
         let decodedLaunchDir = try container.decodeIfPresent(String.self, forKey: .launchWorkingDirectory)
+        let decodedWorkflowCommand = try container.decodeIfPresent(String.self, forKey: .workflowCommand)
+        let decodedWorkflowPlaceholder = try container.decodeIfPresent(String.self, forKey: .workflowPlaceholder)
 
         self.init(
             id: decodedID,
@@ -447,6 +485,7 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
             managedSymlinkPath: decodedSymlink,
             iconSymbol: decodedIcon,
             faviconURLString: decodedFavicon,
+            customIconPath: decodedCustomIconPath,
             side: decodedSide,
             preferredWidth: decodedWidth,
             createdAt: decodedCreatedAt,
@@ -456,7 +495,9 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
             groupTag: decodedGroupTag,
             handoff: decodedHandoff,
             launchCommand: decodedLaunchCommand,
-            launchWorkingDirectory: decodedLaunchDir
+            launchWorkingDirectory: decodedLaunchDir,
+            workflowCommand: decodedWorkflowCommand,
+            workflowPlaceholder: decodedWorkflowPlaceholder
         )
     }
 
@@ -470,6 +511,7 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
         try container.encodeIfPresent(managedSymlinkPath, forKey: .managedSymlinkPath)
         try container.encodeIfPresent(iconSymbol, forKey: .iconSymbol)
         try container.encodeIfPresent(faviconURLString, forKey: .faviconURLString)
+        try container.encodeIfPresent(customIconPath, forKey: .customIconPath)
         try container.encode(side, forKey: .side)
         try container.encode(preferredWidth, forKey: .preferredWidth)
         try container.encode(createdAt, forKey: .createdAt)
@@ -480,6 +522,8 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
         try container.encodeIfPresent(handoff, forKey: .handoff)
         try container.encodeIfPresent(launchCommand, forKey: .launchCommand)
         try container.encodeIfPresent(launchWorkingDirectory, forKey: .launchWorkingDirectory)
+        try container.encodeIfPresent(workflowCommand, forKey: .workflowCommand)
+        try container.encodeIfPresent(workflowPlaceholder, forKey: .workflowPlaceholder)
     }
 
     public var copyPayload: String {
@@ -493,6 +537,35 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
     public var mediaPlatform: EdgeMediaMaterialPlatform? {
         guard kind == .webURL else { return nil }
         return EdgeMediaMaterialPlatform.detect(urlString: target)
+    }
+
+    /// Recognizes built-in web downloader pages that pair cleanly with the local zero-cert `wx-fetch` workflow.
+    public var isBuiltInWeChatDownloaderSite: Bool {
+        guard kind == .webURL, let host = targetURL?.host?.lowercased() else { return false }
+        return host == "changfengbox.top" || host.hasSuffix(".changfengbox.top")
+    }
+
+    public var effectiveWorkflowCommand: String? {
+        guard kind == .webURL else { return nil }
+        if let cmd = workflowCommand, !cmd.isEmpty {
+            return cmd
+        }
+        if isBuiltInWeChatDownloaderSite {
+            let localBin = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent(".local/bin/wx-fetch", isDirectory: false)
+                .path
+            return FileManager.default.isExecutableFile(atPath: localBin)
+                ? "\(localBin) auto"
+                : "wx-fetch auto"
+        }
+        return nil
+    }
+
+    public var effectiveWorkflowPlaceholder: String {
+        if let ph = workflowPlaceholder, !ph.isEmpty {
+            return ph
+        }
+        return "粘贴 https://weixin.qq.com/sph/... 或公众号链接"
     }
 
     public var targetURL: URL? {
@@ -538,6 +611,15 @@ public struct EdgePinnedItem: Identifiable, Codable, Equatable, Sendable {
     public static func clampPreferredWidth(_ width: CGFloat) -> CGFloat {
         guard width.isFinite else { return defaultPreferredWidth }
         return min(max(width, preferredWidthRange.lowerBound), preferredWidthRange.upperBound)
+    }
+
+    public static func sanitizeCustomIconPath(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              !trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            return nil
+        }
+        return trimmed
     }
 }
 
@@ -727,7 +809,8 @@ public struct EdgePinInputResolver: Sendable {
     public static func resolve(
         fileURL: URL,
         title: String? = nil,
-        preferFolderLink: Bool = false
+        preferFolderLink: Bool = false,
+        preferFileLink: Bool = false
     ) throws -> EdgeResolvedPinInput {
         guard fileURL.isFileURL else {
             return try resolve(urlString: fileURL.absoluteString, title: title)
@@ -742,7 +825,7 @@ public struct EdgePinInputResolver: Sendable {
         let canonical = standardized.resolvingSymlinksInPath()
         let ext = canonical.pathExtension.lowercased()
 
-        if !isDir.boolValue && ext == "webloc" {
+        if !preferFileLink && !isDir.boolValue && ext == "webloc" {
             let extracted = try parseWeblocURL(at: canonical)
             let fallbackTitle = cleanTitle(title)
                 ?? cleanTitle(standardized.deletingPathExtension().lastPathComponent)
@@ -763,7 +846,7 @@ public struct EdgePinInputResolver: Sendable {
             )
         }
 
-        if !isDir.boolValue && (ext == "html" || ext == "htm") {
+        if !preferFileLink && !isDir.boolValue && (ext == "html" || ext == "htm") {
             let resolvedTitle = cleanTitle(title)
                 ?? cleanTitle(canonical.deletingPathExtension().lastPathComponent)
                 ?? canonical.lastPathComponent
@@ -778,7 +861,7 @@ public struct EdgePinInputResolver: Sendable {
         }
 
         if isDir.boolValue {
-            if !preferFolderLink {
+            if !preferFolderLink && !preferFileLink {
                 for entryName in ["index.html", "index.htm"] {
                     let candidate = canonical.appendingPathComponent(entryName, isDirectory: false)
                     var entryIsDir: ObjCBool = false
@@ -823,17 +906,40 @@ public struct EdgePinInputResolver: Sendable {
         )
     }
 
-    public static func resolve(droppedString: String, title: String? = nil) throws -> EdgeResolvedPinInput {
+    public static func resolve(
+        droppedString: String,
+        title: String? = nil,
+        preferFolderLink: Bool = false,
+        preferFileLink: Bool = false
+    ) throws -> EdgeResolvedPinInput {
         let trimmed = droppedString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw EdgePinError.invalidURL(droppedString)
         }
+        if let detected = EdgeLocalPathExtractor.resolveSingleExistingPath(from: trimmed) {
+            return try resolve(
+                fileURL: detected.url,
+                title: title,
+                preferFolderLink: preferFolderLink,
+                preferFileLink: preferFileLink
+            )
+        }
         if trimmed.lowercased().hasPrefix("file://"), let fileURL = URL(string: trimmed), fileURL.isFileURL {
-            return try resolve(fileURL: fileURL, title: title)
+            return try resolve(
+                fileURL: fileURL,
+                title: title,
+                preferFolderLink: preferFolderLink,
+                preferFileLink: preferFileLink
+            )
         }
         if trimmed.hasPrefix("/") || trimmed.hasPrefix("~/") {
             let expanded = (trimmed as NSString).expandingTildeInPath
-            return try resolve(fileURL: URL(fileURLWithPath: expanded), title: title)
+            return try resolve(
+                fileURL: URL(fileURLWithPath: expanded),
+                title: title,
+                preferFolderLink: preferFolderLink,
+                preferFileLink: preferFileLink
+            )
         }
         return try resolve(urlString: trimmed, title: title)
     }
@@ -1317,7 +1423,9 @@ public final class EdgePinnedDockStore: ObservableObject {
     public let fileURL: URL
     public let linksDirectoryURL: URL
     @Published public private(set) var items: [EdgePinnedItem] = []
+    @Published public var highlightedItemID: UUID? = nil
 
+    private var highlightClearTask: Task<Void, Never>?
     private var lastSelfWriteDate: Date?
     private var lastSelfWriteData: Data?
 
@@ -1380,19 +1488,45 @@ public final class EdgePinnedDockStore: ObservableObject {
         )
     }
 
+    /// Temporarily highlights a newly dropped or pinned item so the UI can glow its card and scroll it into view.
+    public func highlightTemporarily(_ id: UUID, durationSeconds: TimeInterval = 6.0) {
+        highlightClearTask?.cancel()
+        highlightedItemID = id
+        let clamped = max(0.1, durationSeconds)
+        let nanos = UInt64((clamped * 1_000_000_000).rounded())
+        highlightClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: nanos)
+            guard !Task.isCancelled, let self else { return }
+            if self.highlightedItemID == id {
+                self.highlightedItemID = nil
+            }
+        }
+    }
+
+    /// Immediately clears any active drop-landing highlight.
+    public func clearHighlight() {
+        highlightClearTask?.cancel()
+        highlightClearTask = nil
+        if highlightedItemID != nil {
+            highlightedItemID = nil
+        }
+    }
+
     @discardableResult
     public func pin(
         fileURL: URL,
         title: String? = nil,
         side: EdgeDockSide = .left,
         preferFolderLink: Bool = false,
+        preferFileLink: Bool = false,
         preferredWidth: CGFloat = EdgePinnedItem.defaultPreferredWidth,
         handoff: EdgePinnedHandoffMetadata? = nil
     ) throws -> EdgePinnedItem {
         let resolved = try EdgePinInputResolver.resolve(
             fileURL: fileURL,
             title: title,
-            preferFolderLink: preferFolderLink
+            preferFolderLink: preferFolderLink,
+            preferFileLink: preferFileLink
         )
         return try insertOrUpdate(
             resolved: resolved,
@@ -1407,16 +1541,50 @@ public final class EdgePinnedDockStore: ObservableObject {
     public func pin(
         droppedURLs: [URL],
         droppedStrings: [String] = [],
-        side: EdgeDockSide = .left
+        side: EdgeDockSide = .left,
+        destination: EdgeDropDestination? = nil
     ) -> [EdgePinnedItem] {
         var pinnedItems: [EdgePinnedItem] = []
         var seenTargets: Set<String> = []
         let derivedTitles = Self.extractTitlesByURL(from: droppedStrings)
+        let preferFilesMode = (destination == .files)
+
+        func applyDestinationTagIfNeeded(to pinned: EdgePinnedItem) -> EdgePinnedItem {
+            guard let destination else { return pinned }
+            switch destination {
+            case .files:
+                if pinned.kind != .application && pinned.groupTag?.lowercased() != "files" {
+                    update(id: pinned.id, groupTag: "files")
+                    return item(for: pinned.id) ?? pinned
+                }
+                return pinned
+            case .workbench:
+                if pinned.kind == .localHTML || pinned.kind == .webURL {
+                    if pinned.groupTag?.lowercased() == "files" {
+                        update(id: pinned.id, groupTag: "web")
+                        return item(for: pinned.id) ?? pinned
+                    }
+                    return pinned
+                }
+                if pinned.kind != .application && pinned.groupTag?.lowercased() != "web" {
+                    update(id: pinned.id, groupTag: "web")
+                    return item(for: pinned.id) ?? pinned
+                }
+                return pinned
+            case .staging, .aiApp:
+                return pinned
+            }
+        }
 
         for url in droppedURLs {
             let result: EdgePinnedItem?
             if url.isFileURL {
-                result = try? pin(fileURL: url, side: side)
+                result = try? pin(
+                    fileURL: url,
+                    side: side,
+                    preferFolderLink: preferFilesMode,
+                    preferFileLink: preferFilesMode
+                )
             } else {
                 let rawAbsolute = url.absoluteString
                 let isMediaOrWeChat = (url.host.map { EdgeWeChatLinkExtractor.isWeChatHost($0) } ?? false)
@@ -1429,19 +1597,60 @@ public final class EdgePinnedDockStore: ObservableObject {
                     ?? EdgeWeChatLinkExtractor.fallbackTitle(for: url)
                 result = try? pin(urlString: targetURLString, title: resolvedTitle, side: side)
             }
-            if let item = result, seenTargets.insert(item.target).inserted {
-                pinnedItems.append(item)
+            if let pinned = result {
+                let tagged = applyDestinationTagIfNeeded(to: pinned)
+                if seenTargets.insert("\(tagged.kind.rawValue)::\(tagged.target)").inserted {
+                    pinnedItems.append(tagged)
+                }
             }
         }
 
         if pinnedItems.isEmpty {
             for raw in droppedStrings {
-                guard let item = pinAutoClassifiedString(raw, side: side),
-                      seenTargets.insert(item.target).inserted else {
-                    continue
+                if EdgeWeChatLinkExtractor.extract(from: raw) == nil {
+                    let extractedPaths = EdgeLocalPathExtractor.extractExistingPaths(from: raw)
+                    if !extractedPaths.isEmpty {
+                        for detected in extractedPaths {
+                            guard let pinned = try? pin(
+                                fileURL: detected.url,
+                                side: side,
+                                preferFolderLink: preferFilesMode,
+                                preferFileLink: preferFilesMode
+                            ) else { continue }
+                            let tagged = applyDestinationTagIfNeeded(to: pinned)
+                            if seenTargets.insert("\(tagged.kind.rawValue)::\(tagged.target)").inserted {
+                                pinnedItems.append(tagged)
+                            }
+                        }
+                        continue
+                    }
                 }
-                pinnedItems.append(item)
+                let pinned: EdgePinnedItem?
+                if preferFilesMode,
+                   let resolved = try? EdgePinInputResolver.resolve(
+                       droppedString: raw,
+                       preferFolderLink: true,
+                       preferFileLink: true
+                   ) {
+                    pinned = try? insertOrUpdate(
+                        resolved: resolved,
+                        explicitTitle: nil,
+                        side: side,
+                        preferredWidth: EdgePinnedItem.defaultPreferredWidth
+                    )
+                } else {
+                    pinned = pinAutoClassifiedString(raw, side: side)
+                }
+                guard let pinned else { continue }
+                let tagged = applyDestinationTagIfNeeded(to: pinned)
+                if seenTargets.insert("\(tagged.kind.rawValue)::\(tagged.target)").inserted {
+                    pinnedItems.append(tagged)
+                }
             }
+        }
+
+        if let first = pinnedItems.first {
+            highlightTemporarily(first.id)
         }
 
         return pinnedItems
@@ -1453,12 +1662,23 @@ public final class EdgePinnedDockStore: ObservableObject {
     public func pinAutoClassified(
         urls: [URL] = [],
         strings: [String] = [],
-        side: EdgeDockSide = .left
+        side: EdgeDockSide = .left,
+        destination: EdgeDropDestination? = nil
     ) -> [EdgePinnedItem] {
         var pinnedItems: [EdgePinnedItem] = []
         var seenTargets: Set<String> = []
         var seenRawStrings: Set<String> = []
         let derivedTitles = Self.extractTitlesByURL(from: strings)
+        let preferFilesMode = (destination == .files)
+
+        func applyDestinationTagIfNeeded(to pinned: EdgePinnedItem) -> EdgePinnedItem {
+            guard destination == .files else { return pinned }
+            if pinned.kind != .application && pinned.groupTag?.lowercased() != "files" {
+                update(id: pinned.id, groupTag: "files")
+                return item(for: pinned.id) ?? pinned
+            }
+            return pinned
+        }
 
         for url in urls {
             seenRawStrings.insert(url.absoluteString)
@@ -1469,7 +1689,12 @@ public final class EdgePinnedDockStore: ObservableObject {
             }
             let result: EdgePinnedItem?
             if url.isFileURL {
-                result = try? pin(fileURL: url, side: side)
+                result = try? pin(
+                    fileURL: url,
+                    side: side,
+                    preferFolderLink: preferFilesMode,
+                    preferFileLink: preferFilesMode
+                )
             } else {
                 let rawAbsolute = url.absoluteString
                 let isMediaOrWeChat = (url.host.map { EdgeWeChatLinkExtractor.isWeChatHost($0) } ?? false)
@@ -1483,8 +1708,11 @@ public final class EdgePinnedDockStore: ObservableObject {
                     ?? EdgeWeChatLinkExtractor.fallbackTitle(for: url)
                 result = try? pin(urlString: targetURLString, title: resolvedTitle, side: side)
             }
-            if let item = result, seenTargets.insert(item.target).inserted {
-                pinnedItems.append(item)
+            if let item = result {
+                let tagged = applyDestinationTagIfNeeded(to: item)
+                if seenTargets.insert(tagged.target).inserted {
+                    pinnedItems.append(tagged)
+                }
             }
         }
 
@@ -1499,11 +1727,32 @@ public final class EdgePinnedDockStore: ObservableObject {
                seenTargets.contains(extracted.urlString) {
                 continue
             }
-            guard let item = pinAutoClassifiedString(trimmed, side: side),
-                  seenTargets.insert(item.target).inserted else {
+            if EdgeWeChatLinkExtractor.extract(from: trimmed) == nil {
+                let extractedPaths = EdgeLocalPathExtractor.extractExistingPaths(from: trimmed)
+                if !extractedPaths.isEmpty {
+                    for detected in extractedPaths {
+                        guard let pinned = try? pin(
+                            fileURL: detected.url,
+                            side: side,
+                            preferFolderLink: preferFilesMode,
+                            preferFileLink: preferFilesMode
+                        ) else { continue }
+                        let tagged = applyDestinationTagIfNeeded(to: pinned)
+                        if seenTargets.insert(tagged.target).inserted {
+                            pinnedItems.append(tagged)
+                        }
+                    }
+                    continue
+                }
+            }
+            guard let item = pinAutoClassifiedString(trimmed, side: side) else {
                 continue
             }
-            pinnedItems.append(item)
+            let tagged = applyDestinationTagIfNeeded(to: item)
+            guard seenTargets.insert(tagged.target).inserted else {
+                continue
+            }
+            pinnedItems.append(tagged)
         }
 
         return pinnedItems
@@ -1693,7 +1942,7 @@ public final class EdgePinnedDockStore: ObservableObject {
     ) -> [(group: EdgePinnedGroup, items: [EdgePinnedItem])] {
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let filtered = sortedItems(for: side, sortMode: sortMode).filter { item in
-            guard filter.matches(item.kind) else { return false }
+            guard filter.matches(item) else { return false }
             guard !trimmedQuery.isEmpty else { return true }
             return item.title.lowercased().contains(trimmedQuery)
                 || item.target.lowercased().contains(trimmedQuery)
@@ -1717,6 +1966,7 @@ public final class EdgePinnedDockStore: ObservableObject {
 
     @discardableResult
     public func apply(_ route: EdgeDockURLRoute) throws -> EdgePinnedItem {
+        let result: EdgePinnedItem
         switch route {
         case let .pinWebURL(urlString, side, title, preferredWidth, handoff, groupTag):
             let pinned = try pin(
@@ -1728,9 +1978,10 @@ public final class EdgePinnedDockStore: ObservableObject {
             )
             if let groupTag {
                 update(id: pinned.id, groupTag: groupTag)
-                return item(for: pinned.id) ?? pinned
+                result = item(for: pinned.id) ?? pinned
+            } else {
+                result = pinned
             }
-            return pinned
         case let .pinFilePath(path, side, title, preferFolderLink, preferredWidth, handoff, groupTag):
             let pinned = try pin(
                 fileURL: URL(fileURLWithPath: path),
@@ -1742,15 +1993,21 @@ public final class EdgePinnedDockStore: ObservableObject {
             )
             if let groupTag {
                 update(id: pinned.id, groupTag: groupTag)
-                return item(for: pinned.id) ?? pinned
+                result = item(for: pinned.id) ?? pinned
+            } else {
+                result = pinned
             }
-            return pinned
         }
+        highlightTemporarily(result.id)
+        return result
     }
 
     public func unpin(id: UUID) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         let removed = items.remove(at: index)
+        if highlightedItemID == id {
+            clearHighlight()
+        }
         try? persist()
         if let symlinkPath = removed.managedSymlinkPath {
             removeManagedSymlinkIfSafe(atPath: symlinkPath)
@@ -1802,6 +2059,12 @@ public final class EdgePinnedDockStore: ObservableObject {
         try? persist()
     }
 
+    public func updateCustomIcon(id: UUID, path: String?) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        items[index].customIconPath = EdgePinnedItem.sanitizeCustomIconPath(path)
+        try? persist()
+    }
+
     public func markOpened(id: UUID, at date: Date = Date()) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         items[index].lastOpenedAt = date
@@ -1842,7 +2105,26 @@ public final class EdgePinnedDockStore: ObservableObject {
     }
 
     public func items(for side: EdgeDockSide, filter: EdgePinnedFilter = .all) -> [EdgePinnedItem] {
-        items.filter { $0.side == side && filter.matches($0.kind) }
+        items.filter { $0.side == side && filter.matches($0) }
+    }
+
+    /// Returns the existing pinned file/folder item matching `canonicalPath` on `side` (including items visible in the Files tab).
+    public func existingPinnedFileOrFolder(matchingPath rawPath: String, on side: EdgeDockSide) -> EdgePinnedItem? {
+        let targetCanonical = URL(fileURLWithPath: rawPath)
+            .standardizedFileURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+            .path
+        return items.first { item in
+            guard item.side == side else { return false }
+            guard item.kind == .fileLink || item.kind == .folderLink else { return false }
+            let itemCanonical = URL(fileURLWithPath: item.target)
+                .standardizedFileURL
+                .resolvingSymlinksInPath()
+                .standardizedFileURL
+                .path
+            return itemCanonical == targetCanonical
+        }
     }
 
     public func isTargetAvailable(_ item: EdgePinnedItem) -> Bool {

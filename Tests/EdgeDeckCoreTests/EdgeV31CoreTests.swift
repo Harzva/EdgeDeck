@@ -314,9 +314,9 @@ final class EdgeV31CoreTests: XCTestCase {
     // MARK: - 4. Marketplace Categories, Curated Catalog & 1-Click Safe Uninstall
 
     func testMarketplaceCategoriesCuratedCatalogAndSafeUninstall() throws {
-        // 16 official widgets (multi-home-accounts promoted to built-in Left-Dock Multi-Home fusion; botstudio-bridge added).
+        // 17 official widgets (multi-home-accounts promoted to built-in Left-Dock Multi-Home fusion; botstudio-bridge and devspace-roots added).
         let curated = EdgeMarketplaceCatalog.curatedItems
-        XCTAssertEqual(curated.count, 16)
+        XCTAssertEqual(curated.count, 17)
         XCTAssertFalse(curated.contains(where: { $0.id == "multi-home-accounts" }))
         XCTAssertTrue(curated.contains(where: { $0.id == "botstudio-bridge" && $0.category == "connector" }))
         XCTAssertTrue(curated.contains(where: { $0.id == "clipboard-history" && $0.category == "workspace" }))
@@ -324,6 +324,7 @@ final class EdgeV31CoreTests: XCTestCase {
         XCTAssertTrue(curated.contains(where: { $0.id == "mac-spaces-windows" && $0.category == "system" }))
         XCTAssertTrue(curated.contains(where: { $0.id == "project-discovery" && $0.category == "workspace" }))
         XCTAssertTrue(curated.contains(where: { $0.id == "context-press" && $0.category == "workspace" }))
+        XCTAssertTrue(curated.contains(where: { $0.id == "devspace-roots" && $0.category == "workspace" }))
         XCTAssertEqual(Set(curated.map(\.id)).count, curated.count)
         XCTAssertTrue(curated.contains(where: { $0.id == "mac-activity-heatmap" && $0.category == "system" }))
         XCTAssertTrue(curated.contains(where: { $0.id == "proxy-rules-radar" && $0.category == "connector" }))

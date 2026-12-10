@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "gohan-beast-silver",
+  "name": "悟饭 · 野兽银焰",
+  "subtitle": "赛亚人传说 · 顶缘｜银白野兽觉醒，绯红电弧震苍穹",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#110B14",
+    "surfaceHex": "#1F1424",
+    "elevatedHex": "#2E1D36",
+    "accentHex": "#E2E8F0",
+    "accentSecondaryHex": "#F43F5E",
+    "primaryTextHex": "#F8FAFC",
+    "secondaryTextHex": "#CBD5E1"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#110B14",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

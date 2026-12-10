@@ -108,6 +108,7 @@ public struct EdgeGlassContainerModifier: ViewModifier {
     @Environment(\.edgeAppearanceMode) private var appearanceMode
     @Environment(\.edgeActiveSkin) private var activeSkin
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @ObservedObject private var preferences = EdgeDeckPreferences.shared
 
     public let orientation: EdgeGlassOrientation
     public let cornerRadius: CGFloat
@@ -271,10 +272,25 @@ public struct EdgeGlassContainerModifier: ViewModifier {
 
     @ViewBuilder
     private func shellMaterial(tokens: EdgeSkinTokens) -> some View {
+        let defaultPanelOpacity = min(
+            max(tokens.baseTintOpacity, EdgeSkinSanitizer.baseTintOpacityRange.lowerBound),
+            EdgeSkinSanitizer.baseTintOpacityRange.upperBound
+        )
         let baseOpacity = reduceTransparency
             ? 1.0
-            : min(max(tokens.baseTintOpacity, EdgeSkinSanitizer.baseTintOpacityRange.lowerBound), EdgeSkinSanitizer.baseTintOpacityRange.upperBound)
+            : preferences.effectiveSkinPanelOpacity(defaultOpacity: defaultPanelOpacity)
         let bottomOpacity = reduceTransparency ? 1.0 : min(0.99, baseOpacity + 0.015)
+        let intensity = preferences.effectiveSkinBackgroundIntensity
+        let resolvedBackground: (spec: EdgeSkinBackground, image: NSImage)? = {
+            guard !reduceTransparency,
+                  intensity > 0.005,
+                  let skin = activeSkin,
+                  let bg = skin.background,
+                  let img = EdgeSkinBackgroundCache.shared.backgroundImage(for: skin) else {
+                return nil
+            }
+            return (bg, img)
+        }()
 
         ZStack {
             if !reduceTransparency {
@@ -285,15 +301,67 @@ public struct EdgeGlassContainerModifier: ViewModifier {
                 )
             }
 
-            // Declarative architectural shell pigment driven by active skin.json v1 or curated mode
-            LinearGradient(
-                colors: [
-                    tokens.shellTop.opacity(baseOpacity),
-                    tokens.shellBottom.opacity(bottomOpacity),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            if let bg = resolvedBackground {
+                let scrim = EdgeChromePalette.backgroundScrimColors(for: bg.spec, tokens: tokens)
+                let scrimOpacity = min(
+                    max(bg.spec.scrimOpacity, EdgeSkinBackground.scrimOpacityRange.lowerBound),
+                    EdgeSkinBackground.scrimOpacityRange.upperBound
+                )
+                // Scale panel & scrim cleanly with both baseOpacity and intensity so dragging
+                // glass opacity down to 40% creates airy frosted glass and lowering wallpaper
+                // opacity toward 0% fades smoothly with zero pop at 0%.
+                let panelScale = min(1.15, max(0.35, baseOpacity / max(0.40, defaultPanelOpacity)))
+                let glassAttenuation = baseOpacity < defaultPanelOpacity
+                    ? max(0.42, baseOpacity / max(0.45, defaultPanelOpacity))
+                    : 1.0
+                let intensityScrimFade = min(1.0, intensity / 0.35)
+                let vividScrimEase = max(0.75, min(1.15, 2.0 - intensity))
+                let scrimScale = panelScale * intensityScrimFade * vividScrimEase
+                let topScrimOpacity = min(0.80, scrimOpacity * 0.90 * scrimScale)
+                let upperListScrimOpacity = min(0.56, scrimOpacity * 0.58 * scrimScale)
+                let torsoScrimOpacity = min(0.30, scrimOpacity * 0.22 * scrimScale)
+                let heroScrimOpacity = min(0.18, scrimOpacity * 0.12 * scrimScale)
+
+                // Soft matte foundation underneath wallpaper art scaled by effective panel opacity.
+                LinearGradient(
+                    colors: [
+                        tokens.shellTop.opacity(min(0.96, baseOpacity)),
+                        tokens.shellBottom.opacity(min(0.98, bottomOpacity)),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+
+                skinBackgroundImageLayer(
+                    image: bg.image,
+                    spec: bg.spec,
+                    intensity: intensity,
+                    glassAttenuation: glassAttenuation
+                )
+
+                // Adaptive 4-stop readability scrim: crisp header & search at top, readable upper list,
+                // and wide-open hero focal zone below so character & scene artwork shines vividly.
+                LinearGradient(
+                    stops: [
+                        .init(color: scrim.top.opacity(topScrimOpacity), location: 0.00),
+                        .init(color: scrim.top.opacity(upperListScrimOpacity), location: 0.38),
+                        .init(color: scrim.bottom.opacity(torsoScrimOpacity), location: 0.66),
+                        .init(color: scrim.bottom.opacity(heroScrimOpacity), location: 1.00),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            } else {
+                // Declarative architectural shell pigment driven by active skin.json v1 or curated mode
+                LinearGradient(
+                    colors: [
+                        tokens.shellTop.opacity(baseOpacity),
+                        tokens.shellBottom.opacity(bottomOpacity),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
 
             // Whisper-quiet directional edge sheen along exposed free edge (keeps bezel throat matte)
             LinearGradient(
@@ -306,6 +374,55 @@ public struct EdgeGlassContainerModifier: ViewModifier {
                 endPoint: orientation.washEndPoint
             )
         }
+    }
+
+    @ViewBuilder
+    private func skinBackgroundImageLayer(
+        image: NSImage,
+        spec: EdgeSkinBackground,
+        intensity: Double,
+        glassAttenuation: Double
+    ) -> some View {
+        let clampedSpecOpacity = min(
+            max(spec.opacity, EdgeSkinBackground.opacityRange.lowerBound),
+            EdgeSkinBackground.opacityRange.upperBound
+        )
+        let effectiveImageOpacity = min(0.98, max(0.0, clampedSpecOpacity * intensity)) * glassAttenuation
+        let clampedBlur = min(
+            max(spec.blurRadius, EdgeSkinBackground.blurRadiusRange.lowerBound),
+            EdgeSkinBackground.blurRadiusRange.upperBound
+        )
+        let effectiveAlignment: Alignment = {
+            switch spec.contentMode {
+            case .top:
+                return .top
+            case .bottom:
+                return .bottom
+            case .fill, .fit:
+                return EdgeChromePalette.swiftUIAlignment(for: spec.alignment)
+            }
+        }()
+        let aspectMode: ContentMode = spec.contentMode == .fit ? .fit : .fill
+
+        GeometryReader { proxy in
+            let styledImage = Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: aspectMode)
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: effectiveAlignment)
+                .opacity(effectiveImageOpacity)
+
+            if clampedBlur > 0.5 {
+                styledImage
+                    .blur(radius: clampedBlur)
+                    .clipped()
+            } else {
+                styledImage
+                    .clipped()
+            }
+        }
+        .clipped()
+        .allowsHitTesting(false)
     }
 
     private func dockedRimStops(tokens: EdgeSkinTokens) -> [Gradient.Stop] {

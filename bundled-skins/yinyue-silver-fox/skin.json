@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "yinyue-silver-fox",
+  "name": "银月 · 灵狐冰华",
+  "subtitle": "凡人青元仙途 · 顶缘｜九尾银狐踏月影，幽蓝星霜绕仙剑",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#0A101A",
+    "surfaceHex": "#131D2E",
+    "elevatedHex": "#1D2C44",
+    "accentHex": "#7DD3FC",
+    "accentSecondaryHex": "#E2E8F0",
+    "primaryTextHex": "#F0F9FF",
+    "secondaryTextHex": "#BAE6FD"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#0A101A",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

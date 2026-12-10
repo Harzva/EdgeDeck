@@ -1,0 +1,243 @@
+{
+  "schemaVersion": 1,
+  "id": "popular-web-dev",
+  "name": "常用网页与 AI 图标包",
+  "subtitle": "零网络延迟，开箱覆盖主流开发协作、内容平台与全球 AI 工具",
+  "version": "1.0.0",
+  "author": "EdgeDeck",
+  "category": "web",
+  "enabledByDefault": true,
+  "entries": [
+    {
+      "id": "bilibili",
+      "name": "Bilibili",
+      "iconFile": "icons/bilibili.png",
+      "badgeStyle": { "backgroundHex": "#0E222E", "paddingRatio": 0.12, "cornerStyle": "rounded" },
+      "match": { "domains": ["bilibili.com", "b23.tv"], "titleKeywords": ["bilibili", "哔哩哔哩"] }
+    },
+    {
+      "id": "weixin",
+      "name": "微信",
+      "iconFile": "icons/weixin.png",
+      "badgeStyle": { "backgroundHex": "#0D2418", "paddingRatio": 0.12, "cornerStyle": "rounded" },
+      "match": { "domains": ["weixin.qq.com", "mp.weixin.qq.com", "wx.qq.com"], "titleKeywords": ["微信", "wechat", "weixin"] }
+    },
+    {
+      "id": "youtube",
+      "name": "YouTube",
+      "iconFile": "icons/youtube.png",
+      "badgeStyle": { "backgroundHex": "#FFFFFF", "paddingRatio": 0.12, "cornerStyle": "rounded" },
+      "match": { "domains": ["youtube.com", "youtu.be", "studio.youtube.com"], "titleKeywords": ["youtube"] }
+    },
+    {
+      "id": "github",
+      "name": "GitHub",
+      "iconFile": "icons/github.png",
+      "badgeStyle": { "backgroundHex": "#F5F7FB", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["github.com", "gist.github.com"], "titleKeywords": ["github"] }
+    },
+    {
+      "id": "gitlab",
+      "name": "GitLab",
+      "iconFile": "icons/gitlab.png",
+      "badgeStyle": { "backgroundHex": "#1F1624", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["gitlab.com"], "titleKeywords": ["gitlab"] }
+    },
+    {
+      "id": "notion",
+      "name": "Notion",
+      "iconFile": "icons/notion.png",
+      "badgeStyle": { "backgroundHex": "#F7F7F5", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["notion.so", "notion.site"], "titleKeywords": ["notion"] }
+    },
+    {
+      "id": "obsidian",
+      "name": "Obsidian",
+      "iconFile": "icons/obsidian.png",
+      "badgeStyle": { "backgroundHex": "#18132B", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["obsidian.md"], "titleKeywords": ["obsidian"] }
+    },
+    {
+      "id": "figma",
+      "name": "Figma",
+      "iconFile": "icons/figma.png",
+      "badgeStyle": { "backgroundHex": "#1A1920", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["figma.com"], "titleKeywords": ["figma"] }
+    },
+    {
+      "id": "linear",
+      "name": "Linear",
+      "iconFile": "icons/linear.png",
+      "badgeStyle": { "backgroundHex": "#15172B", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["linear.app"], "titleKeywords": ["linear"] }
+    },
+    {
+      "id": "jira",
+      "name": "Jira",
+      "iconFile": "icons/jira.png",
+      "badgeStyle": { "backgroundHex": "#F4F7FC", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["atlassian.net", "jira.atlassian.com"], "titleKeywords": ["jira"] }
+    },
+    {
+      "id": "slack",
+      "name": "Slack",
+      "iconFile": "icons/slack.png",
+      "badgeStyle": { "backgroundHex": "#1D1522", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["slack.com"], "titleKeywords": ["slack"] }
+    },
+    {
+      "id": "discord",
+      "name": "Discord",
+      "iconFile": "icons/discord.png",
+      "badgeStyle": { "backgroundHex": "#16192E", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["discord.com", "discord.gg"], "titleKeywords": ["discord"] }
+    },
+    {
+      "id": "telegram",
+      "name": "Telegram",
+      "iconFile": "icons/telegram.png",
+      "badgeStyle": { "backgroundHex": "#10212E", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["t.me", "web.telegram.org", "telegram.org"], "titleKeywords": ["telegram"] }
+    },
+    {
+      "id": "feishu",
+      "name": "飞书 / Lark",
+      "iconFile": "icons/feishu.png",
+      "badgeStyle": { "backgroundHex": "#F5F9FF", "paddingRatio": 0.10, "cornerStyle": "rounded" },
+      "match": { "domains": ["feishu.cn", "larksuite.com"], "titleKeywords": ["飞书", "feishu", "lark"] }
+    },
+    {
+      "id": "dingtalk",
+      "name": "钉钉",
+      "iconFile": "icons/dingtalk.png",
+      "badgeStyle": { "backgroundHex": "#F2F8FF", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["dingtalk.com"], "titleKeywords": ["钉钉", "dingtalk"] }
+    },
+    {
+      "id": "qq",
+      "name": "QQ",
+      "iconFile": "icons/qq.png",
+      "badgeStyle": { "backgroundHex": "#F5F7FB", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["qq.com", "mail.qq.com", "docs.qq.com"] }
+    },
+    {
+      "id": "gmail",
+      "name": "Gmail",
+      "iconFile": "icons/gmail.png",
+      "badgeStyle": { "backgroundHex": "#FFFFFF", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["mail.google.com"], "titleKeywords": ["gmail"] }
+    },
+    {
+      "id": "google-drive",
+      "name": "Google Drive",
+      "iconFile": "icons/google-drive.png",
+      "badgeStyle": { "backgroundHex": "#FFFFFF", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["drive.google.com"], "titleKeywords": ["google drive"] }
+    },
+    {
+      "id": "google-calendar",
+      "name": "Google Calendar",
+      "iconFile": "icons/google-calendar.png",
+      "badgeStyle": { "backgroundHex": "#FFFFFF", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["calendar.google.com"], "titleKeywords": ["google calendar"] }
+    },
+    {
+      "id": "dropbox",
+      "name": "Dropbox",
+      "iconFile": "icons/dropbox.png",
+      "badgeStyle": { "backgroundHex": "#F2F7FF", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["dropbox.com"], "titleKeywords": ["dropbox"] }
+    },
+    {
+      "id": "zoom",
+      "name": "Zoom",
+      "iconFile": "icons/zoom.png",
+      "badgeStyle": { "backgroundHex": "#F2F7FF", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["zoom.us"], "titleKeywords": ["zoom"] }
+    },
+    {
+      "id": "todoist",
+      "name": "Todoist",
+      "iconFile": "icons/todoist.png",
+      "badgeStyle": { "backgroundHex": "#FFF5F4", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["todoist.com"], "titleKeywords": ["todoist"] }
+    },
+    {
+      "id": "x",
+      "name": "X / Twitter",
+      "iconFile": "icons/x.png",
+      "badgeStyle": { "backgroundHex": "#F5F7FB", "paddingRatio": 0.16, "cornerStyle": "rounded" },
+      "match": { "domains": ["x.com", "twitter.com"], "titleKeywords": ["twitter"] }
+    },
+    {
+      "id": "xiaohongshu",
+      "name": "小红书",
+      "iconFile": "icons/xiaohongshu.png",
+      "badgeStyle": { "paddingRatio": 0.0, "cornerStyle": "fullBleed" },
+      "match": { "domains": ["xiaohongshu.com", "xhslink.com"], "titleKeywords": ["小红书", "xiaohongshu"] }
+    },
+    {
+      "id": "zhihu",
+      "name": "知乎",
+      "iconFile": "icons/zhihu.png",
+      "badgeStyle": { "paddingRatio": 0.0, "cornerStyle": "fullBleed" },
+      "match": { "domains": ["zhihu.com"], "titleKeywords": ["知乎", "zhihu"] }
+    },
+    {
+      "id": "douyin",
+      "name": "抖音 / TikTok",
+      "iconFile": "icons/douyin.png",
+      "badgeStyle": { "paddingRatio": 0.0, "cornerStyle": "fullBleed" },
+      "match": { "domains": ["douyin.com", "tiktok.com"], "titleKeywords": ["抖音", "douyin", "tiktok"] }
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "iconFile": "icons/deepseek.png",
+      "badgeStyle": { "backgroundHex": "#0E1733", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["deepseek.com", "chat.deepseek.com", "platform.deepseek.com"], "titleKeywords": ["deepseek"] }
+    },
+    {
+      "id": "openai",
+      "name": "ChatGPT / OpenAI",
+      "iconFile": "icons/openai.png",
+      "badgeStyle": { "backgroundHex": "#10A37F", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["chatgpt.com", "openai.com", "platform.openai.com"], "titleKeywords": ["chatgpt", "openai"] }
+    },
+    {
+      "id": "claude",
+      "name": "Claude",
+      "iconFile": "icons/claude.png",
+      "badgeStyle": { "backgroundHex": "#231915", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["claude.ai", "console.anthropic.com"], "titleKeywords": ["claude"] }
+    },
+    {
+      "id": "gemini",
+      "name": "Google Gemini",
+      "iconFile": "icons/gemini.png",
+      "badgeStyle": { "backgroundHex": "#10192D", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["gemini.google.com", "aistudio.google.com"], "titleKeywords": ["gemini", "ai studio"] }
+    },
+    {
+      "id": "kimi",
+      "name": "Kimi",
+      "iconFile": "icons/kimi.png",
+      "badgeStyle": { "backgroundHex": "#0E182B", "paddingRatio": 0.12, "cornerStyle": "rounded" },
+      "match": { "domains": ["kimi.moonshot.cn", "kimi.com", "moonshot.cn"], "titleKeywords": ["kimi"] }
+    },
+    {
+      "id": "qwen",
+      "name": "Qwen 通义千问",
+      "iconFile": "icons/qwen.png",
+      "badgeStyle": { "backgroundHex": "#161430", "paddingRatio": 0.14, "cornerStyle": "rounded" },
+      "match": { "domains": ["tongyi.aliyun.com", "chat.qwen.ai", "qwen.ai"], "titleKeywords": ["qwen", "通义千问"] }
+    },
+    {
+      "id": "grok",
+      "name": "Grok",
+      "iconFile": "icons/grok.png",
+      "badgeStyle": { "backgroundHex": "#F5F7FB", "paddingRatio": 0.16, "cornerStyle": "rounded" },
+      "match": { "domains": ["grok.com", "x.ai"], "titleKeywords": ["grok"] }
+    }
+  ]
+}

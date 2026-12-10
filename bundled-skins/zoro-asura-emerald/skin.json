@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "zoro-asura-emerald",
+  "name": "索隆 · 修罗翠斩",
+  "subtitle": "伟大航路草帽团 · 右缘｜三刀流阎魔翠焰，鬼气修罗斩苍穹",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#07140E",
+    "surfaceHex": "#0E241A",
+    "elevatedHex": "#163628",
+    "accentHex": "#10B981",
+    "accentSecondaryHex": "#A855F7",
+    "primaryTextHex": "#ECFDF5",
+    "secondaryTextHex": "#6EE7B7"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#07140E",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

@@ -6,6 +6,7 @@ import Foundation
 public enum EdgeFileWatchCategory: String, Hashable, CaseIterable, Sendable {
     case extensions
     case skins
+    case iconPacks
     case screenshots
     case pinnedDock
 }
@@ -59,27 +60,30 @@ private final class EdgeFSEventStreamHandle: @unchecked Sendable {
         guard !pathsToWatch.isEmpty else { return false }
 
         let box = EdgeFSEventCallbackBox(onPaths: onPaths)
-        var context = FSEventStreamContext(
-            version: 0,
-            info: Unmanaged.passUnretained(box).toOpaque(),
-            retain: edgeFSEventRetain,
-            release: edgeFSEventRelease,
-            copyDescription: nil
-        )
         let flags = FSEventStreamCreateFlags(
             kFSEventStreamCreateFlagFileEvents
                 | kFSEventStreamCreateFlagNoDefer
                 | kFSEventStreamCreateFlagUseCFTypes
         )
-        guard let created = FSEventStreamCreate(
-            kCFAllocatorDefault,
-            edgeFSEventCallback,
-            &context,
-            pathsToWatch as CFArray,
-            FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
-            latency,
-            flags
-        ) else {
+        let created: FSEventStreamRef? = withExtendedLifetime(box) {
+            var context = FSEventStreamContext(
+                version: 0,
+                info: Unmanaged.passUnretained(box).toOpaque(),
+                retain: edgeFSEventRetain,
+                release: edgeFSEventRelease,
+                copyDescription: nil
+            )
+            return FSEventStreamCreate(
+                kCFAllocatorDefault,
+                edgeFSEventCallback,
+                &context,
+                pathsToWatch as CFArray,
+                FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+                latency,
+                flags
+            )
+        }
+        guard let created else {
             return false
         }
 
@@ -206,6 +210,7 @@ public final class EdgeFileWatchCoordinator: ObservableObject {
         let rootsByCategory: [EdgeFileWatchCategory: [URL]] = [
             .extensions: [paths.extensionsDirectory.standardizedFileURL],
             .skins: [paths.skinsDirectory.standardizedFileURL],
+            .iconPacks: [paths.iconPacksDirectory.standardizedFileURL],
             .screenshots: uniqueScreenshots,
             .pinnedDock: [paths.baseURL.standardizedFileURL],
         ]

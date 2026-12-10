@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "suzume-starlight-door",
+  "name": "铃芽 · 星海之门",
+  "subtitle": "新海诚 · 晴空彗星 · 顶缘｜苍穹星海启白扉，极光漫水通彼岸",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#070E1D",
+    "surfaceHex": "#0F1D38",
+    "elevatedHex": "#182D54",
+    "accentHex": "#38BDF8",
+    "accentSecondaryHex": "#F59E0B",
+    "primaryTextHex": "#F0F9FF",
+    "secondaryTextHex": "#BAE6FD"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.88,
+    "blurRadius": 0.0,
+    "scrimHex": "#070E1D",
+    "scrimOpacity": 0.34,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

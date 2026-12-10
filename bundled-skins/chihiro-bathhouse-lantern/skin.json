@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "chihiro-bathhouse-lantern",
+  "name": "千寻 · 油屋红灯",
+  "subtitle": "宫崎骏 · 绘梦物语 · 右缘｜朱桥灯火映碧水，汤屋夜色暖如初",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#16090B",
+    "surfaceHex": "#281115",
+    "elevatedHex": "#3B1A20",
+    "accentHex": "#FB7185",
+    "accentSecondaryHex": "#F59E0B",
+    "primaryTextHex": "#FFF1F2",
+    "secondaryTextHex": "#FECDD3"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#16090B",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

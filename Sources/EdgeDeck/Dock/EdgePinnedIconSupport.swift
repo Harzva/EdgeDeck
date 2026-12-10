@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import EdgeDeckCore
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -181,19 +182,28 @@ internal struct EdgeLiveRunningDot: View {
 // MARK: - Lightweight Icon & Favicon Cache
 
 @MainActor
-internal final class EdgePinnedIconCache {
-    static let shared = EdgePinnedIconCache()
+public final class EdgePinnedIconCache {
+    public static let shared = EdgePinnedIconCache()
 
     /// 2x Retina target for 32–40pt icons (`80×80` RGBA = 25.6 KB instead of ~5.5 MB full `.icns` tree).
-    nonisolated static let targetPixelDimension: Int = 80
-    nonisolated static let fileIconCostLimitBytes: Int = 2 * 1024 * 1024
-    nonisolated static let faviconCostLimitBytes: Int = 768 * 1024
+    nonisolated public static let targetPixelDimension: Int = 80
+    nonisolated public static let fileIconCostLimitBytes: Int = 2 * 1024 * 1024
+    nonisolated public static let faviconCostLimitBytes: Int = 768 * 1024
+    nonisolated public static let logoPackIconCountLimit: Int = 96
+    nonisolated public static let logoPackIconCostLimitBytes: Int = 2_500_000
+    nonisolated public static let customIconCountLimit: Int = 48
+    nonisolated public static let customIconCostLimitBytes: Int = 1_500_000
+    nonisolated public static let maxCustomIconFileBytes: Int64 = 4_194_304
 
     private let fileIcons = NSCache<NSString, NSImage>()
     private let favicons = NSCache<NSString, NSImage>()
+    private let logoPackIcons = NSCache<NSString, NSImage>()
+    private let customIcons = NSCache<NSString, NSImage>()
+    private var missingLogoKeys: Set<String> = []
+    private var missingCustomKeys: Set<String> = []
     private let reclaimID = UUID()
 
-    init() {
+    public init(memoryRegistry: EdgeMemoryRegistry = .shared) {
         fileIcons.name = "io.edgedeck.dock.fileicons"
         fileIcons.countLimit = 72
         fileIcons.totalCostLimit = Self.fileIconCostLimitBytes
@@ -202,17 +212,33 @@ internal final class EdgePinnedIconCache {
         favicons.countLimit = 48
         favicons.totalCostLimit = Self.faviconCostLimitBytes
 
-        EdgeMemoryRegistry.shared.registerReclaimHandler(id: reclaimID) { [weak self] in
+        logoPackIcons.name = "io.edgedeck.dock.logopacks"
+        logoPackIcons.countLimit = Self.logoPackIconCountLimit
+        logoPackIcons.totalCostLimit = Self.logoPackIconCostLimitBytes
+
+        customIcons.name = "io.edgedeck.dock.customicons"
+        customIcons.countLimit = Self.customIconCountLimit
+        customIcons.totalCostLimit = Self.customIconCostLimitBytes
+
+        memoryRegistry.registerReclaimHandler(id: reclaimID) { [weak self] in
             self?.purge()
         }
     }
 
-    func purge() {
+    public func purge() {
         fileIcons.removeAllObjects()
         favicons.removeAllObjects()
+        purgeLogoPackIcons()
+        customIcons.removeAllObjects()
+        missingCustomKeys.removeAll(keepingCapacity: false)
     }
 
-    func fileIcon(forPath path: String) -> NSImage {
+    public func purgeLogoPackIcons() {
+        logoPackIcons.removeAllObjects()
+        missingLogoKeys.removeAll(keepingCapacity: false)
+    }
+
+    public func fileIcon(forPath path: String) -> NSImage {
         let key = path as NSString
         if let cached = fileIcons.object(forKey: key) {
             return cached
@@ -227,17 +253,144 @@ internal final class EdgePinnedIconCache {
         return downsampled
     }
 
-    func cachedFavicon(for urlString: String) -> NSImage? {
+    public func cachedFavicon(for urlString: String) -> NSImage? {
         favicons.object(forKey: urlString as NSString)
     }
 
-    func storeFavicon(_ image: NSImage, for urlString: String) {
+    public func storeFavicon(_ image: NSImage, for urlString: String) {
         let (downsampled, cost) = Self.downsampleToSingleBitmap(
             image,
             pixelDimension: 64,
             pointSize: 32
         )
         favicons.setObject(downsampled, forKey: urlString as NSString, cost: cost)
+    }
+
+    public func logoPackIcon(at url: URL) -> NSImage? {
+        let resolvedURL = url.standardizedFileURL
+        let key = Self.fileVersionCacheKey(for: resolvedURL)
+        let nsKey = key as NSString
+
+        if let cached = logoPackIcons.object(forKey: nsKey) {
+            return cached
+        }
+        if missingLogoKeys.contains(key) {
+            return nil
+        }
+
+        guard let loaded = Self.loadDownsampledIcon(
+            at: resolvedURL,
+            pixelDimension: Self.targetPixelDimension,
+            pointSize: 40
+        ) else {
+            if missingLogoKeys.count >= 256 {
+                missingLogoKeys.removeAll(keepingCapacity: false)
+            }
+            missingLogoKeys.insert(key)
+            return nil
+        }
+
+        logoPackIcons.setObject(loaded.image, forKey: nsKey, cost: loaded.cost)
+        return loaded.image
+    }
+
+    public func customIcon(at path: String) -> NSImage? {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let resolvedURL = URL(fileURLWithPath: trimmed).standardizedFileURL
+        let key = Self.fileVersionCacheKey(for: resolvedURL)
+        let nsKey = key as NSString
+
+        if let cached = customIcons.object(forKey: nsKey) {
+            return cached
+        }
+        if missingCustomKeys.contains(key) {
+            return nil
+        }
+
+        guard let loaded = Self.loadDownsampledIcon(
+            at: resolvedURL,
+            pixelDimension: Self.targetPixelDimension,
+            pointSize: 40
+        ) else {
+            if missingCustomKeys.count >= 256 {
+                missingCustomKeys.removeAll(keepingCapacity: false)
+            }
+            missingCustomKeys.insert(key)
+            return nil
+        }
+
+        customIcons.setObject(loaded.image, forKey: nsKey, cost: loaded.cost)
+        return loaded.image
+    }
+
+    internal static func fileVersionCacheKey(for url: URL) -> String {
+        let stdPath = url.standardizedFileURL.path
+        let attrs = try? FileManager.default.attributesOfItem(atPath: stdPath)
+        let mtime = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+        return "\(stdPath)|\(mtime)|\(size)"
+    }
+
+    private static func loadDownsampledIcon(
+        at url: URL,
+        pixelDimension: Int,
+        pointSize: CGFloat
+    ) -> (image: NSImage, cost: Int)? {
+        let fm = FileManager.default
+        guard fm.isReadableFile(atPath: url.path) else { return nil }
+        if let attrs = try? fm.attributesOfItem(atPath: url.path) {
+            if let type = attrs[.type] as? FileAttributeType, type == .typeDirectory {
+                return nil
+            }
+            if let fileSize = (attrs[.size] as? NSNumber)?.int64Value,
+               fileSize <= 0 || fileSize > Self.maxCustomIconFileBytes {
+                return nil
+            }
+        }
+
+        let ext = url.pathExtension.lowercased()
+        let preferNSImageFallback = (ext == "svg" || ext == "icns")
+
+        if !preferNSImageFallback {
+            let srcOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+            if let source = CGImageSourceCreateWithURL(url as CFURL, srcOpts as CFDictionary),
+               CGImageSourceGetCount(source) > 0 {
+                let thumbOpts: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceShouldCacheImmediately: true,
+                    kCGImageSourceShouldCache: false,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: max(32, pixelDimension),
+                ]
+                if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts as CFDictionary),
+                   cgImage.width > 0,
+                   cgImage.height > 0 {
+                    let cost = max(1, cgImage.bytesPerRow * cgImage.height)
+                    let scale = max(1.0, CGFloat(max(cgImage.width, cgImage.height)) / pointSize)
+                    let image = NSImage(
+                        cgImage: cgImage,
+                        size: NSSize(
+                            width: CGFloat(cgImage.width) / scale,
+                            height: CGFloat(cgImage.height) / scale
+                        )
+                    )
+                    return (image, cost)
+                }
+            }
+        }
+
+        guard let fallback = NSImage(contentsOf: url),
+              fallback.size.width > 0,
+              fallback.size.height > 0 else {
+            return nil
+        }
+        let (downsampled, cost) = downsampleToSingleBitmap(
+            fallback,
+            pixelDimension: pixelDimension,
+            pointSize: pointSize
+        )
+        return (downsampled, cost)
     }
 
     private static func downsampleToSingleBitmap(
@@ -263,12 +416,24 @@ internal final class EdgePinnedIconCache {
         }
         rep.size = NSSize(width: pointSize, height: pointSize)
 
+        let drawRect: NSRect = {
+            let srcW = source.size.width
+            let srcH = source.size.height
+            guard srcW > 0, srcH > 0, abs(srcW - srcH) > 0.5 else {
+                return NSRect(x: 0, y: 0, width: pointSize, height: pointSize)
+            }
+            let scale = min(pointSize / srcW, pointSize / srcH)
+            let w = srcW * scale
+            let h = srcH * scale
+            return NSRect(x: (pointSize - w) * 0.5, y: (pointSize - h) * 0.5, width: w, height: h)
+        }()
+
         NSGraphicsContext.saveGraphicsState()
         if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
             NSGraphicsContext.current = ctx
             ctx.imageInterpolation = .high
             source.draw(
-                in: NSRect(x: 0, y: 0, width: pointSize, height: pointSize),
+                in: drawRect,
                 from: .zero,
                 operation: .copy,
                 fraction: 1.0
@@ -283,12 +448,90 @@ internal final class EdgePinnedIconCache {
     }
 }
 
+// MARK: - Deterministic Icon Resolution Cascade
+
+public enum EdgePinnedIconResolution: Equatable {
+    case customIcon(path: String)
+    case logoPack(EdgeLogoMatchResult)
+    case nativeFileOrApp
+    case webFaviconOrMonogram
+    case fallbackTile
+
+    public static func supportsLogoPack(kind: EdgePinnedItemKind) -> Bool {
+        switch kind {
+        case .webURL, .localHTML, .cliAgent, .textSnippet:
+            return true
+        case .application, .fileLink, .folderLink:
+            return false
+        }
+    }
+
+    @MainActor
+    public static func resolve(
+        item: EdgePinnedItem,
+        logoPackStore: EdgeLogoPackStore = .shared,
+        iconCache: EdgePinnedIconCache = .shared
+    ) -> (resolution: EdgePinnedIconResolution, image: NSImage?) {
+        // 1. Explicit user custom icon wins across all item kinds (including .application / .fileLink).
+        if let customPath = item.customIconPath,
+           !customPath.isEmpty,
+           let customImage = iconCache.customIcon(at: customPath) {
+            return (.customIcon(path: customPath), customImage)
+        }
+
+        // 2. Enabled Logo Pack match (for webURL, localHTML, cliAgent, textSnippet).
+        if supportsLogoPack(kind: item.kind),
+           let match = logoPackStore.match(for: item),
+           let packImage = iconCache.logoPackIcon(at: match.iconURL) {
+            return (.logoPack(match), packImage)
+        }
+
+        // 3 & 4. Native file/app icon, web favicon/monogram, or styled fallback tile.
+        switch item.kind {
+        case .application, .fileLink, .folderLink:
+            return (.nativeFileOrApp, nil)
+        case .webURL:
+            return (.webFaviconOrMonogram, nil)
+        case .localHTML, .cliAgent, .textSnippet:
+            return (.fallbackTile, nil)
+        }
+    }
+
+    @MainActor
+    public static func shouldFetchNetworkFavicon(
+        for item: EdgePinnedItem,
+        logoPackStore: EdgeLogoPackStore = .shared,
+        iconCache: EdgePinnedIconCache = .shared
+    ) -> Bool {
+        guard item.kind == .webURL,
+              let raw = item.faviconURLString,
+              let url = URL(string: raw),
+              EdgePinInputResolver.isAllowedWebURL(url) else {
+            return false
+        }
+        let resolved = resolve(item: item, logoPackStore: logoPackStore, iconCache: iconCache).resolution
+        switch resolved {
+        case .customIcon, .logoPack:
+            return false
+        case .webFaviconOrMonogram, .nativeFileOrApp, .fallbackTile:
+            return true
+        }
+    }
+}
+
 // MARK: - Pinned Item Badge Icon
 
 internal struct EdgePinnedItemBadgeIcon: View {
+    private struct FaviconTaskKey: Equatable {
+        let urlString: String?
+        let customIconPath: String?
+        let logoRevision: Int
+    }
+
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.edgeAppearanceMode) private var appearanceMode
     @Environment(\.edgeActiveSkin) private var activeSkin
+    @ObservedObject private var logoPackStore: EdgeLogoPackStore
 
     let item: EdgePinnedItem
     let isAvailable: Bool
@@ -305,7 +548,8 @@ internal struct EdgePinnedItemBadgeIcon: View {
         isRunning: Bool = false,
         sessionBadge: EdgeExtensionAppBadge? = nil,
         serviceHealth: EdgeLocalServiceHealthStatus? = nil,
-        size: CGFloat
+        size: CGFloat,
+        logoPackStore: EdgeLogoPackStore = .shared
     ) {
         self.item = item
         self.isAvailable = isAvailable
@@ -313,10 +557,17 @@ internal struct EdgePinnedItemBadgeIcon: View {
         self.sessionBadge = sessionBadge
         self.serviceHealth = serviceHealth
         self.size = size
+        self._logoPackStore = ObservedObject(wrappedValue: logoPackStore)
     }
 
     var body: some View {
+        let _ = logoPackStore.revision
         let tokens = EdgeChromePalette.tokens(for: appearanceMode, activeSkin: activeSkin, colorScheme: colorScheme)
+        let resolved = EdgePinnedIconResolution.resolve(
+            item: item,
+            logoPackStore: logoPackStore,
+            iconCache: .shared
+        )
         let activeSessionsCount = sessionBadge?.activeSessions ?? 0
         let showsLiveDot = isAvailable && ((item.kind == .application && isRunning) || (item.kind == .cliAgent && activeSessionsCount > 0))
         let webHealthColor: Color? = {
@@ -333,7 +584,7 @@ internal struct EdgePinnedItemBadgeIcon: View {
             }
         }()
         ZStack(alignment: .bottomTrailing) {
-            mainGlyph(tokens: tokens)
+            mainGlyph(tokens: tokens, resolved: resolved)
                 .frame(width: size, height: size)
 
             if item.kind.usesManagedSymlink {
@@ -392,16 +643,127 @@ internal struct EdgePinnedItemBadgeIcon: View {
                     .accessibilityLabel("\(activeSessionsCount) 个活跃会话")
             }
         }
-        .task(id: item.faviconURLString) {
+        .task(
+            id: FaviconTaskKey(
+                urlString: item.faviconURLString,
+                customIconPath: item.customIconPath,
+                logoRevision: logoPackStore.revision
+            )
+        ) {
             await fetchFaviconIfNeeded()
         }
     }
 
     @ViewBuilder
-    private func mainGlyph(tokens: EdgeSkinTokens) -> some View {
+    private func mainGlyph(
+        tokens: EdgeSkinTokens,
+        resolved: (resolution: EdgePinnedIconResolution, image: NSImage?)
+    ) -> some View {
         let isDark = tokens.isDark
         let errorColor = EdgeChromePalette.toneColor("error", for: tokens)
 
+        switch resolved.resolution {
+        case .customIcon:
+            if let customImage = resolved.image {
+                customBadgeTile(image: customImage, tokens: tokens)
+            } else {
+                defaultGlyphForItem(tokens: tokens, isDark: isDark, errorColor: errorColor)
+            }
+
+        case let .logoPack(match):
+            if let packImage = resolved.image {
+                logoPackBadgeTile(
+                    image: packImage,
+                    badgeStyle: match.entry.badgeStyle,
+                    tokens: tokens
+                )
+            } else {
+                defaultGlyphForItem(tokens: tokens, isDark: isDark, errorColor: errorColor)
+            }
+
+        case .nativeFileOrApp, .webFaviconOrMonogram, .fallbackTile:
+            defaultGlyphForItem(tokens: tokens, isDark: isDark, errorColor: errorColor)
+        }
+    }
+
+    @ViewBuilder
+    private func customBadgeTile(image: NSImage, tokens: EdgeSkinTokens) -> some View {
+        let radius = size * 0.25
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        ZStack {
+            shape.fill(tokens.isDark ? Color.white.opacity(0.08) : Color.white.opacity(0.92))
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .padding(size * 0.06)
+        }
+        .clipShape(shape)
+        .overlay {
+            shape
+                .strokeBorder(
+                    tokens.isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.08),
+                    lineWidth: 0.75
+                )
+                .allowsHitTesting(false)
+        }
+    }
+
+    @ViewBuilder
+    private func logoPackBadgeTile(
+        image: NSImage,
+        badgeStyle: EdgeLogoBadgeStyle?,
+        tokens: EdgeSkinTokens
+    ) -> some View {
+        let isFullBleed = badgeStyle?.cornerStyle == "fullBleed"
+        let radius = size * (isFullBleed ? 0.24 : 0.26)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let paddingRatio: CGFloat = isFullBleed
+            ? 0.0
+            : CGFloat(badgeStyle?.paddingRatio ?? EdgeLogoBadgeStyle.defaultPaddingRatio)
+        let explicitBackground: Color? = badgeStyle?.backgroundHex
+            .flatMap { EdgeSkinSanitizer.parseHex($0) }
+            .map { EdgeChromePalette.color(rgb: $0) }
+        let borderColor = tokens.isDark
+            ? Color.white.opacity(isFullBleed ? 0.12 : 0.15)
+            : Color.black.opacity(isFullBleed ? 0.07 : 0.09)
+
+        ZStack {
+            if !isFullBleed {
+                shape.fill(
+                    explicitBackground
+                        ?? (tokens.isDark ? Color.white.opacity(0.11) : Color.white.opacity(0.92))
+                )
+            }
+
+            if isFullBleed {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: size, height: size)
+            } else {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .padding(size * paddingRatio)
+            }
+        }
+        .clipShape(shape)
+        .overlay {
+            shape
+                .strokeBorder(borderColor, lineWidth: 0.75)
+                .allowsHitTesting(false)
+        }
+    }
+
+    @ViewBuilder
+    private func defaultGlyphForItem(
+        tokens: EdgeSkinTokens,
+        isDark: Bool,
+        errorColor: Color
+    ) -> some View {
         switch item.kind {
         case .application, .fileLink, .folderLink:
             if isAvailable {
@@ -506,10 +868,13 @@ internal struct EdgePinnedItemBadgeIcon: View {
     }
 
     private func fetchFaviconIfNeeded() async {
-        guard item.kind == .webURL,
+        guard EdgePinnedIconResolution.shouldFetchNetworkFavicon(
+            for: item,
+            logoPackStore: logoPackStore,
+            iconCache: .shared
+        ),
               let raw = item.faviconURLString,
-              let url = URL(string: raw),
-              EdgePinInputResolver.isAllowedWebURL(url) else {
+              let url = URL(string: raw) else {
             return
         }
         if let cached = EdgePinnedIconCache.shared.cachedFavicon(for: raw) {

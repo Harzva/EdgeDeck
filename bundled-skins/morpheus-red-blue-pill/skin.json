@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "morpheus-red-blue-pill",
+  "name": "墨菲斯 · 红蓝药丸全息",
+  "subtitle": "矩阵觉醒三部曲 · 顶缘｜红蓝抉择映墨镜，全息绿码醒真界",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#080D14",
+    "surfaceHex": "#111B29",
+    "elevatedHex": "#1A293D",
+    "accentHex": "#EF4444",
+    "accentSecondaryHex": "#3B82F6",
+    "primaryTextHex": "#F8FAFC",
+    "secondaryTextHex": "#93C5FD"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#080D14",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

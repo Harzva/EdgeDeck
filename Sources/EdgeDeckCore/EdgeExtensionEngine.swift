@@ -133,6 +133,7 @@ public struct EdgeExtensionManifest: Codable, Equatable, Sendable {
     public let name: String
     public let version: String
     public let subtitle: String?
+    public let categoryRaw: String?
     public let icon: String
     public let logo: String?
     public let order: Int
@@ -149,6 +150,7 @@ public struct EdgeExtensionManifest: Codable, Equatable, Sendable {
         name: String,
         version: String = "1.0.0",
         subtitle: String? = nil,
+        categoryRaw: String? = nil,
         icon: String = "puzzlepiece.extension",
         logo: String? = nil,
         order: Int = 100,
@@ -166,6 +168,9 @@ public struct EdgeExtensionManifest: Codable, Equatable, Sendable {
         self.name = name
         self.version = version
         self.subtitle = subtitle
+        self.categoryRaw = categoryRaw?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true
+            ? nil
+            : categoryRaw?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.icon = icon
         self.logo = Self.sanitizedRelativeLogoPath(logo)
         self.order = order
@@ -187,6 +192,7 @@ public struct EdgeExtensionManifest: Codable, Equatable, Sendable {
         case version
         case subtitle
         case description
+        case category
         case icon
         case logo
         case logoPath = "logo_path"
@@ -226,6 +232,9 @@ public struct EdgeExtensionManifest: Codable, Equatable, Sendable {
         version = try values.decodeIfPresent(String.self, forKey: .version) ?? "1.0.0"
         subtitle = try values.decodeIfPresent(String.self, forKey: .subtitle)
             ?? values.decodeIfPresent(String.self, forKey: .description)
+        let decodedCategory = try? values.decodeIfPresent(String.self, forKey: .category)
+        let trimmedCategory = decodedCategory?.trimmingCharacters(in: .whitespacesAndNewlines)
+        categoryRaw = (trimmedCategory?.isEmpty == false) ? trimmedCategory : nil
         icon = try values.decodeIfPresent(String.self, forKey: .icon) ?? "puzzlepiece.extension"
         let rawLogo = try values.decodeIfPresent(String.self, forKey: .logo)
             ?? values.decodeIfPresent(String.self, forKey: .logoPath)
@@ -277,6 +286,7 @@ public struct EdgeExtensionManifest: Codable, Equatable, Sendable {
         try values.encode(name, forKey: .name)
         try values.encode(version, forKey: .version)
         try values.encodeIfPresent(subtitle, forKey: .subtitle)
+        try values.encodeIfPresent(categoryRaw, forKey: .category)
         if icon != "puzzlepiece.extension" { try values.encode(icon, forKey: .icon) }
         try values.encodeIfPresent(logo, forKey: .logo)
         if order != 100 { try values.encode(order, forKey: .order) }

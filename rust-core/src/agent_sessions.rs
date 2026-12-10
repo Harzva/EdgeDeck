@@ -642,6 +642,22 @@ where
     }
 }
 
+fn is_codex_internal_daemon(proc_entry: &ProcessEntry) -> bool {
+    if comm_basename_lower(&proc_entry.comm) == "codex-code-mode-host" {
+        return true;
+    }
+    let low = format!("{} {}", proc_entry.comm, proc_entry.args).to_lowercase();
+    if low.contains("codex-code-mode-host") {
+        return true;
+    }
+    proc_entry.args.split_whitespace().any(|tok| {
+        matches!(
+            tok.to_lowercase().as_str(),
+            "app-server" | "exec-server" | "mcp-server"
+        )
+    })
+}
+
 fn probe_codex(processes: &[ProcessEntry], home: &Path, cutoff_ts: f64) -> AgentProbe {
     let mut cli_count = 0usize;
     let mut app_running = false;
@@ -651,10 +667,19 @@ fn probe_codex(processes: &[ProcessEntry], home: &Path, cutoff_ts: f64) -> Agent
         if !low.contains("codex") {
             continue;
         }
-        if low.contains("/applications/codex.app/") {
+        if low.contains("/applications/codex.app/") || low.contains("/applications/chatgpt.app/") {
             app_running = true;
-        } else if (comm_basename_lower(&p.comm) == "codex" || low.contains("codex-cli"))
+            continue;
+        }
+        if low.contains(".app/contents/") {
+            if low.contains("codex.app/contents/") || low.contains("chatgpt.app/contents/") {
+                app_running = true;
+            }
+            continue;
+        }
+        if (comm_basename_lower(&p.comm) == "codex" || low.contains("codex-cli"))
             && !is_helper_process(p)
+            && !is_codex_internal_daemon(p)
         {
             cli_count += 1;
         }

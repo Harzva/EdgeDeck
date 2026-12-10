@@ -125,6 +125,20 @@ public enum EdgeScreenshotShelfEntry: Identifiable, Equatable, Sendable {
             return items
         }
     }
+
+    public var isPinned: Bool {
+        switch self {
+        case let .single(item):
+            return item.isPinned
+        case let .stack(_, _, items):
+            return !items.isEmpty && items.allSatisfy(\.isPinned)
+        }
+    }
+}
+
+private struct EdgeScreenshotShelfMetadata: Codable, Equatable {
+    var pinnedOriginByPinnedPath: [String: String] = [:]
+    var customOrderIDs: [String] = []
 }
 
 /// Manages left-edge screenshot staging, pinning, privacy-guarded manual clipboard capture,
@@ -150,6 +164,7 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
     public let systemScreencaptureDefaults: UserDefaults?
 
     @Published public private(set) var items: [EdgeScreenshotItem] = []
+    @Published public private(set) var customOrderIDs: [String] = []
     @Published public private(set) var authorizedFolderURL: URL?
     @Published public private(set) var customImportedFolderURL: URL?
     @Published public private(set) var lastStatusMessage: String?
@@ -162,10 +177,18 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
     private var activeSecurityScopedURL: URL?
     private var activeImportedSecurityScopedURL: URL?
     private var coalesceRefreshTask: Task<Void, Never>?
+    private var followUpRefreshTask: Task<Void, Never>?
     private var idlePurgeTask: Task<Void, Never>?
     private var hasCompletedInitialScan = false
     private var knownItemPaths: Set<String> = []
     private var selfStagedPaths: Set<String> = []
+    private var pinnedOriginByPinnedPath: [String: String] = [:]
+
+    private var metadataFileURL: URL {
+        paths.screenshotsPinnedDirectory
+            .deletingLastPathComponent()
+            .appendingPathComponent(".shelf-metadata.json", isDirectory: false)
+    }
 
     public var thumbnailCacheTotalCostLimit: Int {
         thumbnailCache.totalCostLimit
@@ -192,6 +215,7 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
 
         restoreAuthorizedFolderFromPreferences()
         restoreCustomImportedFolderFromPreferences()
+        loadShelfMetadata()
     }
 
     public var systemScreencaptureDirectory: URL {
@@ -225,8 +249,11 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
     }
 
     /// Groups items sharing a non-nil `batchID` with 2+ items into layered stacks,
-    /// preserving singletons sorted by recency.
-    nonisolated public static func groupIntoShelfEntries(_ sourceItems: [EdgeScreenshotItem]) -> [EdgeScreenshotShelfEntry] {
+    /// preserving pinned-first + user custom order + recency fallback.
+    nonisolated public static func groupIntoShelfEntries(
+        _ sourceItems: [EdgeScreenshotItem],
+        customOrderIDs: [String] = []
+    ) -> [EdgeScreenshotShelfEntry] {
         var groupedByBatch: [String: [EdgeScreenshotItem]] = [:]
         var singles: [EdgeScreenshotItem] = []
 
@@ -257,13 +284,55 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
             }
         }
 
-        entries.sort { lhs, rhs in
-            if lhs.latestModifiedAt != rhs.latestModifiedAt {
-                return lhs.latestModifiedAt > rhs.latestModifiedAt
-            }
-            return lhs.id < rhs.id
+        return sortByPinnedAndCustomOrder(
+            entries,
+            customOrderIDs: customOrderIDs,
+            id: \.id,
+            isPinned: \.isPinned,
+            modifiedAt: \.latestModifiedAt,
+            tieBreaker: \.id
+        )
+    }
+
+    nonisolated private static func sortByPinnedAndCustomOrder<T>(
+        _ elements: [T],
+        customOrderIDs: [String],
+        id: (T) -> String,
+        isPinned: (T) -> Bool,
+        modifiedAt: (T) -> Date,
+        tieBreaker: (T) -> String
+    ) -> [T] {
+        var rankByID: [String: Int] = [:]
+        rankByID.reserveCapacity(customOrderIDs.count)
+        for (idx, itemID) in customOrderIDs.enumerated() where rankByID[itemID] == nil {
+            rankByID[itemID] = idx
         }
-        return entries
+
+        func sortZone(_ zone: [T]) -> [T] {
+            var unranked: [T] = []
+            var ranked: [(element: T, rank: Int)] = []
+            for element in zone {
+                if let rank = rankByID[id(element)] {
+                    ranked.append((element, rank))
+                } else {
+                    unranked.append(element)
+                }
+            }
+            unranked.sort { lhs, rhs in
+                let lhsDate = modifiedAt(lhs)
+                let rhsDate = modifiedAt(rhs)
+                if lhsDate != rhsDate {
+                    return lhsDate > rhsDate
+                }
+                return tieBreaker(lhs) < tieBreaker(rhs)
+            }
+            ranked.sort { $0.rank < $1.rank }
+            return unranked + ranked.map(\.element)
+        }
+
+        let pinned = elements.filter(isPinned)
+        let unpinned = elements.filter { !isPinned($0) }
+        return sortZone(pinned) + sortZone(unpinned)
     }
 
     /// Active directories safe to scan right now (strictly excluding unauthorized TCC folders).
@@ -291,40 +360,76 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
     }
 
     /// Coalesces rapid filesystem events over 150ms before rescanning.
+    /// Schedules one short follow-up rescan if no new screenshot was ready yet (e.g. atomic screencapture write).
     public func scheduleRefresh() {
         coalesceRefreshTask?.cancel()
+        followUpRefreshTask?.cancel()
+        followUpRefreshTask = nil
         coalesceRefreshTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: Self.refreshCoalesceNanoseconds)
             guard !Task.isCancelled, let self else { return }
-            self.refreshNow()
+            let detected = self.refreshNowReturningNewlyDetected()
+            if detected.isEmpty {
+                self.followUpRefreshTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 450_000_000)
+                    guard !Task.isCancelled, let self else { return }
+                    _ = self.refreshNowReturningNewlyDetected()
+                }
+            }
         }
     }
 
     /// Synchronously scans active non-TCC and explicitly authorized screenshot sources.
     public func refreshNow() {
+        followUpRefreshTask?.cancel()
+        followUpRefreshTask = nil
+        _ = refreshNowReturningNewlyDetected()
+    }
+
+    @discardableResult
+    private func refreshNowReturningNewlyDetected() -> [EdgeScreenshotItem] {
         coalesceRefreshTask?.cancel()
         coalesceRefreshTask = nil
 
         let sources = activeSourceDirectories()
-        var discovered: [EdgeScreenshotItem] = []
+        var rawDiscovered: [EdgeScreenshotItem] = []
         var seenPaths: Set<String> = []
 
         for (source, directory) in sources {
             let entries = Self.scanDirectory(directory, source: source)
             for entry in entries where seenPaths.insert(entry.url.path).inserted {
-                discovered.append(entry)
+                rawDiscovered.append(entry)
             }
         }
 
-        discovered.sort { lhs, rhs in
-            if lhs.isPinned != rhs.isPinned {
-                return lhs.isPinned && !rhs.isPinned
-            }
-            if lhs.modifiedAt != rhs.modifiedAt {
-                return lhs.modifiedAt > rhs.modifiedAt
-            }
-            return lhs.filename < rhs.filename
+        let livePinnedIDs = Set(rawDiscovered.filter(\.isPinned).map(\.id))
+        let prunedOrigins = pinnedOriginByPinnedPath.filter { livePinnedIDs.contains($0.key) }
+        if prunedOrigins != pinnedOriginByPinnedPath {
+            pinnedOriginByPinnedPath = prunedOrigins
+            saveShelfMetadata()
         }
+
+        let suppressedOriginPaths = Set(pinnedOriginByPinnedPath.values)
+        var pinnedFingerprints: Set<String> = []
+        for entry in rawDiscovered where entry.isPinned {
+            pinnedFingerprints.insert(Self.dedupFingerprint(for: entry))
+        }
+
+        let deduplicated = rawDiscovered.filter { entry in
+            if entry.isPinned { return true }
+            if suppressedOriginPaths.contains(entry.id) { return false }
+            if pinnedFingerprints.contains(Self.dedupFingerprint(for: entry)) { return false }
+            return true
+        }
+
+        let discovered = Self.sortByPinnedAndCustomOrder(
+            deduplicated,
+            customOrderIDs: customOrderIDs,
+            id: \.id,
+            isPinned: \.isPinned,
+            modifiedAt: \.modifiedAt,
+            tieBreaker: \.filename
+        )
 
         let now = Date()
         let currentPaths = Set(discovered.map { $0.url.path })
@@ -347,8 +452,11 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         items = discovered
 
         if !newlyDetected.isEmpty {
+            followUpRefreshTask?.cancel()
+            followUpRefreshTask = nil
             onNewScreenshotsDetected?(newlyDetected)
         }
+        return newlyDetected
     }
 
     /// Stores an explicitly user-authorized folder (typically obtained via `NSOpenPanel`).
@@ -557,10 +665,139 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
             throw EdgeScreenshotError.invalidOrIncompleteImage(destination.path)
         }
         selfStagedPaths.insert(pinnedItem.url.path)
+        pinnedOriginByPinnedPath[pinnedItem.id] = item.id
+        replaceCustomOrderID(from: item.id, to: pinnedItem.id, insertAtTopIfMissing: true)
+        saveShelfMetadata()
         lastErrorMessage = nil
-        lastStatusMessage = "已固定截图：\(pinnedItem.filename)"
+        lastStatusMessage = "已收藏置顶：\(pinnedItem.filename)"
         refreshNow()
         return pinnedItem
+    }
+
+    /// Unpins a pinned screenshot: removes the `Screenshots/Pinned/` duplicate if the original file still exists
+    /// in an active non-pinned folder, or moves it safely back into `Screenshots/Staging/` so no image is lost.
+    @discardableResult
+    public func unpinScreenshot(_ item: EdgeScreenshotItem) throws -> EdgeScreenshotItem? {
+        guard item.isPinned else {
+            return item
+        }
+        let manager = FileManager.default
+        let cacheKey = Self.thumbnailCacheKey(for: item.url, maxPixelSize: Self.defaultThumbnailMaxPixelSize)
+        thumbnailCache.removeObject(forKey: cacheKey)
+
+        let existingOriginURL = resolveExistingOriginURL(forPinned: item)
+        let restoredID: String
+
+        if let originURL = existingOriginURL {
+            if manager.fileExists(atPath: item.url.path) {
+                try? manager.removeItem(at: item.url)
+            }
+            restoredID = originURL.standardizedFileURL.path
+        } else if manager.fileExists(atPath: item.url.path) {
+            try paths.ensureCoreDirectories()
+            let destination = uniqueDestinationURL(
+                forFilename: item.filename,
+                in: paths.screenshotsStagingDirectory
+            )
+            do {
+                try manager.moveItem(at: item.url, to: destination)
+            } catch {
+                throw EdgeScreenshotError.io("Unable to unpin screenshot: \(error.localizedDescription)")
+            }
+            let standardizedDest = destination.standardizedFileURL.path
+            selfStagedPaths.insert(standardizedDest)
+            restoredID = standardizedDest
+        } else {
+            pinnedOriginByPinnedPath.removeValue(forKey: item.id)
+            removeCustomOrderID(item.id)
+            saveShelfMetadata()
+            refreshNow()
+            return nil
+        }
+
+        pinnedOriginByPinnedPath.removeValue(forKey: item.id)
+        replaceCustomOrderID(from: item.id, to: restoredID, insertAtTopIfMissing: true)
+        saveShelfMetadata()
+        lastErrorMessage = nil
+        lastStatusMessage = "已取消置顶：\(item.filename)"
+        refreshNow()
+        return items.first(where: { $0.id == restoredID })
+    }
+
+    /// Moves/swaps `sourceID` to `targetID`'s slot, persisting custom order and automatically pinning/unpinning
+    /// if the drag crosses between the pinned and unpinned zones.
+    @discardableResult
+    public func moveItem(
+        sourceID: String,
+        toTargetID targetID: String
+    ) throws -> (movedItem: EdgeScreenshotItem, pinStateChanged: Bool)? {
+        guard sourceID != targetID,
+              let initialSource = items.first(where: { $0.id == sourceID }),
+              let targetItem = items.first(where: { $0.id == targetID }) else {
+            return nil
+        }
+
+        let effectiveSource: EdgeScreenshotItem
+        let pinStateChanged: Bool
+        if initialSource.isPinned != targetItem.isPinned {
+            if targetItem.isPinned {
+                effectiveSource = try pinScreenshot(initialSource)
+            } else {
+                guard let unpinned = try unpinScreenshot(initialSource) else { return nil }
+                effectiveSource = unpinned
+            }
+            pinStateChanged = true
+        } else {
+            effectiveSource = initialSource
+            pinStateChanged = false
+        }
+
+        let targetPinned = targetItem.isPinned
+        var zoneIDs = items.filter { $0.isPinned == targetPinned }.map(\.id)
+        let otherZoneIDs = items.filter { $0.isPinned != targetPinned }.map(\.id)
+
+        guard let oldSourceIdx = zoneIDs.firstIndex(of: effectiveSource.id),
+              let oldTargetIdx = zoneIDs.firstIndex(of: targetID),
+              oldSourceIdx != oldTargetIdx else {
+            return (effectiveSource, pinStateChanged)
+        }
+
+        zoneIDs.remove(at: oldSourceIdx)
+        let insertionIdx = min(max(0, oldTargetIdx), zoneIDs.count)
+        zoneIDs.insert(effectiveSource.id, at: insertionIdx)
+
+        customOrderIDs = targetPinned ? (zoneIDs + otherZoneIDs) : (otherZoneIDs + zoneIDs)
+        saveShelfMetadata()
+
+        items = Self.sortByPinnedAndCustomOrder(
+            items,
+            customOrderIDs: customOrderIDs,
+            id: \.id,
+            isPinned: \.isPinned,
+            modifiedAt: \.modifiedAt,
+            tieBreaker: \.filename
+        )
+        let updatedItem = items.first(where: { $0.id == effectiveSource.id }) ?? effectiveSource
+        return (updatedItem, pinStateChanged)
+    }
+
+    /// Moves an item by `delta` (`-1` up/prev, `+1` down/next) within its current zone (`pinned` or `unpinned`).
+    @discardableResult
+    public func moveItemByOffset(id: String, delta: Int) -> Bool {
+        guard delta != 0,
+              let target = items.first(where: { $0.id == id }) else {
+            return false
+        }
+        let zoneItems = items.filter { $0.isPinned == target.isPinned }
+        guard let currentIndex = zoneItems.firstIndex(where: { $0.id == id }) else {
+            return false
+        }
+        let destinationIndex = currentIndex + delta
+        guard zoneItems.indices.contains(destinationIndex) else {
+            return false
+        }
+        let neighborID = zoneItems[destinationIndex].id
+        return (try? moveItem(sourceID: id, toTargetID: neighborID)) != nil
     }
 
     public func deleteScreenshot(_ item: EdgeScreenshotItem) throws {
@@ -605,6 +842,9 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         } catch {
             throw EdgeScreenshotError.io("Unable to remove screenshot: \(error.localizedDescription)")
         }
+        pinnedOriginByPinnedPath.removeValue(forKey: item.id)
+        removeCustomOrderID(item.id)
+        saveShelfMetadata()
         lastErrorMessage = nil
         lastStatusMessage = "已移除：\(item.filename)"
         refreshNow()
@@ -1004,6 +1244,64 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
             }
         }
         return result
+    }
+
+    nonisolated private static func dedupFingerprint(for item: EdgeScreenshotItem) -> String {
+        "\(item.filename)|\(item.fileSizeBytes)|\(item.pixelWidth)x\(item.pixelHeight)"
+    }
+
+    private func resolveExistingOriginURL(forPinned item: EdgeScreenshotItem) -> URL? {
+        let manager = FileManager.default
+        if let recordedOrigin = pinnedOriginByPinnedPath[item.id],
+           recordedOrigin != item.id,
+           manager.fileExists(atPath: recordedOrigin) {
+            return URL(fileURLWithPath: recordedOrigin)
+        }
+        let targetFingerprint = Self.dedupFingerprint(for: item)
+        for (source, directory) in activeSourceDirectories() where source != .pinned {
+            let candidates = Self.scanDirectory(directory, source: source)
+            if let match = candidates.first(where: { Self.dedupFingerprint(for: $0) == targetFingerprint }) {
+                return match.url
+            }
+        }
+        return nil
+    }
+
+    private func replaceCustomOrderID(from oldID: String, to newID: String, insertAtTopIfMissing: Bool) {
+        var next = customOrderIDs
+        if let idx = next.firstIndex(of: oldID) {
+            next[idx] = newID
+        } else if insertAtTopIfMissing, !next.contains(newID) {
+            next.insert(newID, at: 0)
+        }
+        var seen: Set<String> = []
+        customOrderIDs = next.filter { seen.insert($0).inserted }
+    }
+
+    private func removeCustomOrderID(_ id: String) {
+        customOrderIDs.removeAll { $0 == id }
+    }
+
+    private func loadShelfMetadata() {
+        let url = metadataFileURL
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode(EdgeScreenshotShelfMetadata.self, from: data) else {
+            return
+        }
+        pinnedOriginByPinnedPath = decoded.pinnedOriginByPinnedPath
+        customOrderIDs = decoded.customOrderIDs
+    }
+
+    private func saveShelfMetadata() {
+        let payload = EdgeScreenshotShelfMetadata(
+            pinnedOriginByPinnedPath: pinnedOriginByPinnedPath,
+            customOrderIDs: customOrderIDs
+        )
+        let url = metadataFileURL
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let encoded = try? JSONEncoder().encode(payload) {
+            try? encoded.write(to: url, options: .atomic)
+        }
     }
 
     private func restoreAuthorizedFolderFromPreferences() {

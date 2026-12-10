@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "tianlight-sky",
+  "name": "新海诚 · 晴空铁道",
+  "subtitle": "澄澈夏日积云与海上列车，通透明快浅色",
+  "author": "EdgeDeck",
+  "isDark": false,
+  "palette": {
+    "baseHex": "#DDF0FF",
+    "surfaceHex": "#F4F9FF",
+    "elevatedHex": "#FFFFFF",
+    "accentHex": "#1D6CE0",
+    "accentSecondaryHex": "#F59E0B",
+    "primaryTextHex": "#0F1E36",
+    "secondaryTextHex": "#3C5578"
+  },
+  "material": {
+    "style": "sidebar",
+    "baseTintOpacity": 0.84,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.0,
+    "bulgeSpread": 1.0,
+    "glowOpacity": 0.36
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.82,
+    "blurRadius": 0.0,
+    "scrimHex": "#EBF6FF",
+    "scrimOpacity": 0.32,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "howl-starlight-meadow",
+  "name": "哈尔 · 星河花原",
+  "subtitle": "宫崎骏 · 绘梦物语 · 顶缘｜流金星雨落花海，移动秘境映深空",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#0A1020",
+    "surfaceHex": "#131D36",
+    "elevatedHex": "#1D2C50",
+    "accentHex": "#60A5FA",
+    "accentSecondaryHex": "#FDE047",
+    "primaryTextHex": "#F0F9FF",
+    "secondaryTextHex": "#BFDBFE"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#0A1020",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

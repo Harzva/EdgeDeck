@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "saiyan-golden-aura",
+  "name": "炽金气焰 · 超级赛亚",
+  "subtitle": "熔金战气冲云霄，蓝白电弧裂苍穹",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#131009",
+    "surfaceHex": "#221C10",
+    "elevatedHex": "#322916",
+    "accentHex": "#FACC15",
+    "accentSecondaryHex": "#38BDF8",
+    "primaryTextHex": "#FEFCE8",
+    "secondaryTextHex": "#CFC29E"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#131009",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

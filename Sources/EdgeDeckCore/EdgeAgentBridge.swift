@@ -86,6 +86,7 @@ public struct EdgeCLIResult: Equatable, Sendable {
 public enum EdgeAgentBridge {
     public static let extensionSchemaFilename = "extension-manifest.v2.schema.json"
     public static let skinSchemaFilename = "skin.v1.schema.json"
+    public static let iconPackSchemaFilename = "icon-pack.v1.schema.json"
     public static let registrySchemaFilename = "edgedeck-registry.v1.schema.json"
     public static let agentGuideFilename = "AGENT-GUIDE.md"
 
@@ -108,7 +109,21 @@ public enum EdgeAgentBridge {
             try Data(content.utf8).write(to: destination, options: .atomic)
             written.append(destination)
         }
+        // Also keep the declarative icon-pack schema synchronized on disk without changing
+        // the legacy 4-item return contract asserted by v3 schema tests.
+        _ = try syncIconPackSchema(to: dir)
         return written
+    }
+
+    @discardableResult
+    public static func syncIconPackSchema(
+        to schemasDirectory: URL = EdgeAppPaths.shared.schemasDirectory
+    ) throws -> URL {
+        let dir = schemasDirectory.standardizedFileURL
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let destination = dir.appendingPathComponent(iconPackSchemaFilename, isDirectory: false)
+        try Data(iconPackV1SchemaJSON.utf8).write(to: destination, options: .atomic)
+        return destination
     }
 
     public static let extensionManifestV2SchemaJSON: String = """
@@ -216,7 +231,8 @@ public enum EdgeAgentBridge {
             "style": { "enum": ["hudWindow", "sidebar", "popover", "underWindowBackground", "headerView"] },
             "baseTintOpacity": { "type": "number", "minimum": 0.35, "maximum": 0.98 },
             "rimOpacity": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-            "hairlineOpacity": { "type": "number", "minimum": 0.0, "maximum": 0.8 }
+            "hairlineOpacity": { "type": "number", "minimum": 0.0, "maximum": 0.8 },
+            "surfaceStyle": { "enum": ["cards", "hairline"] }
           }
         },
         "liquid": {
@@ -225,6 +241,72 @@ public enum EdgeAgentBridge {
             "bulgeIntensity": { "type": "number", "minimum": 0.0, "maximum": 1.5 },
             "bulgeSpread": { "type": "number", "minimum": 0.5, "maximum": 1.5 },
             "glowOpacity": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+          }
+        },
+        "background": {
+          "type": "object",
+          "required": ["imagePath"],
+          "properties": {
+            "imagePath": { "type": "string", "minLength": 1, "maxLength": 240 },
+            "opacity": { "type": "number", "minimum": 0.05, "maximum": 0.85 },
+            "blurRadius": { "type": "number", "minimum": 0.0, "maximum": 24.0 },
+            "scrimHex": { "type": "string", "pattern": "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3})$" },
+            "scrimOpacity": { "type": "number", "minimum": 0.15, "maximum": 0.92 },
+            "contentMode": { "enum": ["fill", "fit", "top", "bottom"] },
+            "alignment": { "enum": ["center", "top", "bottom", "leading", "trailing", "topLeading", "topTrailing", "bottomLeading", "bottomTrailing"] }
+          }
+        }
+      }
+    }
+    """
+
+    public static let iconPackV1SchemaJSON: String = """
+    {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://edgedeck.local/schemas/icon-pack.v1.schema.json",
+      "title": "EdgeDeck Declarative Logo Pack v1",
+      "type": "object",
+      "required": ["schemaVersion", "id", "name", "entries"],
+      "properties": {
+        "schemaVersion": { "type": "integer", "const": 1 },
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "subtitle": { "type": "string", "maxLength": 160 },
+        "version": { "type": "string", "maxLength": 32 },
+        "author": { "type": "string", "maxLength": 64 },
+        "category": { "type": "string", "maxLength": 40 },
+        "enabledByDefault": { "type": "boolean", "default": true },
+        "entries": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "required": ["id", "name", "iconFile", "match"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$" },
+              "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "iconFile": { "type": "string", "minLength": 1, "maxLength": 240 },
+              "badgeStyle": {
+                "type": "object",
+                "properties": {
+                  "backgroundHex": { "type": "string", "pattern": "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3})$" },
+                  "paddingRatio": { "type": "number", "minimum": 0.0, "maximum": 0.35 },
+                  "cornerStyle": { "enum": ["rounded", "fullBleed"] }
+                }
+              },
+              "match": {
+                "type": "object",
+                "properties": {
+                  "hostPorts": { "type": "array", "items": { "type": "string" } },
+                  "domains": { "type": "array", "items": { "type": "string" } },
+                  "urlPatterns": { "type": "array", "items": { "type": "string" } },
+                  "ports": { "type": "array", "items": { "type": "integer", "minimum": 1, "maximum": 65535 } },
+                  "pathKeywords": { "type": "array", "items": { "type": "string" } },
+                  "titleKeywords": { "type": "array", "items": { "type": "string" } },
+                  "priorityBoost": { "type": "integer", "minimum": -50, "maximum": 50 }
+                }
+              }
+            }
           }
         }
       }
@@ -305,8 +387,9 @@ public enum EdgeAgentBridge {
     ## Directory Layout (`~/Library/Application Support/EdgeDeck/`)
     - `Extensions/<id>/`: Immutable extension code (`manifest.json`, executable scripts, HTML workbench). Any byte change resets SHA-256 trust to `pendingReTrust`.
     - `ExtensionConfigs/<id>.json`: Mutable user tweaks validated against `configSchema`. Never write config files inside `Extensions/<id>/`.
-    - `Skins/<id>/skin.json`: Pure JSON declarative skin (`<= 64 KB`, zero scripts). Hot-reloads immediately without SHA-256 prompts.
-    - `Schemas/`: Local source of truth (`extension-manifest.v2.schema.json`, `skin.v1.schema.json`, `AGENT-GUIDE.md`).
+    - `Skins/<id>/skin.json`: Pure-data declarative skin (`<= 64 KB`, optional local background image `<= 4 MB`, zero scripts). Hot-reloads immediately without SHA-256 prompts.
+    - `IconPacks/<id>/pack.json`: Pure-data declarative Logo Icon Pack (`<= 256 KB`, icon assets `<= 512 KB`, zero scripts). Hot-reloads immediately via FSEvents.
+    - `Schemas/`: Local source of truth (`extension-manifest.v2.schema.json`, `skin.v1.schema.json`, `icon-pack.v1.schema.json`, `AGENT-GUIDE.md`).
 
     ## Extension Rules (Manifest v2)
     - Directory name MUST equal `manifest.id` (ASCII letters, digits, `-`, `_`, `.`).
@@ -748,6 +831,11 @@ public enum EdgeHeadlessCLIEngine {
             if isDir.boolValue && result.skin.id != parentName {
                 errors.append("Skin directory '\(parentName)' does not match skin id '\(result.skin.id)'")
             }
+            if isDir.boolValue, let bg = result.skin.background {
+                if EdgeSkinSanitizer.resolveBackgroundImageURL(for: result.skin, in: resolvedURL.deletingLastPathComponent()) == nil {
+                    errors.append("Skin background image missing, oversized (> 4 MB), or unsafe: \(bg.imagePath)")
+                }
+            }
             if strict && !result.adjustments.isEmpty {
                 errors.append(contentsOf: result.adjustments.map { "Strict sanitizer violation: \($0)" })
             }
@@ -768,25 +856,77 @@ public enum EdgeHeadlessCLIEngine {
         }
     }
 
+    /// 100% static declarative Logo Pack validation (`pack.json` v1 + icon assets).
+    public static func validateIconPack(at targetURL: URL) -> EdgeValidationReport {
+        let packDir: URL
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: targetURL.path, isDirectory: &isDir), isDir.boolValue {
+            packDir = targetURL.standardizedFileURL
+        } else {
+            packDir = targetURL.standardizedFileURL.deletingLastPathComponent()
+        }
+        let manifestURL = packDir.appendingPathComponent("pack.json", isDirectory: false)
+        guard FileManager.default.fileExists(atPath: manifestURL.path) else {
+            return EdgeValidationReport(
+                targetKind: "icon-pack",
+                targetPath: manifestURL.path,
+                isValid: false,
+                errors: ["Missing pack.json at \(manifestURL.path)"]
+            )
+        }
+        do {
+            let (pack, _) = try EdgeLogoPackValidator.loadPack(
+                from: packDir,
+                isBundled: false,
+                requireDirectoryNameMatch: isDir.boolValue
+            )
+            var warnings: [String] = []
+            if pack.entries.isEmpty {
+                warnings.append("Logo pack declares no entries")
+            }
+            return EdgeValidationReport(
+                targetKind: "icon-pack",
+                targetPath: manifestURL.path,
+                isValid: true,
+                errors: [],
+                warnings: warnings
+            )
+        } catch {
+            return EdgeValidationReport(
+                targetKind: "icon-pack",
+                targetPath: manifestURL.path,
+                isValid: false,
+                errors: [error.localizedDescription]
+            )
+        }
+    }
+
     private static func runValidate(arguments: [String]) -> EdgeCLIResult {
         let strict = arguments.contains("--strict")
         let forceSkin = arguments.contains("--skin")
         let forceExt = arguments.contains("--extension")
+        let forceIconPack = arguments.contains("--icon-pack")
         let positional = positionalArguments(in: arguments, flagsWithValue: [])
         guard let rawPath = positional.first else {
-            return EdgeCLIResult(exitCode: 2, stdout: "", stderr: "Usage: edgedeck-kit validate <path> [--strict] [--skin|--extension]\n")
+            return EdgeCLIResult(exitCode: 2, stdout: "", stderr: "Usage: edgedeck-kit validate <path> [--strict] [--skin|--icon-pack|--extension]\n")
         }
 
         let targetURL = URL(fileURLWithPath: (rawPath as NSString).expandingTildeInPath).standardizedFileURL
         let report: EdgeValidationReport
         if forceSkin {
             report = validateSkin(at: targetURL, strict: strict)
+        } else if forceIconPack {
+            report = validateIconPack(at: targetURL)
         } else if forceExt {
             report = validateExtension(at: targetURL)
         } else {
             var isDir: ObjCBool = false
             let exists = FileManager.default.fileExists(atPath: targetURL.path, isDirectory: &isDir)
-            if exists && !isDir.boolValue && targetURL.pathExtension.lowercased() == "json" && targetURL.lastPathComponent != "manifest.json" {
+            if exists && !isDir.boolValue && targetURL.lastPathComponent == "pack.json" {
+                report = validateIconPack(at: targetURL)
+            } else if exists && isDir.boolValue && FileManager.default.fileExists(atPath: targetURL.appendingPathComponent("pack.json").path) {
+                report = validateIconPack(at: targetURL)
+            } else if exists && !isDir.boolValue && targetURL.pathExtension.lowercased() == "json" && targetURL.lastPathComponent != "manifest.json" {
                 report = validateSkin(at: targetURL, strict: strict)
             } else if exists && isDir.boolValue && FileManager.default.fileExists(atPath: targetURL.appendingPathComponent("skin.json").path) {
                 report = validateSkin(at: targetURL, strict: strict)

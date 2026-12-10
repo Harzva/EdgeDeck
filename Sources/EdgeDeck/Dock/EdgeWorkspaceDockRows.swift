@@ -11,26 +11,37 @@ internal struct EdgePinnedGroupHeader: View {
 
     let group: EdgePinnedGroup
     let count: Int
+    var titleOverride: String? = nil
+    var symbolOverride: String? = nil
     var multiHomeDiscoveryEnabled: Binding<Bool>? = nil
+    var adaptiveQuotaAutoExpandEnabled: Binding<Bool>? = nil
+    var allAccountQuotasExpanded: Bool = false
+    var onToggleAllAccountQuotas: (@MainActor () -> Void)? = nil
 
     var body: some View {
         let tokens = EdgeChromePalette.tokens(for: appearanceMode, activeSkin: activeSkin, colorScheme: colorScheme)
-        let isHighlightedGroup = (group == .aiAgents || group == .mediaMaterials)
+        let displayTitle = titleOverride ?? group.displayName
+        let displaySymbol = symbolOverride ?? group.symbolName
+        let isHighlightedGroup = (group == .aiAgents || group == .mediaMaterials || symbolOverride == "folder.fill")
 
-        HStack(spacing: 6) {
-            Image(systemName: group.symbolName)
+        HStack(spacing: 4) {
+            Image(systemName: displaySymbol)
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(isHighlightedGroup ? tokens.accent : tokens.tertiaryText)
 
-            Text(group.displayName)
+            Text(displayTitle)
                 .font(.system(size: 11, weight: .semibold))
                 .tracking(-0.1)
                 .foregroundStyle(tokens.secondaryText)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(2)
 
             Text(verbatim: "\(count)")
                 .font(.system(size: 10, weight: .medium).monospacedDigit())
                 .foregroundStyle(tokens.tertiaryText)
-                .padding(.horizontal, 5.5)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 5)
                 .padding(.vertical, 1)
                 .background(
                     Capsule(style: .continuous)
@@ -39,7 +50,59 @@ internal struct EdgePinnedGroupHeader: View {
 
             Rectangle()
                 .fill(tokens.hairline)
-                .frame(height: 0.75)
+                .frame(minWidth: 2, maxWidth: .infinity, maxHeight: 0.75)
+
+            if group == .aiAgents, let adaptiveBinding = adaptiveQuotaAutoExpandEnabled {
+                let isAdaptiveOn = adaptiveBinding.wrappedValue
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        adaptiveBinding.wrappedValue.toggle()
+                    }
+                } label: {
+                    Image(systemName: isAdaptiveOn ? "sparkles" : "hand.tap")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(isAdaptiveOn ? tokens.accent : tokens.tertiaryText)
+                        .frame(width: 20, height: 18)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isAdaptiveOn ? tokens.accent.opacity(tokens.isDark ? 0.16 : 0.11) : tokens.subtleSurface)
+                        )
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(isAdaptiveOn
+                    ? "智能自适应展开：已开启（自动展开最多 2 个主力/运行中账号，手动固定后自动退让）· 点击切为纯手动模式"
+                    : "纯手动模式：仅展开你手动点亮 📌 固定或点击的账号 · 点击开启智能自适应展开")
+                .accessibilityLabel(isAdaptiveOn ? "切换为纯手动展开额度" : "开启智能自适应展开额度")
+                .accessibilityIdentifier("edgedeck.dock.toggle.adaptiveQuotaAutoExpand")
+            }
+
+            if group == .aiAgents, let onToggleAllAccountQuotas {
+                let isAllExpanded = allAccountQuotasExpanded
+                Button {
+                    onToggleAllAccountQuotas()
+                } label: {
+                    HStack(spacing: 2.5) {
+                        Image(systemName: isAllExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 8, weight: .bold))
+                        Text(isAllExpanded ? "收起额度" : "展开额度")
+                            .font(.system(size: 9, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .foregroundStyle(isAllExpanded ? tokens.accent : tokens.secondaryText)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(isAllExpanded ? tokens.accent.opacity(tokens.isDark ? 0.16 : 0.11) : tokens.subtleSurface)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help(isAllExpanded ? "一键收起全部账号的额度明细" : "一键展开全部账号的额度明细")
+                .accessibilityLabel(isAllExpanded ? "收起全部账号额度" : "展开全部账号额度")
+                .accessibilityIdentifier("edgedeck.dock.toggle.allAccountQuotas")
+            }
 
             if group == .aiAgents, let multiHomeBinding = multiHomeDiscoveryEnabled {
                 let isOn = multiHomeBinding.wrappedValue
@@ -73,7 +136,7 @@ internal struct EdgePinnedGroupHeader: View {
         .padding(.top, 4)
         .padding(.bottom, 2)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(group.displayName)，共 \(count) 项")
+        .accessibilityLabel("\(displayTitle)，共 \(count) 项")
     }
 }
 
@@ -214,12 +277,14 @@ internal struct EdgePinnedItemRow: View {
     let isAvailable: Bool
     let isActive: Bool
     let isRunning: Bool
+    var isHighlighted: Bool = false
     let isGroupedView: Bool
     let openWebExternally: Bool
     var sessionBadge: EdgeExtensionAppBadge? = nil
     var serviceHealth: EdgeLocalServiceHealthStatus? = nil
     let onPrimaryAction: () -> Void
     let onQuickCopy: () -> Void
+    var onRevealInFinder: (() -> Void)? = nil
     let onInlinePreview: (() -> Void)?
     let onPopout: (() -> Void)?
     var onLaunchService: (() -> Void)? = nil
@@ -235,6 +300,13 @@ internal struct EdgePinnedItemRow: View {
     @State private var isHovered = false
     @State private var showCopiedFeedback = false
     @State private var copyFeedbackNonce = 0
+    @State private var folderSnapshot: EdgeFolderCoverSnapshot?
+    @State private var folderSnapshotTarget: String?
+
+    private var folderCoverTaskID: String {
+        guard item.kind == .folderLink else { return "" }
+        return "\(item.id.uuidString)|\(item.target)|\(isAvailable)"
+    }
 
     private var isMissingFile: Bool {
         !isAvailable && item.kind != .webURL && item.kind != .textSnippet
@@ -255,7 +327,7 @@ internal struct EdgePinnedItemRow: View {
         }
     }
 
-    private var rowTooltip: String {
+    private func rowTooltip(folderSnapshot: EdgeFolderCoverSnapshot?) -> String {
         let base: String = {
             switch item.kind {
             case .webURL, .localHTML:
@@ -274,8 +346,14 @@ internal struct EdgePinnedItemRow: View {
                     return "\(count) 个活跃会话 · 点击在 Terminal 中启动 \(item.title)"
                 }
                 return "点击在 Terminal 中启动 \(item.title)"
-            case .fileLink, .folderLink:
-                return "点击通过受管软链打开 \(item.title)"
+            case .folderLink:
+                let summary = folderSnapshot?.digest.summaryLabel.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if !summary.isEmpty {
+                    return "\(summary)\n点击打开文件夹 · ⌥+点击打开所在目录"
+                }
+                return "点击打开文件夹 · ⌥+点击打开所在目录"
+            case .fileLink:
+                return "点击通过受管软链打开 \(item.title) · ⌥+点击打开所在目录"
             case .textSnippet:
                 return "点击一键复制常用文本（自动累计频率）"
             }
@@ -308,6 +386,15 @@ internal struct EdgePinnedItemRow: View {
             rowContent
             if item.mediaPlatform?.prefersWindowRecording == true, showWeChatWindows {
                 weChatWindowsSubList
+            }
+        }
+        .task(id: folderCoverTaskID) {
+            guard item.kind == .folderLink else { return }
+            let target = item.target
+            let loaded = await EdgeFolderCoverStore.shared.loadCover(for: target)
+            if !Task.isCancelled {
+                folderSnapshotTarget = target
+                folderSnapshot = loaded
             }
         }
     }
@@ -377,10 +464,24 @@ internal struct EdgePinnedItemRow: View {
         let isDark = tokens.isDark
         let errorColor = EdgeChromePalette.toneColor("error", for: tokens)
         let emerald = EdgeLiveRunningDot.emeraldColor(isDark: isDark)
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let effectiveFolderSnapshot: EdgeFolderCoverSnapshot? = item.kind == .folderLink
+            ? (folderSnapshotTarget == item.target
+                ? folderSnapshot
+                : EdgeFolderCoverStore.shared.cachedSnapshot(for: item.target))
+            : nil
 
         HStack(spacing: 8) {
-            Button(action: handlePrimaryTap) {
-                HStack(spacing: 9) {
+            HStack(spacing: 9) {
+                if item.kind == .folderLink {
+                    EdgeFolderRowMiniCoverView(
+                        snapshot: effectiveFolderSnapshot,
+                        isAvailable: isAvailable,
+                        tokens: tokens,
+                        size: 32,
+                        usesManagedSymlink: item.kind.usesManagedSymlink
+                    )
+                } else {
                     EdgePinnedItemBadgeIcon(
                         item: item,
                         isAvailable: isAvailable,
@@ -389,28 +490,64 @@ internal struct EdgePinnedItemRow: View {
                         serviceHealth: serviceHealth,
                         size: 32
                     )
+                }
 
-                    VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
                         Text(item.title)
                             .font(.system(size: 12.5, weight: .semibold))
                             .tracking(-0.15)
                             .foregroundStyle(tokens.primaryText)
                             .lineLimit(1)
 
-                        subtitleView(tokens: tokens, errorColor: errorColor, emerald: emerald)
-
-                        if let handoff = item.handoff {
-                            handoffAttributionBadge(handoff: handoff, tokens: tokens)
+                        if isHighlighted {
+                            Text("新固定")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 2)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(emerald)
+                                )
+                                .fixedSize(horizontal: true, vertical: false)
+                                .transition(
+                                    reduceMotion
+                                        ? .opacity
+                                        : .scale(scale: 0.85).combined(with: .opacity)
+                                )
+                                .accessibilityIdentifier("edgedeck.dock.badge.newlyPinned")
                         }
                     }
 
-                    Spacer(minLength: 2)
+                    subtitleView(
+                        tokens: tokens,
+                        errorColor: errorColor,
+                        emerald: emerald,
+                        folderSnapshot: effectiveFolderSnapshot
+                    )
+
+                    if let handoff = item.handoff {
+                        handoffAttributionBadge(handoff: handoff, tokens: tokens)
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+
+                Spacer(minLength: 2)
             }
-            .buttonStyle(.plain)
-            .help(rowTooltip)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .overlay {
+                EdgeUniversalDragSurface(
+                    accentColor: NSColor(tokens.accent),
+                    tooltipText: rowTooltip(folderSnapshot: effectiveFolderSnapshot),
+                    resolvePayload: { optionPressed in
+                        EdgeUniversalDragPayload.forPinnedItems([item], optionKeyPressed: optionPressed)
+                    },
+                    onTap: { modifiers in
+                        handlePrimaryTap(modifiers: modifiers)
+                    }
+                )
+            }
 
             HStack(spacing: 4) {
                 if item.kind == .webURL,
@@ -431,6 +568,16 @@ internal struct EdgePinnedItemRow: View {
                     .buttonStyle(.plain)
                     .help(hasCommand ? "后台拉起服务：\(item.launchCommand!)" : "配置后台启动命令")
                     .accessibilityLabel(hasCommand ? "后台拉起 \(item.title)" : "配置启动命令 \(item.title)")
+                }
+
+                if let workflowCommand = item.effectiveWorkflowCommand {
+                    EdgePinnedWorkflowTriggerButton(
+                        item: item,
+                        workflowCommand: workflowCommand,
+                        tokens: tokens,
+                        emerald: emerald,
+                        errorColor: errorColor
+                    )
                 }
 
                 if isHovered, openWebExternally, let onInlinePreview {
@@ -489,7 +636,21 @@ internal struct EdgePinnedItemRow: View {
                             .help(Text(verbatim: "已快捷复制 \(item.copyCount) 次"))
                     }
 
-                    if !isGroupedView && !isHovered && item.mediaPlatform == nil {
+                    if item.kind == .folderLink,
+                       !isHovered,
+                       let digest = effectiveFolderSnapshot?.digest,
+                       digest.itemCount > 0,
+                       digest.semanticKind != .brokenLink {
+                        Text(verbatim: digest.badgeCountText)
+                            .font(.system(size: 9.5, weight: .semibold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(tokens.secondaryText)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(tokens.subtleSurface)
+                            )
+                    } else if !isGroupedView && !isHovered && item.mediaPlatform == nil {
                         Text(badgeText)
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(tokens.secondaryText)
@@ -532,7 +693,26 @@ internal struct EdgePinnedItemRow: View {
         .padding(.vertical, 7.5)
         .background(
             RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .fill(rowBackground(tokens: tokens))
+                .fill(rowBackground(tokens: tokens, highlightColor: emerald))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder(
+                    isHighlighted ? emerald : Color.clear,
+                    lineWidth: isHighlighted ? 1.8 : 0
+                )
+                .allowsHitTesting(false)
+        )
+        .shadow(
+            color: isHighlighted ? emerald.opacity(isDark ? 0.40 : 0.25) : .clear,
+            radius: isHighlighted ? 7 : 0,
+            y: 0
+        )
+        .animation(
+            reduceMotion
+                ? .easeOut(duration: 0.14)
+                : .spring(response: 0.32, dampingFraction: 0.76),
+            value: isHighlighted
         )
         .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         .onHover { isHovered = $0 }
@@ -541,15 +721,41 @@ internal struct EdgePinnedItemRow: View {
     }
 
     @ViewBuilder
-    private func subtitleView(tokens: EdgeSkinTokens, errorColor: Color, emerald: Color) -> some View {
-        if isMissingFile {
+    private func subtitleView(
+        tokens: EdgeSkinTokens,
+        errorColor: Color,
+        emerald: Color,
+        folderSnapshot: EdgeFolderCoverSnapshot?
+    ) -> some View {
+        if isMissingFile || (item.kind == .folderLink && folderSnapshot?.digest.semanticKind == .brokenLink) {
             HStack(spacing: 4) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 9.5))
-                Text("原文件缺失")
+                Text(item.kind == .folderLink ? "目录已失效" : "原文件缺失")
                     .font(.system(size: 10.5, weight: .medium))
             }
             .foregroundStyle(errorColor)
+            .lineLimit(1)
+        } else if item.kind == .folderLink,
+                  let summary = folderSnapshot?.digest.summaryLabel,
+                  !summary.isEmpty {
+            HStack(spacing: 4) {
+                Text(summary)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(tokens.secondaryText)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                if !item.subtitleText.isEmpty {
+                    Text("·")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(tokens.tertiaryText)
+                    Text(item.subtitleText)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(tokens.tertiaryText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
             .lineLimit(1)
         } else if item.kind == .webURL, let serviceHealth,
                   serviceHealth == .online || serviceHealth == .offline || serviceHealth == .launching {
@@ -844,7 +1050,13 @@ internal struct EdgePinnedItemRow: View {
         )
     }
 
-    private func handlePrimaryTap() {
+    private func handlePrimaryTap(modifiers: NSEvent.ModifierFlags = NSEvent.modifierFlags) {
+        if (item.kind == .folderLink || item.kind == .fileLink),
+           modifiers.contains(.option),
+           let onRevealInFinder {
+            onRevealInFinder()
+            return
+        }
         if item.kind == .textSnippet {
             triggerCopyFeedback()
         }
@@ -867,7 +1079,10 @@ internal struct EdgePinnedItemRow: View {
         }
     }
 
-    private func rowBackground(tokens: EdgeSkinTokens) -> Color {
+    private func rowBackground(tokens: EdgeSkinTokens, highlightColor: Color) -> Color {
+        if isHighlighted {
+            return highlightColor.opacity(tokens.isDark ? 0.15 : 0.10)
+        }
         if isActive {
             return tokens.selectedRow
         }
@@ -889,14 +1104,23 @@ internal struct EdgePinnedGridTile: View {
     let isAvailable: Bool
     let isActive: Bool
     let isRunning: Bool
+    var isHighlighted: Bool = false
     var sessionBadge: EdgeExtensionAppBadge? = nil
     var serviceHealth: EdgeLocalServiceHealthStatus? = nil
     let onPrimaryAction: () -> Void
     let onQuickCopy: () -> Void
+    var onRevealInFinder: (() -> Void)? = nil
 
     @State private var isHovered = false
     @State private var showCopiedFeedback = false
     @State private var copyFeedbackNonce = 0
+    @State private var folderSnapshot: EdgeFolderCoverSnapshot?
+    @State private var folderSnapshotTarget: String?
+
+    private var folderCoverTaskID: String {
+        guard item.kind == .folderLink else { return "" }
+        return "\(item.id.uuidString)|\(item.target)|\(isAvailable)"
+    }
 
     private var isMissingFile: Bool {
         !isAvailable && item.kind != .webURL && item.kind != .textSnippet
@@ -910,9 +1134,24 @@ internal struct EdgePinnedGridTile: View {
         let tokens = EdgeChromePalette.tokens(for: appearanceMode, activeSkin: activeSkin, colorScheme: colorScheme)
         let emerald = EdgeLiveRunningDot.emeraldColor(isDark: tokens.isDark)
         let errorColor = EdgeChromePalette.toneColor("error", for: tokens)
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let effectiveFolderSnapshot: EdgeFolderCoverSnapshot? = item.kind == .folderLink
+            ? (folderSnapshotTarget == item.target
+                ? folderSnapshot
+                : EdgeFolderCoverStore.shared.cachedSnapshot(for: item.target))
+            : nil
 
-        Button(action: handlePrimaryTap) {
-            VStack(spacing: 5) {
+        VStack(spacing: 5) {
+            if item.kind == .folderLink {
+                EdgeFolderCoverView(
+                    snapshot: effectiveFolderSnapshot,
+                    isAvailable: isAvailable,
+                    isHovered: isHovered,
+                    tokens: tokens,
+                    usesManagedSymlink: item.kind.usesManagedSymlink,
+                    suppressesTopRightBadge: isHighlighted
+                )
+            } else {
                 EdgePinnedItemBadgeIcon(
                     item: item,
                     isAvailable: isAvailable,
@@ -922,39 +1161,92 @@ internal struct EdgePinnedGridTile: View {
                     size: 40
                 )
                 .frame(width: 46, height: 46)
-
-                Text(item.title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .tracking(-0.1)
-                    .foregroundStyle(tokens.primaryText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity)
-
-                tileCaption(tokens: tokens, emerald: emerald, errorColor: errorColor)
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .fill(
-                        isActive
-                            ? tokens.selectedRow
-                            : (isHovered ? tokens.hoverSurface : tokens.subtleSurface.opacity(tokens.isDark ? 0.72 : 0.82))
-                    )
+
+            Text(item.title)
+                .font(.system(size: 11, weight: .semibold))
+                .tracking(-0.1)
+                .foregroundStyle(tokens.primaryText)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity)
+
+            tileCaption(
+                tokens: tokens,
+                emerald: emerald,
+                errorColor: errorColor,
+                folderSnapshot: effectiveFolderSnapshot
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .stroke(
-                        isActive ? tokens.accent.opacity(0.45) : tokens.hairline,
-                        lineWidth: isActive ? 1.0 : 0.75
-                    )
-            )
-            .scaleEffect(isHovered ? 1.02 : 1.0)
-            .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(
+                    isHighlighted
+                        ? emerald.opacity(tokens.isDark ? 0.16 : 0.10)
+                        : (isActive
+                            ? tokens.selectedRow
+                            : (isHovered ? tokens.hoverSurface : tokens.subtleSurface.opacity(tokens.isDark ? 0.72 : 0.82)))
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder(
+                    isHighlighted
+                        ? emerald
+                        : (isActive ? tokens.accent.opacity(0.45) : tokens.hairline),
+                    lineWidth: isHighlighted ? 1.8 : (isActive ? 1.0 : 0.75)
+                )
+        )
+        .shadow(
+            color: isHighlighted ? emerald.opacity(tokens.isDark ? 0.42 : 0.26) : .clear,
+            radius: isHighlighted ? 8 : 0,
+            y: 0
+        )
+        .scaleEffect(isHighlighted && !reduceMotion ? 1.025 : (isHovered ? 1.02 : 1.0))
+        .animation(
+            reduceMotion
+                ? .easeOut(duration: 0.14)
+                : .spring(response: 0.32, dampingFraction: 0.74),
+            value: isHighlighted
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay {
+            EdgeUniversalDragSurface(
+                accentColor: NSColor(tokens.accent),
+                excludedTopLeftSize: (isHovered || showCopiedFeedback) ? CGSize(width: 28, height: 28) : .zero,
+                tooltipText: tileTooltip(folderSnapshot: effectiveFolderSnapshot),
+                resolvePayload: { optionPressed in
+                    EdgeUniversalDragPayload.forPinnedItems([item], optionKeyPressed: optionPressed)
+                },
+                onTap: { modifiers in
+                    handlePrimaryTap(modifiers: modifiers)
+                }
+            )
+        }
+        .overlay(alignment: .topTrailing) {
+            if isHighlighted {
+                Text("新固定")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(emerald)
+                    )
+                    .padding(4)
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .scale(scale: 0.85).combined(with: .opacity)
+                    )
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier("edgedeck.dock.badge.newlyPinned")
+            }
+        }
         .overlay(alignment: .topLeading) {
             if isHovered || showCopiedFeedback {
                 Button(action: handleQuickCopyTap) {
@@ -978,22 +1270,48 @@ internal struct EdgePinnedGridTile: View {
             }
         }
         .onHover { hovering in
-            withAnimation(.spring(response: 0.20, dampingFraction: 0.85)) {
+            let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            withAnimation(
+                reduceMotion
+                    ? .easeOut(duration: 0.12)
+                    : .spring(response: 0.22, dampingFraction: 0.82)
+            ) {
                 isHovered = hovering
             }
         }
-        .help(tileTooltip)
+        .task(id: folderCoverTaskID) {
+            guard item.kind == .folderLink else { return }
+            let target = item.target
+            let loaded = await EdgeFolderCoverStore.shared.loadCover(for: target)
+            if !Task.isCancelled {
+                folderSnapshotTarget = target
+                folderSnapshot = loaded
+            }
+        }
+        .help(tileTooltip(folderSnapshot: effectiveFolderSnapshot))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(item.title)，\(item.kind.displayName)")
     }
 
     @ViewBuilder
-    private func tileCaption(tokens: EdgeSkinTokens, emerald: Color, errorColor: Color) -> some View {
-        if isMissingFile {
-            Text("缺失")
+    private func tileCaption(
+        tokens: EdgeSkinTokens,
+        emerald: Color,
+        errorColor: Color,
+        folderSnapshot: EdgeFolderCoverSnapshot?
+    ) -> some View {
+        if isMissingFile || (item.kind == .folderLink && folderSnapshot?.digest.semanticKind == .brokenLink) {
+            Text(item.kind == .folderLink ? (folderSnapshot?.digest.summaryLabel ?? "目录已失效") : "缺失")
                 .font(.system(size: 9.5, weight: .medium))
                 .foregroundStyle(errorColor)
                 .lineLimit(1)
+        } else if item.kind == .folderLink {
+            let summary = folderSnapshot?.digest.summaryLabel.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            Text(summary.isEmpty ? "目录" : summary)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(summary.isEmpty ? tokens.tertiaryText : tokens.secondaryText)
+                .lineLimit(1)
+                .truncationMode(.tail)
         } else if item.kind == .webURL, let serviceHealth,
                   serviceHealth == .online || serviceHealth == .offline || serviceHealth == .launching {
             let dotColor: Color = {
@@ -1059,8 +1377,16 @@ internal struct EdgePinnedGridTile: View {
         }
     }
 
-    private var tileTooltip: String {
+    private func tileTooltip(folderSnapshot: EdgeFolderCoverSnapshot?) -> String {
         let base: String = {
+            if item.kind == .folderLink {
+                let summary = folderSnapshot?.digest.summaryLabel.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let headline = summary.isEmpty ? item.title : "\(item.title) · \(summary)"
+                return "\(headline)\n\(item.subtitleText)\n点击打开文件夹 · ⌥+点击打开所在目录"
+            }
+            if item.kind == .fileLink {
+                return "\(item.title)\n\(item.subtitleText)\n点击打开文件 · ⌥+点击打开所在目录"
+            }
             if activeSessionsCount > 0 {
                 return "\(item.title) · \(activeSessionsCount) 个活跃会话\n\(item.subtitleText)"
             }
@@ -1101,7 +1427,13 @@ internal struct EdgePinnedGridTile: View {
         )
     }
 
-    private func handlePrimaryTap() {
+    private func handlePrimaryTap(modifiers: NSEvent.ModifierFlags = NSEvent.modifierFlags) {
+        if (item.kind == .folderLink || item.kind == .fileLink),
+           modifiers.contains(.option),
+           let onRevealInFinder {
+            onRevealInFinder()
+            return
+        }
         if item.kind == .textSnippet {
             triggerCopyFeedback()
         }
@@ -1226,6 +1558,15 @@ internal struct EdgePinnedItemContextMenu: View {
             }
             if item.kind == .localHTML {
                 Button("访达中显示", action: onRevealInFinder)
+            }
+        } else if item.kind == .folderLink {
+            Divider()
+            Button("打开文件夹", action: onActivate)
+            Button("打开所在目录", action: onRevealInFinder)
+            if let symlinkPath = item.managedSymlinkPath {
+                Button("复制软链路径") {
+                    onCopySymlinkPath(symlinkPath)
+                }
             }
         } else if item.kind != .textSnippet {
             Divider()

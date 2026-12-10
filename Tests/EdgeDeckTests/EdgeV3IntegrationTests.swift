@@ -38,7 +38,8 @@ final class EdgeV3IntegrationTests: XCTestCase {
         let prefs = EdgeDeckPreferences(defaults: isolatedDefaults)
         let store = EdgeSkinStore(paths: paths, preferences: prefs)
 
-        XCTAssertEqual(store.skins.count, 12)
+        let expectedBaseCount = EdgeSkinPresets.all.count + store.bundledSkins.count
+        XCTAssertEqual(store.skins.count, expectedBaseCount)
         XCTAssertEqual(store.activeSkinID, EdgeSkinPresets.obsidian.id)
 
         for preset in EdgeSkinPresets.all {
@@ -73,7 +74,7 @@ final class EdgeV3IntegrationTests: XCTestCase {
         )
         let saved = try store.saveCustomSkin(custom)
         store.selectSkin(id: saved.id)
-        XCTAssertEqual(store.skins.count, 13)
+        XCTAssertEqual(store.skins.count, expectedBaseCount + 1)
         XCTAssertEqual(store.activeSkin.id, "aurora-slate")
         let customTokens = EdgeChromePalette.tokens(for: store.activeSkin)
         XCTAssertEqual(customTokens.skinID, "aurora-slate")

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>DevSpace 授权目录</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>DevSpace 授权目录</h1>
+    <form id="directory-form">
+      <label for="paths">粘贴目录路径</label>
+      <p id="hint">可粘贴多个目录，每行一个。</p>
+      <textarea id="paths" aria-describedby="hint" rows="3" placeholder="~/Projects/my-workspace" spellcheck="false" required></textarea>
+      <div class="actions">
+        <button type="submit" id="add">添加目录</button>
+        <button type="button" id="retry" hidden>重试重载</button>
+      </div>
+      <p id="message" role="status" aria-live="polite"></p>
+    </form>
+    <section aria-labelledby="roots-label">
+      <h2 id="roots-label">已授权目录</h2>
+      <p id="empty">正在读取授权目录…</p>
+      <ul id="roots" hidden></ul>
+    </section>
+  </main>
+</body>
+</html>

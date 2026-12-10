@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "ace-flame-emperor",
+  "name": "艾斯 · 炎帝火拳",
+  "subtitle": "伟大航路草帽团 · 顶缘｜烧烧果实赤焰涌，大炎戒照亮航路",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#170B07",
+    "surfaceHex": "#29140D",
+    "elevatedHex": "#3D1E13",
+    "accentHex": "#F97316",
+    "accentSecondaryHex": "#FACC15",
+    "primaryTextHex": "#FFF7ED",
+    "secondaryTextHex": "#FDBA74"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#170B07",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

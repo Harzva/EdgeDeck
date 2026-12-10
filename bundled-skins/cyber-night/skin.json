@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "cyber-night",
+  "name": "赛博雨夜 · 霓虹露台",
+  "subtitle": "细雨夜色玻璃露台与青粉霓虹散景",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#0B081B",
+    "surfaceHex": "#151030",
+    "elevatedHex": "#211A47",
+    "accentHex": "#22D3EE",
+    "accentSecondaryHex": "#F43F8E",
+    "primaryTextHex": "#F6F3FF",
+    "secondaryTextHex": "#ACA3CF"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.48
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.84,
+    "blurRadius": 0.0,
+    "scrimHex": "#0B081B",
+    "scrimOpacity": 0.38,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

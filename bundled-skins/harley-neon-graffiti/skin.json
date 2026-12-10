@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "harley-neon-graffiti",
+  "name": "哈莉 · 红蓝霓虹涂鸦",
+  "subtitle": "哥谭暗夜霓虹 · 顶缘｜电光粉蓝涂鸦街，哥谭狂想霓虹夜",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#140A16",
+    "surfaceHex": "#241229",
+    "elevatedHex": "#341B3B",
+    "accentHex": "#EC4899",
+    "accentSecondaryHex": "#38BDF8",
+    "primaryTextHex": "#FDF2F8",
+    "secondaryTextHex": "#F9A8D4"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#140A16",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

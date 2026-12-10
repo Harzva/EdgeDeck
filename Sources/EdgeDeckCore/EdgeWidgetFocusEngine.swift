@@ -208,6 +208,9 @@ public struct EdgeWidgetFocusStateMachine: Equatable, Sendable {
 
 /// Pure two-partition ordering (`[Pinned] + [Unpinned]`) and intra-partition mutation helpers.
 public enum EdgeWidgetOrdering {
+    /// Maximum number of pinned Hero cards simultaneously expanded full-width in Bento Grid mode.
+    public static let maxPinnedHeroExpanded: Int = 2
+
     /// Returns `[Pinned sorted by sortOrder] + [Unpinned sorted by sortOrder]`.
     public static func orderedIDs(
         allIDs: [String],
@@ -484,6 +487,92 @@ public enum EdgeWidgetOrdering {
                 nextUnpinnedOrder += 1
             }
         }
+        return result
+    }
+
+    /// Single-open accordion helper: expands `id` to `.pinnedOpen` and collapses all other
+    /// unpinned widgets to `.hover` so a vertical list never balloons uncontrollably.
+    public static func setExclusiveExpand(
+        id: String,
+        allIDs: [String],
+        preferences: [String: EdgeWidgetFocusItemPreference]
+    ) -> [String: EdgeWidgetFocusItemPreference] {
+        var result = preferences
+        let scope = deduplicated(allIDs + Array(result.keys) + [id])
+        let targetIsPinned = result[id]?.isPinned ?? false
+
+        for itemID in scope where itemID != id {
+            if var existing = result[itemID], existing.expandPolicy == .pinnedOpen {
+                if !existing.isPinned {
+                    existing.expandPolicy = .hover
+                    result[itemID] = existing
+                }
+            }
+        }
+
+        if var existing = result[id] {
+            existing.expandPolicy = .pinnedOpen
+            result[id] = existing
+        } else {
+            let nextOrder = result.values
+                .filter { $0.isPinned == targetIsPinned }
+                .map(\.sortOrder)
+                .max()
+                .map { $0 + 1 } ?? 0
+            result[id] = EdgeWidgetFocusItemPreference(
+                id: id,
+                isPinned: targetIsPinned,
+                expandPolicy: .pinnedOpen,
+                sortOrder: nextOrder
+            )
+        }
+        return result
+    }
+
+    /// Enforces a strict upper bound on simultaneously expanded pinned Hero cards,
+    /// preserving `preferredKeepID` (typically the newly expanded widget) and collapsing
+    /// the oldest/lowest-priority overflow Hero back to a compact tile.
+    public static func enforcePinnedHeroLimit(
+        orderedIDs: [String],
+        preferences: [String: EdgeWidgetFocusItemPreference],
+        preferredKeepID: String? = nil,
+        maxExpanded: Int = EdgeWidgetOrdering.maxPinnedHeroExpanded
+    ) -> [String: EdgeWidgetFocusItemPreference] {
+        let limit = max(1, maxExpanded)
+        var result = preferences
+        let expandedPinnedIDs = orderedIDs.filter { itemID in
+            guard let pref = result[itemID] else { return false }
+            return pref.isPinned && pref.expandPolicy == .pinnedOpen
+        }
+        guard expandedPinnedIDs.count > limit else { return result }
+
+        var keepSet: Set<String> = []
+        if let preferredKeepID, expandedPinnedIDs.contains(preferredKeepID) {
+            keepSet.insert(preferredKeepID)
+        }
+        for itemID in expandedPinnedIDs where keepSet.count < limit {
+            keepSet.insert(itemID)
+        }
+        for itemID in expandedPinnedIDs where !keepSet.contains(itemID) {
+            if var pref = result[itemID] {
+                pref.expandPolicy = .hover
+                result[itemID] = pref
+            }
+        }
+        return result
+    }
+
+    /// Applies an externally spliced global ordering (e.g. from `EdgeWidgetOrderSplicer`)
+    /// while preserving each item's `isPinned` partition and normalizing contiguous `sortOrder`.
+    public static func applyGlobalOrder(
+        _ newGlobalOrder: [String],
+        preferences: [String: EdgeWidgetFocusItemPreference]
+    ) -> [String: EdgeWidgetFocusItemPreference] {
+        var result = preferences
+        let unique = deduplicated(newGlobalOrder)
+        let pinned = unique.filter { result[$0]?.isPinned == true }
+        let unpinned = unique.filter { result[$0]?.isPinned != true }
+        normalizeSortOrders(pinned: pinned, unpinned: unpinned, into: &result)
         return result
     }
 

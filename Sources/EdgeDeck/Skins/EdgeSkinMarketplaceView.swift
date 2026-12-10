@@ -179,9 +179,33 @@ public final class EdgeSkinDraft: ObservableObject {
     }
 }
 
+// MARK: - Unified Appearance Market Tab
+
+public enum EdgeAppearanceMarketTab: String, CaseIterable, Identifiable, Sendable {
+    case skins
+    case logoPacks
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .skins: return "皮肤主题"
+        case .logoPacks: return "Logo 图标包"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .skins: return "paintpalette"
+        case .logoPacks: return "app.badge.checkmark"
+        }
+    }
+}
+
 // MARK: - Skin Marketplace + Live Skin Studio
 
-/// Zero-accordion, zero-nested-bordered-banner Skin Marketplace & Live In-Memory Skin Studio.
+/// Unified Appearance Marketplace combining Theme Wallpaper & Palette Skins, Live Skin Studio,
+/// and the zero-network Auto-Match Logo Pack Manager.
 public struct EdgeSkinMarketplaceView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.edgeAppearanceMode) private var appearanceMode
@@ -189,12 +213,20 @@ public struct EdgeSkinMarketplaceView: View {
 
     @ObservedObject public var preferences: EdgeDeckPreferences
     @ObservedObject public var skinStore: EdgeSkinStore
+    @ObservedObject private var logoPackStore = EdgeLogoPackStore.shared
+    public let initialMarketTab: EdgeAppearanceMarketTab
     public let onAskAgentForSkin: (@MainActor () -> Void)?
     public let onSkinApplied: (@MainActor (EdgeSkinDefinition) -> Void)?
 
+    @State private var selectedMarketTab: EdgeAppearanceMarketTab
     @StateObject private var draft: EdgeSkinDraft
     @State private var statusMessage: String?
     @State private var isStatusError: Bool = false
+
+    private static let wallpaperColumns: [GridItem] = Array(
+        repeating: GridItem(.flexible(), spacing: 10),
+        count: 3
+    )
 
     private static let galleryColumns: [GridItem] = [
         GridItem(.flexible(), spacing: 8),
@@ -233,13 +265,16 @@ public struct EdgeSkinMarketplaceView: View {
     public init(
         preferences: EdgeDeckPreferences = .shared,
         skinStore: EdgeSkinStore = .shared,
+        initialMarketTab: EdgeAppearanceMarketTab = .skins,
         onAskAgentForSkin: (@MainActor () -> Void)? = nil,
         onSkinApplied: (@MainActor (EdgeSkinDefinition) -> Void)? = nil
     ) {
         self.preferences = preferences
         self.skinStore = skinStore
+        self.initialMarketTab = initialMarketTab
         self.onAskAgentForSkin = onAskAgentForSkin
         self.onSkinApplied = onSkinApplied
+        self._selectedMarketTab = State(initialValue: initialMarketTab)
         let initialSkin = skinStore.activeSkin
         self._draft = StateObject(wrappedValue: EdgeSkinDraft(from: initialSkin))
     }
@@ -252,18 +287,143 @@ public struct EdgeSkinMarketplaceView: View {
         )
     }
 
+    private var wallpaperSkins: [EdgeSkinDefinition] {
+        skinStore.skins.filter(\.hasBackgroundImage)
+    }
+
+    private var paletteSkins: [EdgeSkinDefinition] {
+        skinStore.skins.filter { !$0.hasBackgroundImage }
+    }
+
     public var body: some View {
         let tokens = resolvedTokens
 
+        VStack(alignment: .leading, spacing: 12) {
+            appearanceMarketHeaderBar(tokens: tokens)
+
+            Group {
+                switch selectedMarketTab {
+                case .skins:
+                    skinsMarketBody(tokens: tokens)
+                case .logoPacks:
+                    EdgeLogoPackMarketplaceView(
+                        logoPackStore: logoPackStore,
+                        pinnedStore: .shared
+                    )
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .onChange(of: initialMarketTab) { nextTab in
+            selectedMarketTab = nextTab
+        }
+    }
+
+    // MARK: - Top Appearance Market Pill Switcher
+
+    private func appearanceMarketHeaderBar(tokens: EdgeChromeTokens) -> some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 4) {
+                ForEach(EdgeAppearanceMarketTab.allCases) { tab in
+                    let isSelected = selectedMarketTab == tab
+                    let countBadge: String = {
+                        switch tab {
+                        case .skins: return "\(skinStore.skins.count)"
+                        case .logoPacks: return "\(logoPackStore.totalEnabledEntryCount)"
+                        }
+                    }()
+
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            selectedMarketTab = tab
+                        }
+                    } label: {
+                        HStack(spacing: 5.5) {
+                            Image(systemName: tab.symbolName)
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(tab.displayName)
+                                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                            Text(countBadge)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .monospacedDigit()
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(
+                                            isSelected
+                                                ? tokens.activePillText.opacity(0.18)
+                                                : tokens.subtleSurface
+                                        )
+                                )
+                        }
+                        .foregroundStyle(isSelected ? tokens.activePillText : tokens.secondaryText)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isSelected ? tokens.activePillFill : Color.clear)
+                        )
+                        .contentShape(Capsule(style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("edgedeck.appearance.tab.\(tab.rawValue)")
+                }
+            }
+            .padding(3)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(tokens.subtleSurface)
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(tokens.hairline, lineWidth: 0.65)
+                    .allowsHitTesting(false)
+            )
+
+            Spacer(minLength: 8)
+
+            if selectedMarketTab == .skins {
+                HStack(spacing: 6) {
+                    Button {
+                        importSkinPackage()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "square.and.arrow.down")
+                            Text("导入皮肤")
+                        }
+                    }
+                    .buttonStyle(EdgeTextActionButtonStyle())
+                    .help("支持导入 .edgedeckskin 壁纸皮肤包与 .json 配色皮肤")
+
+                    Button("恢复默认曜石黑") {
+                        skinStore.resetToDefaultSkin()
+                        draft.load(from: skinStore.activeSkin)
+                        onSkinApplied?(skinStore.activeSkin)
+                        showStatus("已恢复默认「曜石纯黑」皮肤", isError: false)
+                    }
+                    .buttonStyle(EdgeTextActionButtonStyle())
+                    .accessibilityIdentifier("edgedeck.skins.resetDefault")
+                }
+            } else {
+                Text("当前皮肤：\(skinStore.activeSkin.name)")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(tokens.tertiaryText)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private func skinsMarketBody(tokens: EdgeChromeTokens) -> some View {
         GeometryReader { proxy in
             if proxy.size.width >= 820 {
                 HStack(alignment: .top, spacing: 14) {
                     ScrollView(.vertical, showsIndicators: false) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            surfaceStyleOverrideCard(tokens: tokens)
-                            venomToggleCard(tokens: tokens)
+                        VStack(alignment: .leading, spacing: 14) {
                             statusBannerIfNeeded(tokens: tokens)
-                            skinGallerySection(tokens: tokens)
+                            wallpaperSkinsSection(tokens: tokens)
+                            paletteSkinsSection(tokens: tokens)
+                            venomToggleCard(tokens: tokens)
                             loadErrorsNoticeIfNeeded(tokens: tokens)
                         }
                         .padding(.horizontal, 4)
@@ -273,28 +433,141 @@ public struct EdgeSkinMarketplaceView: View {
 
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 12) {
+                            triEdgeLinkingCard(tokens: tokens)
+                            surfaceStyleOverrideCard(tokens: tokens)
+                            liveOpacityControlCard(tokens: tokens)
                             liveSkinStudioCard(tokens: tokens)
                         }
                         .padding(.horizontal, 4)
                         .padding(.vertical, 4)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(width: min(410, max(350, proxy.size.width * 0.39)), alignment: .top)
+                    .frame(maxHeight: .infinity)
                 }
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 14) {
-                        surfaceStyleOverrideCard(tokens: tokens)
-                        venomToggleCard(tokens: tokens)
                         statusBannerIfNeeded(tokens: tokens)
-                        skinGallerySection(tokens: tokens)
+                        wallpaperSkinsSection(tokens: tokens)
+                        paletteSkinsSection(tokens: tokens)
+                        triEdgeLinkingCard(tokens: tokens)
+                        surfaceStyleOverrideCard(tokens: tokens)
+                        liveOpacityControlCard(tokens: tokens)
+                        venomToggleCard(tokens: tokens)
                         liveSkinStudioCard(tokens: tokens)
                         loadErrorsNoticeIfNeeded(tokens: tokens)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
                 }
             }
         }
+    }
+
+    // MARK: - 0A. Left · Right · Top Tri-Edge Skin Linking Card
+
+    private func triEdgeLinkingCard(tokens: EdgeChromeTokens) -> some View {
+        let activeSet = skinStore.triEdgeSet(containing: skinStore.activeSkinID)
+        let linkingOn = preferences.triEdgeSkinLinkingEnabled
+
+        return EdgeGlassCard(cornerRadius: EdgeArchitecturalMetrics.innerCardCornerRadius, padding: 13) {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(alignment: .center, spacing: 8) {
+                    Image(systemName: "rectangle.3.group.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(tokens.accent)
+
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text("左 · 右 · 顶 三边联动套装")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(tokens.primaryText)
+                        Text(
+                            linkingOn && activeSet != nil
+                                ? "当前联动：\(activeSet!.setName)（自动分配左 / 右 / 顶搭档角色）"
+                                : "选中 10 套主题任一角色，自动联动左 / 右 / 顶三边皮肤"
+                        )
+                        .font(.system(size: 10))
+                        .foregroundStyle(tokens.secondaryText)
+                        .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Toggle("", isOn: $preferences.triEdgeSkinLinkingEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .accessibilityIdentifier("edgedeck.skins.triEdgeLinkingToggle")
+                }
+
+                if linkingOn, let activeSet {
+                    HStack(spacing: 6) {
+                        triEdgeRolePill(edgeLabel: "左", skinID: activeSet.edges.left, tokens: tokens)
+                        triEdgeRolePill(edgeLabel: "右", skinID: activeSet.edges.right, tokens: tokens)
+                        triEdgeRolePill(edgeLabel: "顶", skinID: activeSet.edges.top, tokens: tokens)
+                    }
+                }
+
+                if !skinStore.triEdgeSets.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(skinStore.triEdgeSets) { triSet in
+                                let isCurrentSet = linkingOn && activeSet?.setId == triSet.setId
+                                Button {
+                                    preferences.triEdgeSkinLinkingEnabled = true
+                                    skinStore.selectSkin(id: triSet.edges.left)
+                                    onSkinApplied?(skinStore.activeSkin)
+                                } label: {
+                                    Text(triSet.setName)
+                                        .font(.system(size: 10.5, weight: isCurrentSet ? .semibold : .medium))
+                                        .foregroundStyle(isCurrentSet ? tokens.activePillText : tokens.secondaryText)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4.5)
+                                        .background(
+                                            Capsule(style: .continuous)
+                                                .fill(isCurrentSet ? tokens.activePillFill : tokens.subtleSurface)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("edgedeck.skins.triEdgeSet.\(triSet.setId)")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("edgedeck.skins.triEdgeLinkingCard")
+    }
+
+    private func triEdgeRolePill(
+        edgeLabel: String,
+        skinID: String,
+        tokens: EdgeChromeTokens
+    ) -> some View {
+        let rawName = skinStore.skin(for: skinID)?.name ?? skinID
+        let shortName = rawName.components(separatedBy: " · ").first ?? rawName
+        return HStack(spacing: 4) {
+            Text(edgeLabel)
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(tokens.accent)
+            Text(shortName)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(tokens.primaryText)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3.5)
+        .frame(maxWidth: .infinity)
+        .background(
+            Capsule(style: .continuous)
+                .fill(tokens.subtleSurface)
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(tokens.hairline, lineWidth: 0.5)
+                .allowsHitTesting(false)
+        )
     }
 
     // MARK: - 0. Dual Surface Style Override Control ([跟随皮肤 | 卡片 | 三线])
@@ -360,6 +633,20 @@ public struct EdgeSkinMarketplaceView: View {
                 )
             }
         }
+    }
+
+    // MARK: - 0B. Live Opacity Control Card (Wallpaper & Sidebar Glass)
+
+    private func liveOpacityControlCard(tokens: EdgeChromeTokens) -> some View {
+        EdgeGlassCard(cornerRadius: EdgeArchitecturalMetrics.innerCardCornerRadius, padding: 13) {
+            EdgeSkinOpacityControlsView(
+                preferences: preferences,
+                skinStore: skinStore,
+                compact: false
+            )
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("edgedeck.skins.liveOpacityCard")
     }
 
     // MARK: - 1. Prominent Venom Liquid Edge Toggle Card
@@ -460,17 +747,357 @@ public struct EdgeSkinMarketplaceView: View {
         }
     }
 
-    // MARK: - 2. Skin Gallery Grid (11 Built-In + Custom Skins)
+    // MARK: - 2A. Featured Theme Wallpaper Skins Section
 
-    private func skinGallerySection(tokens: EdgeChromeTokens) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
+    @ViewBuilder
+    private func wallpaperSkinsSection(tokens: EdgeChromeTokens) -> some View {
+        let items = wallpaperSkins
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(alignment: .center, spacing: 6) {
+                    Image(systemName: "photo.artframe")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(tokens.accent)
+
+                    Text("主题壁纸皮肤")
+                        .font(.system(size: 13, weight: .semibold))
+                        .tracking(-0.15)
+                        .foregroundStyle(tokens.primaryText)
+
+                    Text("\(items.count) 款")
+                        .font(.system(size: 10, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(tokens.secondaryText)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule(style: .continuous).fill(tokens.subtleSurface))
+
+                    Spacer(minLength: 4)
+
+                    Text("侧栏沉浸壁纸 · 自适应对比遮罩")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(tokens.tertiaryText)
+                        .lineLimit(1)
+                }
+
+                LazyVGrid(columns: Self.wallpaperColumns, spacing: 10) {
+                    ForEach(items) { skin in
+                        wallpaperSkinCard(skin: skin, tokens: tokens)
+                    }
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("edgedeck.skins.wallpaperSection")
+        }
+    }
+
+    private func wallpaperSkinCard(
+        skin: EdgeSkinDefinition,
+        tokens: EdgeChromeTokens
+    ) -> some View {
+        let isSelected = skinStore.activeSkinID == skin.id
+        let baseColor = EdgeChromePalette.color(hexString: skin.palette.baseHex)
+        let surfaceColor = EdgeChromePalette.color(hexString: skin.palette.surfaceHex)
+        let accentColor = EdgeChromePalette.color(hexString: skin.palette.accentHex)
+        let accentSecondary = EdgeChromePalette.color(hexString: skin.palette.accentSecondaryHex)
+        let primaryText = EdgeChromePalette.color(hexString: skin.palette.primaryTextHex)
+        let scrimColor = EdgeChromePalette.color(
+            hexString: skin.background?.scrimHex ?? skin.palette.baseHex
+        )
+        let bgOpacity = skin.background?.opacity ?? EdgeSkinBackground.defaultOpacity
+        let previewImage = EdgeSkinBackgroundCache.shared.thumbnailImage(for: skin, skinStore: skinStore)
+        let posterVerticalFraction: CGFloat = {
+            switch skin.background?.alignment ?? .bottom {
+            case .top, .topLeading, .topTrailing:
+                return 0.0
+            case .center, .leading, .trailing:
+                return 0.50
+            case .bottom, .bottomLeading, .bottomTrailing:
+                return 0.60
+            }
+        }()
+        let surfaceStyle = skin.material.resolvedSurfaceStyle
+
+        return VStack(alignment: .leading, spacing: 0) {
+            // Portrait poster preview (186pt height, layout-neutral full-bleed background so artwork stars)
+            VStack(alignment: .leading, spacing: 4) {
+                // Minimal top chrome confined strictly to top 36pt — leaves lower 70%+ character artwork unobstructed
+                HStack(spacing: 4) {
+                    Text(surfaceStyle.shortLabel)
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(skin.isDark ? Color.white.opacity(0.92) : primaryText)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(scrimColor.opacity(skin.isDark ? 0.54 : 0.68))
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(primaryText.opacity(0.18), lineWidth: 0.5)
+                        )
+
+                    Spacer(minLength: 4)
+
+                    if isSelected {
+                        HStack(spacing: 2.5) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 8.5, weight: .bold))
+                            Text("使用中")
+                                .font(.system(size: 8.5, weight: .semibold))
+                        }
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(accentColor.opacity(0.94))
+                        )
+                        .shadow(color: Color.black.opacity(0.32), radius: 2.5, x: 0, y: 1)
+                    }
+                }
+                .frame(height: 15)
+
+                // Whisper-subtle frosted mini search/row hint (height: 18) signaling sidebar context
+                HStack(spacing: 5) {
+                    if surfaceStyle == .hairline {
+                        RoundedRectangle(cornerRadius: 1, style: .continuous)
+                            .fill(accentColor)
+                            .frame(width: 2, height: 10)
+                    } else {
+                        Circle()
+                            .fill(accentColor)
+                            .frame(width: 5, height: 5)
+                    }
+
+                    Capsule(style: .continuous)
+                        .fill(primaryText.opacity(0.76))
+                        .frame(width: 42, height: 2.5)
+
+                    Spacer(minLength: 4)
+
+                    Capsule(style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [accentColor.opacity(0.92), accentSecondary.opacity(0.85)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: 14, height: 3.5)
+                }
+                .padding(.horizontal, 6.5)
+                .frame(height: 18)
+                .background {
+                    if surfaceStyle == .cards {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(surfaceColor.opacity(skin.isDark ? 0.38 : 0.52))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(
+                                        skin.isDark ? Color.white.opacity(0.18) : Color.white.opacity(0.78),
+                                        lineWidth: 0.5
+                                    )
+                            )
+                    } else {
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            Rectangle()
+                                .fill(primaryText.opacity(0.22))
+                                .frame(height: 0.5)
+                        }
+                    }
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 7)
+            .padding(.top, 6.5)
+            .padding(.bottom, 6)
+            .frame(maxWidth: .infinity)
+            .frame(height: 186, alignment: .topLeading)
+            .background {
+                ZStack {
+                    LinearGradient(
+                        colors: [baseColor, surfaceColor],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+
+                    if let previewImage {
+                        GeometryReader { geo in
+                            let imgSize = previewImage.size
+                            let scale = max(
+                                geo.size.width / max(1, imgSize.width),
+                                geo.size.height / max(1, imgSize.height)
+                            )
+                            let scaledW = imgSize.width * scale
+                            let scaledH = imgSize.height * scale
+                            let overflowY = max(0, scaledH - geo.size.height)
+
+                            Image(nsImage: previewImage)
+                                .resizable()
+                                .interpolation(.high)
+                                .frame(width: scaledW, height: scaledH)
+                                .offset(y: -overflowY * posterVerticalFraction)
+                                .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+                                .clipped()
+                        }
+                        .opacity(min(0.98, max(0.86, bgOpacity + 0.12)))
+                    }
+
+                    // Feather-light top + bottom vignette so character/scenery stays vibrant and unobstructed
+                    LinearGradient(
+                        stops: [
+                            .init(color: scrimColor.opacity(0.42), location: 0.00),
+                            .init(color: scrimColor.opacity(0.04), location: 0.28),
+                            .init(color: Color.clear, location: 0.56),
+                            .init(color: scrimColor.opacity(0.26), location: 1.00),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(
+                        isSelected ? accentColor.opacity(0.84) : primaryText.opacity(0.14),
+                        lineWidth: isSelected ? 1.25 : 0.6
+                    )
+                    .allowsHitTesting(false)
+            )
+            .padding([.top, .horizontal], 5)
+
+            // Compact poster footer: full-width title & subtitle + streamlined export/apply controls
+            VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 1.5) {
+                    HStack(spacing: 4) {
+                        Text(skin.name)
+                            .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(tokens.primaryText)
+                            .lineLimit(1)
+
+                        if !skin.isBuiltIn {
+                            Text("自定义")
+                                .font(.system(size: 8, weight: .semibold))
+                                .foregroundStyle(accentColor)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(accentColor.opacity(tokens.isDark ? 0.18 : 0.12))
+                                )
+                        }
+                    }
+
+                    Text(skin.subtitle.isEmpty ? skin.id : skin.subtitle)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(tokens.tertiaryText)
+                        .lineLimit(1)
+                }
+
+                HStack(alignment: .center, spacing: 4) {
+                    HStack(spacing: 2.5) {
+                        Circle()
+                            .fill(accentColor)
+                            .frame(width: 6, height: 6)
+                        Circle()
+                            .fill(accentSecondary)
+                            .frame(width: 6, height: 6)
+                    }
+
+                    Spacer(minLength: 2)
+
+                    Button {
+                        exportSkinArchive(skin)
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 9.5, weight: .medium))
+                    }
+                    .buttonStyle(EdgeIconButtonStyle(size: 20))
+                    .help("导出「\(skin.name)」为 .edgedeckskin")
+
+                    if !skin.isBuiltIn {
+                        Button {
+                            deleteCustomSkin(skin)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 9.5, weight: .medium))
+                        }
+                        .buttonStyle(EdgeIconButtonStyle(size: 20))
+                        .help("删除自定义皮肤「\(skin.name)」")
+                        .accessibilityIdentifier("edgedeck.skins.delete.\(skin.id)")
+                    }
+
+                    if isSelected {
+                        Text("已应用")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(accentColor)
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2.5)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(accentColor.opacity(tokens.isDark ? 0.18 : 0.12))
+                            )
+                    } else {
+                        Button("应用") {
+                            applySkin(skin)
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(tokens.accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(tokens.accent.opacity(tokens.isDark ? 0.16 : 0.10))
+                        )
+                    }
+                }
+            }
+            .padding(.horizontal, 7.5)
+            .padding(.top, 6.5)
+            .padding(.bottom, 7.5)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(
+                    isSelected
+                        ? accentColor.opacity(tokens.isDark ? 0.16 : 0.10)
+                        : tokens.cardTop
+                )
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(
+                    isSelected ? accentColor.opacity(0.80) : tokens.hairline,
+                    lineWidth: isSelected ? 1.3 : 0.65
+                )
+                .allowsHitTesting(false)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .onTapGesture {
+            applySkin(skin)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("edgedeck.skins.card.\(skin.id)")
+    }
+
+    // MARK: - 2B. Classic Palette & Material Skins Grid (12 Presets + Custom Palette Skins)
+
+    private func paletteSkinsSection(tokens: EdgeChromeTokens) -> some View {
+        let items = paletteSkins
+        return VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .center, spacing: 6) {
-                Text("皮肤陈列室")
+                Text("纯色与材质皮肤")
                     .font(.system(size: 12.5, weight: .semibold))
                     .tracking(-0.15)
                     .foregroundStyle(tokens.primaryText)
 
-                Text("\(skinStore.skins.count) 款")
+                Text("\(items.count) 款")
                     .font(.system(size: 10, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(tokens.secondaryText)
@@ -479,19 +1106,10 @@ public struct EdgeSkinMarketplaceView: View {
                     .background(Capsule(style: .continuous).fill(tokens.subtleSurface))
 
                 Spacer(minLength: 4)
-
-                Button("恢复默认曜石黑") {
-                    skinStore.resetToDefaultSkin()
-                    draft.load(from: skinStore.activeSkin)
-                    onSkinApplied?(skinStore.activeSkin)
-                    showStatus("已恢复默认「曜石纯黑」皮肤", isError: false)
-                }
-                .buttonStyle(EdgeTextActionButtonStyle())
-                .accessibilityIdentifier("edgedeck.skins.resetDefault")
             }
 
             LazyVGrid(columns: Self.galleryColumns, spacing: 8) {
-                ForEach(skinStore.skins) { skin in
+                ForEach(items) { skin in
                     skinGalleryCard(skin: skin, tokens: tokens)
                 }
             }
@@ -796,7 +1414,7 @@ public struct EdgeSkinMarketplaceView: View {
                 // Precision Sliders (Pure In-Memory State, Zero Disk Writes)
                 VStack(alignment: .leading, spacing: 9) {
                     studioSliderRow(
-                        title: "玻璃透明度",
+                        title: "默认玻璃不透明度",
                         valueText: "\(Int((draft.baseTintOpacity * 100).rounded()))%",
                         value: $draft.baseTintOpacity,
                         range: EdgeSkinSanitizer.baseTintOpacityRange,
@@ -1340,17 +1958,30 @@ public struct EdgeSkinMarketplaceView: View {
         let baseName = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
         let suggestedID = EdgeSkinSanitizer.sanitizeIdentifier(baseName.isEmpty ? "custom-skin" : baseName)
         let exportable = draft.sanitizeResult(id: suggestedID).skin
+        exportSkinArchive(exportable)
+    }
+
+    private func exportSkinArchive(_ skin: EdgeSkinDefinition) {
+        let suggestedID = EdgeSkinSanitizer.sanitizeIdentifier(skin.id)
 
         let panel = NSSavePanel()
         panel.title = "导出 EdgeDeck 皮肤包"
         panel.prompt = "导出"
         panel.canCreateDirectories = true
-        panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = "\(suggestedID).edgedeckskin.json"
+        var allowed: [UTType] = [.zip, .json]
+        if let skinType = UTType(filenameExtension: "edgedeckskin") {
+            allowed.insert(skinType, at: 0)
+        }
+        panel.allowedContentTypes = allowed
+        panel.nameFieldStringValue = "\(suggestedID).edgedeckskin"
 
         guard panel.runModal() == .OK, let destinationURL = panel.url else { return }
         do {
-            try skinStore.exportSkinJSON(exportable, to: destinationURL)
+            if destinationURL.pathExtension.lowercased() == "json" {
+                try skinStore.exportSkinJSON(skin, to: destinationURL)
+            } else {
+                try skinStore.exportSkinArchive(skin, to: destinationURL)
+            }
             showStatus("已导出皮肤包：\(destinationURL.lastPathComponent)", isError: false)
         } catch {
             showStatus("导出失败：\(error.localizedDescription)", isError: true)
@@ -1359,16 +1990,26 @@ public struct EdgeSkinMarketplaceView: View {
 
     private func importSkinPackage() {
         let panel = NSOpenPanel()
-        panel.title = "导入 EdgeDeck 皮肤包"
+        panel.title = "导入 EdgeDeck 皮肤包 (.edgedeckskin / .json)"
         panel.prompt = "导入"
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.json]
+        var allowed: [UTType] = [.zip, .json]
+        if let skinType = UTType(filenameExtension: "edgedeckskin") {
+            allowed.insert(skinType, at: 0)
+        }
+        panel.allowedContentTypes = allowed
 
         guard panel.runModal() == .OK, let sourceURL = panel.url else { return }
+        let ext = sourceURL.pathExtension.lowercased()
+        guard ext == "edgedeckskin" || ext == "zip" || ext == "json" else {
+            showStatus("仅支持导入 .edgedeckskin、.zip 或 .json 皮肤文件", isError: true)
+            return
+        }
         do {
-            let imported = try skinStore.importSkinJSON(from: sourceURL)
+            let imported = try skinStore.importSkin(from: sourceURL)
+            EdgeSkinBackgroundCache.shared.purge()
             skinStore.selectSkin(id: imported.id)
             draft.load(from: imported)
             onSkinApplied?(imported)
@@ -1423,6 +2064,261 @@ private struct EdgeMiniVenomBulgeShape: Shape, Sendable {
             config: miniConfig
         )
         return Path(cgPath)
+    }
+}
+
+// MARK: - Reusable Live Transparency Controls (Wallpaper & Sidebar Glass)
+
+/// Apple-native reusable real-time transparency sliders for both the Skin Marketplace live card
+/// and the Sidebar's inline ⚙️ Settings drawer.
+/// Dragging updates in-memory live previews at 60fps with ZERO UserDefaults disk writes;
+/// persistence happens strictly on drag release (`editing == false`) or explicit Reset.
+@MainActor
+public struct EdgeSkinOpacityControlsView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.edgeAppearanceMode) private var appearanceMode
+    @Environment(\.edgeActiveSkin) private var envActiveSkin
+
+    @ObservedObject public var preferences: EdgeDeckPreferences
+    @ObservedObject public var skinStore: EdgeSkinStore
+    public let compact: Bool
+
+    @State private var wallpaperDraft: Double
+    @State private var panelOpacityDraft: Double
+    @State private var isEditingWallpaper: Bool = false
+    @State private var isEditingPanelOpacity: Bool = false
+    @State private var hasPendingWallpaperCommit: Bool = false
+    @State private var hasPendingPanelCommit: Bool = false
+
+    public init(
+        preferences: EdgeDeckPreferences = .shared,
+        skinStore: EdgeSkinStore = .shared,
+        compact: Bool = false
+    ) {
+        self.preferences = preferences
+        self.skinStore = skinStore
+        self.compact = compact
+        let activeDefaultPanel = EdgeDeckPreferences.clampSkinPanelOpacity(
+            EdgeSkinSanitizer.sanitize(skinStore.activeSkin).material.baseTintOpacity
+        )
+        self._wallpaperDraft = State(initialValue: preferences.effectiveSkinBackgroundIntensity)
+        self._panelOpacityDraft = State(
+            initialValue: preferences.effectiveSkinPanelOpacity(defaultOpacity: activeDefaultPanel)
+        )
+    }
+
+    private var activeSkin: EdgeSkinDefinition {
+        envActiveSkin ?? skinStore.activeSkin
+    }
+
+    private var tokens: EdgeChromeTokens {
+        EdgeChromePalette.tokens(
+            for: appearanceMode,
+            activeSkin: activeSkin,
+            colorScheme: colorScheme
+        )
+    }
+
+    private var activeSkinDefaultPanelOpacity: Double {
+        EdgeDeckPreferences.clampSkinPanelOpacity(activeSkin.material.baseTintOpacity)
+    }
+
+    private var currentWallpaperIntensity: Double {
+        isEditingWallpaper
+            ? wallpaperDraft
+            : preferences.effectiveSkinBackgroundIntensity
+    }
+
+    private var currentPanelOpacity: Double {
+        isEditingPanelOpacity
+            ? panelOpacityDraft
+            : preferences.effectiveSkinPanelOpacity(defaultOpacity: activeSkinDefaultPanelOpacity)
+    }
+
+    private var isUsingDefaultPanelOpacity: Bool {
+        (preferences.liveSkinPanelOpacityPreview ?? preferences.skinPanelOpacityOverride) == nil
+    }
+
+    private var wallpaperBinding: Binding<Double> {
+        Binding(
+            get: { currentWallpaperIntensity },
+            set: { newValue in
+                let clamped = EdgeDeckPreferences.clampSkinBackgroundIntensity(newValue)
+                wallpaperDraft = clamped
+                hasPendingWallpaperCommit = true
+                preferences.liveSkinBackgroundIntensityPreview = clamped
+            }
+        )
+    }
+
+    private var panelOpacityBinding: Binding<Double> {
+        Binding(
+            get: { currentPanelOpacity },
+            set: { newValue in
+                let clamped = EdgeDeckPreferences.clampSkinPanelOpacity(newValue)
+                panelOpacityDraft = clamped
+                hasPendingPanelCommit = true
+                preferences.liveSkinPanelOpacityPreview = clamped
+            }
+        )
+    }
+
+    public var body: some View {
+        let resolvedTokens = tokens
+        let hasWallpaper = activeSkin.hasBackgroundImage
+        let wallpaperPercent = Int((currentWallpaperIntensity * 100).rounded())
+        let panelPercent = Int((currentPanelOpacity * 100).rounded())
+
+        VStack(alignment: .leading, spacing: compact ? 8 : 10) {
+            // Header + conditional Reset
+            HStack(alignment: .center, spacing: 6) {
+                Image(systemName: "circle.lefthalf.filled")
+                    .font(.system(size: compact ? 11 : 12, weight: .semibold))
+                    .foregroundStyle(resolvedTokens.accent)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(compact ? "实时透明度" : "实时透明度控制")
+                        .font(.system(size: compact ? 11.5 : 12.5, weight: .semibold))
+                        .foregroundStyle(resolvedTokens.primaryText)
+
+                    if !compact {
+                        Text("拖动即实时生效，无需另存自定义皮肤")
+                            .font(.system(size: 10))
+                            .foregroundStyle(resolvedTokens.secondaryText)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                if preferences.hasCustomOpacityOverrides {
+                    if compact {
+                        Button("重置") {
+                            resetOverrides()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(resolvedTokens.accent)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(resolvedTokens.accent.opacity(resolvedTokens.isDark ? 0.16 : 0.11))
+                        )
+                        .accessibilityIdentifier("edgedeck.skins.opacity.reset")
+                    } else {
+                        Button("重置") {
+                            resetOverrides()
+                        }
+                        .buttonStyle(EdgeTextActionButtonStyle())
+                        .accessibilityIdentifier("edgedeck.skins.opacity.reset")
+                    }
+                }
+            }
+
+            // Slider 1: Wallpaper Background Opacity (0%–120%)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text("壁纸透明度")
+                        .font(.system(size: compact ? 10.5 : 11, weight: .medium))
+                        .foregroundStyle(hasWallpaper ? resolvedTokens.secondaryText : resolvedTokens.tertiaryText)
+
+                    Spacer(minLength: 4)
+
+                    Text(wallpaperPercent == 0 ? "隐藏" : "\(wallpaperPercent)%")
+                        .font(.system(size: compact ? 10 : 10.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(hasWallpaper ? resolvedTokens.primaryText : resolvedTokens.tertiaryText)
+                }
+
+                Slider(
+                    value: wallpaperBinding,
+                    in: EdgeDeckPreferences.skinBackgroundIntensityRange,
+                    step: 0.05
+                ) { editing in
+                    isEditingWallpaper = editing
+                    if !editing {
+                        preferences.liveSkinBackgroundIntensityPreview = nil
+                        if hasPendingWallpaperCommit {
+                            hasPendingWallpaperCommit = false
+                            let clamped = EdgeDeckPreferences.clampSkinBackgroundIntensity(wallpaperDraft)
+                            if abs(preferences.skinBackgroundIntensity - clamped) > 0.001 {
+                                preferences.skinBackgroundIntensity = clamped
+                            }
+                        }
+                    }
+                }
+                .controlSize(.small)
+                .tint(resolvedTokens.accent)
+                .disabled(!hasWallpaper)
+                .opacity(hasWallpaper ? 1.0 : 0.55)
+                .accessibilityIdentifier("edgedeck.skins.wallpaperIntensitySlider")
+
+                if !hasWallpaper {
+                    Text("当前为纯色皮肤，切换壁纸皮肤后生效")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(resolvedTokens.tertiaryText)
+                        .lineLimit(1)
+                }
+            }
+
+            // Slider 2: Sidebar Glass Opacity (40%–100%, works on every skin)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text("侧栏玻璃不透明度")
+                        .font(.system(size: compact ? 10.5 : 11, weight: .medium))
+                        .foregroundStyle(resolvedTokens.secondaryText)
+
+                    Spacer(minLength: 4)
+
+                    if isUsingDefaultPanelOpacity {
+                        Text("默认")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(resolvedTokens.secondaryText)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(resolvedTokens.subtleSurface)
+                            )
+                    }
+
+                    Text("\(panelPercent)%")
+                        .font(.system(size: compact ? 10 : 10.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(resolvedTokens.primaryText)
+                }
+
+                Slider(
+                    value: panelOpacityBinding,
+                    in: EdgeDeckPreferences.skinPanelOpacityRange,
+                    step: 0.02
+                ) { editing in
+                    isEditingPanelOpacity = editing
+                    if !editing {
+                        preferences.liveSkinPanelOpacityPreview = nil
+                        if hasPendingPanelCommit {
+                            hasPendingPanelCommit = false
+                            let clamped = EdgeDeckPreferences.clampSkinPanelOpacity(panelOpacityDraft)
+                            if preferences.skinPanelOpacityOverride.map({ abs($0 - clamped) > 0.001 }) ?? true {
+                                preferences.skinPanelOpacityOverride = clamped
+                            }
+                        }
+                    }
+                }
+                .controlSize(.small)
+                .tint(resolvedTokens.accent)
+                .accessibilityIdentifier("edgedeck.skins.panelOpacitySlider")
+            }
+        }
+    }
+
+    private func resetOverrides() {
+        hasPendingWallpaperCommit = false
+        hasPendingPanelCommit = false
+        isEditingWallpaper = false
+        isEditingPanelOpacity = false
+        preferences.resetOpacityOverrides()
     }
 }
 
@@ -1534,6 +2430,14 @@ public struct EdgeSkinCompactPickerSection: View {
                         .fill(tokens.subtleSurface)
                 )
             }
+
+            Divider().overlay(tokens.hairline)
+
+            EdgeSkinOpacityControlsView(
+                preferences: preferences,
+                skinStore: skinStore,
+                compact: true
+            )
 
             Divider().overlay(tokens.hairline)
 

@@ -69,7 +69,7 @@ public enum EdgeHubSection: String, CaseIterable, Identifiable, Sendable {
     public var displayName: String {
         switch self {
         case .marketplace: return "插件市场"
-        case .skins: return "皮肤与毒液"
+        case .skins: return "皮肤与图标"
         case .agentStudio: return "让 Agent 创造"
         case .workbench: return "扩展工作台"
         }
@@ -96,6 +96,7 @@ public final class EdgeWorkbenchWindowController: NSWindowController, NSWindowDe
         @Published var marketplaceTab: EdgeMarketplaceTab = .curated
         @Published var marketplaceCategory: EdgeMarketplaceCategory = .all
         @Published var marketplaceViewMode: EdgeMarketplaceViewMode = .showcase
+        @Published var skinMarketTab: EdgeAppearanceMarketTab = .skins
         @Published var presentStarterSheet: Bool = false
         @Published var renderStarterSheetInlineForSnapshot: Bool = false
         @Published var agentMode: EdgeAgentTaskMode = .createExtension
@@ -135,6 +136,7 @@ public final class EdgeWorkbenchWindowController: NSWindowController, NSWindowDe
         marketplaceTab: EdgeMarketplaceTab? = nil,
         marketplaceCategory: EdgeMarketplaceCategory? = nil,
         marketplaceViewMode: EdgeMarketplaceViewMode? = nil,
+        skinMarketTab: EdgeAppearanceMarketTab = .skins,
         presentStarterSheet: Bool = false,
         agentMode: EdgeAgentTaskMode? = nil,
         agentTargetExtensionID: String? = nil,
@@ -170,6 +172,7 @@ public final class EdgeWorkbenchWindowController: NSWindowController, NSWindowDe
         if let marketplaceViewMode {
             selectionState.marketplaceViewMode = marketplaceViewMode
         }
+        selectionState.skinMarketTab = skinMarketTab
         selectionState.presentStarterSheet = presentStarterSheet
         selectionState.renderStarterSheetInlineForSnapshot = false
         if let agentMode {
@@ -230,6 +233,7 @@ public final class EdgeWorkbenchWindowController: NSWindowController, NSWindowDe
         marketplaceTab: EdgeMarketplaceTab = .installed,
         marketplaceCategory: EdgeMarketplaceCategory = .all,
         marketplaceViewMode: EdgeMarketplaceViewMode = .showcase,
+        skinMarketTab: EdgeAppearanceMarketTab = .skins,
         presentStarterSheet: Bool = false,
         selectedExtensionID: String? = nil,
         agentMode: EdgeAgentTaskMode = .createExtension,
@@ -253,6 +257,7 @@ public final class EdgeWorkbenchWindowController: NSWindowController, NSWindowDe
         selectionState.marketplaceTab = marketplaceTab
         selectionState.marketplaceCategory = marketplaceCategory
         selectionState.marketplaceViewMode = marketplaceViewMode
+        selectionState.skinMarketTab = skinMarketTab
         selectionState.presentStarterSheet = presentStarterSheet
         selectionState.renderStarterSheetInlineForSnapshot = presentStarterSheet
         selectionState.agentMode = agentMode
@@ -501,6 +506,7 @@ private struct EdgeHubContainerView: View {
                     EdgeSkinMarketplaceView(
                         preferences: preferences,
                         skinStore: skinStore,
+                        initialMarketTab: selection.skinMarketTab,
                         onAskAgentForSkin: {
                             selection.agentMode = .createSkin
                             selection.agentTargetExtensionID = nil

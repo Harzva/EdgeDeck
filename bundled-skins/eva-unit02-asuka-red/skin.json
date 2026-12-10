@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "eva-unit02-asuka-red",
+  "name": "二号机 · 明日香赤焰",
+  "subtitle": "NERV 机甲三号阵 · 右缘｜深红机甲兽化启动，橙金力场破天际",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#18080A",
+    "surfaceHex": "#2B0F13",
+    "elevatedHex": "#3E161C",
+    "accentHex": "#EF4444",
+    "accentSecondaryHex": "#F97316",
+    "primaryTextHex": "#FEF2F2",
+    "secondaryTextHex": "#FCA5A5"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#18080A",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

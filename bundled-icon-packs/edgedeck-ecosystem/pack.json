@@ -1,0 +1,370 @@
+{
+  "schemaVersion": 1,
+  "id": "edgedeck-ecosystem",
+  "name": "EdgeDeck 生态图标包",
+  "subtitle": "零网络开箱匹配 EdgeDeck、Bot Studio、DSH、WeMediaBot、CLI Agents 与本地工作台",
+  "version": "1.0.0",
+  "author": "EdgeDeck",
+  "category": "ecosystem",
+  "enabledByDefault": true,
+  "entries": [
+    {
+      "id": "edgedeck",
+      "name": "EdgeDeck",
+      "iconFile": "icons/edgedeck.png",
+      "badgeStyle": {
+        "paddingRatio": 0.0,
+        "cornerStyle": "fullBleed"
+      },
+      "match": {
+        "pathKeywords": ["edgedeck"],
+        "titleKeywords": ["edgedeck"],
+        "priorityBoost": 20
+      }
+    },
+    {
+      "id": "botstudio",
+      "name": "Bot Studio",
+      "iconFile": "icons/botstudio.png",
+      "badgeStyle": {
+        "paddingRatio": 0.0,
+        "cornerStyle": "fullBleed"
+      },
+      "match": {
+        "hostPorts": ["127.0.0.1:3182", "127.0.0.1:4176"],
+        "ports": [3182, 4176],
+        "pathKeywords": ["botstudio", "bot-studio"],
+        "titleKeywords": ["botstudio", "bot studio", "bot 团队"],
+        "priorityBoost": 20
+      }
+    },
+    {
+      "id": "deepseek-harness",
+      "name": "DeepSeek Harness",
+      "iconFile": "icons/deepseek-harness.png",
+      "badgeStyle": {
+        "backgroundHex": "#0E1733",
+        "paddingRatio": 0.14,
+        "cornerStyle": "rounded"
+      },
+      "match": {
+        "hostPorts": ["127.0.0.1:3080"],
+        "ports": [3080],
+        "pathKeywords": ["deepseek-harness", "dsh"],
+        "titleKeywords": ["deepseek harness", "dsh"],
+        "priorityBoost": 20
+      }
+    },
+    {
+      "id": "wemediabot",
+      "name": "WeMediaBot",
+      "iconFile": "icons/wemediabot.png",
+      "badgeStyle": {
+        "backgroundHex": "#101E24",
+        "paddingRatio": 0.10,
+        "cornerStyle": "rounded"
+      },
+      "match": {
+        "hostPorts": ["127.0.0.1:3847"],
+        "ports": [3847],
+        "pathKeywords": ["wemediabot"],
+        "titleKeywords": ["wemediabot"],
+        "priorityBoost": 20
+      }
+    },
+    {
+      "id": "contextstudio",
+      "name": "ContextStudio",
+      "iconFile": "icons/contextstudio.png",
+      "badgeStyle": {
+        "backgroundHex": "#181A1F",
+        "paddingRatio": 0.08,
+        "cornerStyle": "rounded"
+      },
+      "match": {
+        "hostPorts": ["127.0.0.1:4318"],
+        "ports": [4318],
+        "pathKeywords": ["contexthub", "contextstudio", "contextpress"],
+        "titleKeywords": ["contextstudio", "contexthub", "contextpress", "contextasset"],
+        "priorityBoost": 25
+      }
+    },
+    {
+      "id": "watchpaw",
+      "name": "WatchPaw",
+      "iconFile": "icons/watchpaw.png",
+      "badgeStyle": {
+        "paddingRatio": 0.0,
+        "cornerStyle": "fullBleed"
+      },
+      "match": {
+        "pathKeywords": ["watchpaw"],
+        "titleKeywords": ["watchpaw"],
+        "priorityBoost": 20
+      }
+    },
+    {
+      "id": "n8n",
+      "name": "n8n",
+      "iconFile": "icons/n8n.png",
+      "badgeStyle": {
+        "backgroundHex": "#1B1626",
+        "paddingRatio": 0.10,
+        "cornerStyle": "rounded"
+      },
+      "match": {
+        "hostPorts": ["127.0.0.1:5678"],
+        "ports": [5678],
+        "domains": ["n8n.io"],
+        "titleKeywords": ["n8n"],
+        "priorityBoost": 20
+      }
+    },
+    {
+      "id": "team-hub",
+      "name": "Team Hub",
+      "iconFile": "icons/team-hub.png",
+      "badgeStyle": {
+        "backgroundHex": "#121A32",
+        "paddingRatio": 0.10,
+        "cornerStyle": "rounded"
+      },
+      "match": {
+        "hostPorts": ["127.0.0.1:3090"],
+        "ports": [3090],
+        "titleKeywords": ["team hub", "cowork"],
+        "priorityBoost": 15
+      }
+    },
+    {
+      "id": "talkcraft",
+      "name": "TalkCraft",
+      "iconFile": "icons/talkcraft.png",
+      "badgeStyle": {
+        "backgroundHex": "#1B1330",
+        "paddingRatio": 0.10,
+        "cornerStyle": "rounded"
+      },
+      "match": {
+        "hostPorts": ["127.0.0.1:5199"],
+        "ports": [5199],
+        "pathKeywords": ["talkcraft"],
+        "titleKeywords": ["talkcraft", "动效工作台"],
+        "priorityBoost": 15
+      }
+    },
+    {
+      "id": "h5magic",
+      "name": "H5Magic",
+      "iconFile": "icons/h5magic.png",
+      "badgeStyle": {
+        "backgroundHex": "#0E1F2E",
+        "paddingRatio": 0.10,
+        "cornerStyle": "rounded"
+      },
+      "match": {
+        "pathKeywords": ["h5magic"],
+        "titleKeywords": ["h5magic", "科研绘图"],
+        "priorityBoost": 15
+      }
+    },
+    {
+      "id": "voice-audition",
+      "name": "音色试听台",
+      "iconFile": "icons/voice-audition.png",
+      "badgeStyle": {
+        "backgroundHex": "#261224",
+        "paddingRatio": 0.10,
+        "cornerStyle": "rounded"
+      },
+      "match": {
+        "pathKeywords": ["voice-audition", "音色试听"],
+        "titleKeywords": ["音色试听", "voice audition", "tts"],
+        "priorityBoost": 25
+      }
+    },
+    {
+      "id": "video-downloader",
+      "name": "视频下载工具",
+      "iconFile": "icons/video-downloader.png",
+      "badgeStyle": {
+        "backgroundHex": "#251B0E",
+        "paddingRatio": 0.10,
+        "cornerStyle": "rounded"
+      },
+      "match": {
+        "domains": ["changfengbox.top"],
+        "pathKeywords": ["wechatvideo"],
+        "titleKeywords": ["视频号下载", "视频下载"],
+        "priorityBoost": 15
+      }
+    },
+    {
+      "id": "agy",
+      "name": "Antigravity CLI",
+      "iconFile": "icons/agy.png",
+      "badgeStyle": {
+        "backgroundHex": "#111827",
+        "paddingRatio": 0.14,
+        "cornerStyle": "rounded"
+      },
+      "match": {
+        "titleKeywords": ["antigravity", "agy"],
+        "priorityBoost": 10
+      }
+    },
+    {
+      "id": "codex",
+      "name": "Codex CLI",
+      "iconFile": "icons/codex.png",
+      "badgeStyle": {
+        "paddingRatio": 0.0,
+        "cornerStyle": "fullBleed"
+      },
+      "match": {
+        "titleKeywords": ["codex"],
+        "priorityBoost": 10
+      }
+    },
+    {
+      "id": "claude-code",
+      "name": "Claude Code",
+      "iconFile": "icons/claude-code.png",
+      "badgeStyle": {
+        "backgroundHex": "#231915",
+        "paddingRatio": 0.14,
+        "cornerStyle": "rounded"
+      },
+      "match": {
+        "titleKeywords": ["claude"],
+        "priorityBoost": 10
+      }
+    },
+    {
+      "id": "kimi",
+      "name": "Kimi Code",
+      "iconFile": "icons/kimi.png",
+      "badgeStyle": {
+        "backgroundHex": "#0E182B",
+        "paddingRatio": 0.12,
+        "cornerStyle": "rounded"
+      },
+      "match": {
+        "titleKeywords": ["kimi"],
+        "priorityBoost": 10
+      }
+    },
+    {
+      "id": "gemini-cli",
+      "name": "Gemini CLI",
+      "iconFile": "icons/gemini-cli.png",
+      "badgeStyle": {
+        "backgroundHex": "#10192D",
+        "paddingRatio": 0.14,
+        "cornerStyle": "rounded"
+      },
+      "match": {
+        "titleKeywords": ["gemini"],
+        "priorityBoost": 10
+      }
+    },
+    {
+      "id": "cursor-agent",
+      "name": "Cursor Agent",
+      "iconFile": "icons/cursor-agent.png",
+      "badgeStyle": {
+        "backgroundHex": "#F4F6FA",
+        "paddingRatio": 0.16,
+        "cornerStyle": "rounded"
+      },
+      "match": {
+        "titleKeywords": ["cursor"],
+        "priorityBoost": 10
+      }
+    },
+    {
+      "id": "qwen-cli",
+      "name": "Qwen CLI",
+      "iconFile": "icons/qwen-cli.png",
+      "badgeStyle": {
+        "backgroundHex": "#161430",
+        "paddingRatio": 0.14,
+        "cornerStyle": "rounded"
+      },
+      "match": {
+        "titleKeywords": ["qwen"],
+        "priorityBoost": 10
+      }
+    },
+    {
+      "id": "grok-cli",
+      "name": "Grok CLI",
+      "iconFile": "icons/grok-cli.png",
+      "badgeStyle": {
+        "backgroundHex": "#F4F6FA",
+        "paddingRatio": 0.16,
+        "cornerStyle": "rounded"
+      },
+      "match": {
+        "titleKeywords": ["grok"],
+        "priorityBoost": 10
+      }
+    },
+    {
+      "id": "workbench-research",
+      "name": "科研与实验工作台",
+      "iconFile": "icons/workbench-research.png",
+      "badgeStyle": {
+        "backgroundHex": "#0E222A",
+        "paddingRatio": 0.10,
+        "cornerStyle": "rounded"
+      },
+      "match": {
+        "titleKeywords": ["iclr", "bench", "科研", "论文", "实验"],
+        "priorityBoost": -20
+      }
+    },
+    {
+      "id": "workbench-video",
+      "name": "视频与剪辑工作台",
+      "iconFile": "icons/workbench-video.png",
+      "badgeStyle": {
+        "backgroundHex": "#28131B",
+        "paddingRatio": 0.10,
+        "cornerStyle": "rounded"
+      },
+      "match": {
+        "titleKeywords": ["视频", "剪辑", "成片", "影棚"],
+        "priorityBoost": -25
+      }
+    },
+    {
+      "id": "workbench-media",
+      "name": "素材与画廊工作台",
+      "iconFile": "icons/workbench-media.png",
+      "badgeStyle": {
+        "backgroundHex": "#0E241E",
+        "paddingRatio": 0.10,
+        "cornerStyle": "rounded"
+      },
+      "match": {
+        "titleKeywords": ["素材工作台", "素材", "画廊"],
+        "priorityBoost": -30
+      }
+    },
+    {
+      "id": "workbench-docs",
+      "name": "文档与主页工作台",
+      "iconFile": "icons/workbench-docs.png",
+      "badgeStyle": {
+        "backgroundHex": "#111E33",
+        "paddingRatio": 0.10,
+        "cornerStyle": "rounded"
+      },
+      "match": {
+        "titleKeywords": ["文档", "主页", "知识库", "docs"],
+        "priorityBoost": -35
+      }
+    }
+  ]
+}

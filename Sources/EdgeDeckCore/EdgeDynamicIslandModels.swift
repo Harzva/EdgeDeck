@@ -2,23 +2,27 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-/// Progressive 3-state single-row horizontal expansion lifecycle for EdgeDeck's flat top Dynamic Island
-/// (Option A: Flush Bezel Razor Strip, strictly `<= 42pt` vertical height across all states).
+/// Progressive 3-state tiered expansion lifecycle for EdgeDeck's top-pinned Dynamic Island:
+/// - `.compact` (`36–40pt`): Restrained top razor pill with circular character avatar badge & neon ring.
+/// - `.peek` (`88–100pt`): Hover liquid expansion revealing the top character skin banner artwork,
+///   current skin / tri-edge set header, drop slot & quick-send pills.
+/// - `.expanded` (`128–144pt`): Click / drag-in expansion revealing full top skin banner artwork,
+///   staged files preview list, expanded quick-send targets & one-click `Top Shelf` trigger.
 public enum EdgeDynamicIslandExpansionState: String, CaseIterable, Codable, Identifiable, Sendable {
-    /// Flush 28pt (or hardware-notch-aligned) razor strip with minimal Drop readiness indicator.
+    /// Restrained top-pinned strip (`36–40pt`) with circular character avatar badge & Drop indicator.
     case compact
-    /// Hover / drag-over single-row horizontal expansion (~490–560pt wide, <= 38pt tall) with active Drop slot & quick-relay targets.
+    /// Hover fluid liquid expansion (`88–100pt`) revealing top skin banner artwork, Drop slot & quick-send pills.
     case peek
-    /// Click-expanded single-row wide horizontal ribbon (~710–760pt wide, <= 42pt tall) with Drop slot, recent stashed drops & relay chips.
+    /// Click / drag-in full expansion (`128–144pt`) with top skin banner, staged files list, quick-send & Top Shelf button.
     case expanded
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
-        case .compact: return "贴顶极薄刃条"
-        case .peek: return "单行空投展开"
-        case .expanded: return "宽幅空投工作带"
+        case .compact: return "贴顶灵动头像条"
+        case .peek: return "悬停皮肤展开态"
+        case .expanded: return "完整空投皮肤工作带"
         }
     }
 }
@@ -84,12 +88,12 @@ public struct EdgeNotchSpec: Equatable, Sendable {
         return screenFrame.midX.rounded()
     }
 
-    /// Flush razor height matching the physical notch or macOS menu bar strip (`28–36pt`).
+    /// Restrained compact strip height matching the physical notch or macOS top bar (`36–40pt`).
     public var razorCompactHeight: CGFloat {
         if hasHardwareNotch {
-            return max(28, min(36, safeAreaTopInset.rounded()))
+            return max(36, min(40, safeAreaTopInset.rounded() + 4))
         }
-        return 28
+        return 38
     }
 
     @MainActor
@@ -213,6 +217,10 @@ public struct EdgeDynamicIslandLayout: Equatable, Sendable {
         return innerBody
     }
 
+    public func effectiveHorizontalOffset(relativeTo notch: EdgeNotchSpec) -> CGFloat {
+        (frame.midX - notch.notchCenterX).rounded()
+    }
+
     public init(
         state: EdgeDynamicIslandExpansionState,
         frame: CGRect,
@@ -234,50 +242,70 @@ public struct EdgeDynamicIslandLayout: Equatable, Sendable {
     }
 }
 
-/// Pure deterministic layout resolver for the Pure Option A Flush Razor Dynamic Island.
-/// Hard design invariant: ALL states remain strictly single-row flat (`frame.height <= 42pt`),
-/// flush `0pt` against `screenFrame.maxY`, expanding ONLY horizontally.
+/// Pure deterministic layout resolver for EdgeDeck's 3-state top-pinned Dynamic Island.
+/// Design invariants:
+/// - Always flush `0pt` against `screenFrame.maxY` with G2 concave top-bezel shoulders.
+/// - Strictly increasing tiered heights: `.compact` (`36–40pt`) < `.peek` (`88–100pt`) < `.expanded` (`128–144pt`).
+/// - Hardware notch avoidance: centered layouts on MacBook Notch displays preserve `notchCutoutWidth` & `notchCutoutHeight`
+///   so interactive controls never collide with the camera housing.
 public enum EdgeDynamicIslandGeometry {
-    /// Hard vertical height ceiling guaranteed across `.compact`, `.peek`, and `.expanded`.
-    public static let maxFlatHeight: CGFloat = 42
-    /// Default compact razor height on standard non-notch displays.
-    public static let defaultCompactRazorHeight: CGFloat = 28
+    /// Allowed height range for `.compact` (restrained avatar badge pill).
+    public static let compactHeightRange: ClosedRange<CGFloat> = 36...40
+    /// Allowed height range for `.peek` (hover character skin banner reveal).
+    public static let peekHeightRange: ClosedRange<CGFloat> = 88...100
+    /// Allowed height range for `.expanded` (full top skin banner + staged files + Top Shelf).
+    public static let expandedHeightRange: ClosedRange<CGFloat> = 128...144
+    /// Default compact height on standard non-notch displays (`38pt`, within `36–40pt`).
+    public static let defaultCompactRazorHeight: CGFloat = 38
+    /// Default peek height on standard non-notch displays (`94pt`, within `88–100pt`).
+    public static let defaultPeekHeight: CGFloat = 94
+    /// Default expanded height on standard non-notch displays (`138pt`, within `128–144pt`).
+    public static let defaultExpandedHeight: CGFloat = 138
+    /// Maximum vertical height ceiling for `.compact` state (`40pt`).
+    public static let maxCompactHeight: CGFloat = 40
+    /// Maximum vertical height ceiling across all states (`144pt`).
+    public static let maxExpandedHeight: CGFloat = 144
+    /// Magnetic snap zone around center X (`±12pt`).
+    public static let centerSnapThreshold: CGFloat = 12
 
     public static func resolveLayout(
         state: EdgeDynamicIslandExpansionState,
         notch: EdgeNotchSpec,
         telemetry: EdgeDynamicIslandTelemetrySnapshot = EdgeDynamicIslandTelemetrySnapshot(),
-        autoHideOnNonNotch: Bool = false
+        autoHideOnNonNotch: Bool = false,
+        horizontalOffset: CGFloat = 0
     ) -> EdgeDynamicIslandLayout {
         let topY = notch.screenFrame.maxY
-        let centerX = notch.notchCenterX
+        let safeOffset: CGFloat = horizontalOffset.isFinite ? horizontalOffset : 0
+        let targetCenterX = (notch.notchCenterX + safeOffset).rounded()
+        let useNotchCutout = notch.hasHardwareNotch && abs(safeOffset) < 1
         let minScreenX = notch.screenFrame.minX + 16
         let maxScreenX = notch.screenFrame.maxX - 16
         let maxAllowedWidth = max(180, maxScreenX - minScreenX)
 
         switch state {
         case .compact:
-            if notch.hasHardwareNotch {
+            if useNotchCutout {
                 let baseNotchW = notch.physicalNotchWidth
                 let earAllowance: CGFloat
                 if telemetry.isTendederoRunning && !telemetry.hasLiveActivity {
-                    earAllowance = 64
+                    earAllowance = 112
                 } else if telemetry.stashedDropCount > 0 {
-                    earAllowance = 156
+                    earAllowance = 232
                 } else {
-                    earAllowance = 136
+                    earAllowance = 208
                 }
-                let flareH: CGFloat = 14
-                let flareR: CGFloat = 10
+                let flareH: CGFloat = 18
+                let flareR: CGFloat = 13
                 let totalW = min(maxAllowedWidth, (baseNotchW + earAllowance + flareH * 2).rounded())
-                let height = min(maxFlatHeight, notch.razorCompactHeight)
-                let originX = clampOriginX(centerX: centerX, width: totalW, minX: minScreenX, maxX: maxScreenX)
+                let height = min(compactHeightRange.upperBound, max(compactHeightRange.lowerBound, notch.razorCompactHeight))
+                let originX = clampOriginX(centerX: targetCenterX, width: totalW, minX: minScreenX, maxX: maxScreenX)
                 return EdgeDynamicIslandLayout(
                     state: .compact,
                     frame: CGRect(x: originX, y: topY - height, width: totalW, height: height),
                     flareHeight: flareH,
                     flareReach: flareR,
-                    cornerRadius: 13,
+                    cornerRadius: 17,
                     isMinimizedBreathingStrip: false,
                     notchCutoutWidth: baseNotchW,
                     notchCutoutHeight: height
@@ -285,79 +313,101 @@ public enum EdgeDynamicIslandGeometry {
             } else {
                 let shouldMinimize = autoHideOnNonNotch && !telemetry.hasLiveActivity
                 if shouldMinimize {
-                    let w: CGFloat = 112
-                    let h: CGFloat = 6
-                    let originX = clampOriginX(centerX: centerX, width: w, minX: minScreenX, maxX: maxScreenX)
+                    let w: CGFloat = 148
+                    let h: CGFloat = 8
+                    let originX = clampOriginX(centerX: targetCenterX, width: w, minX: minScreenX, maxX: maxScreenX)
                     return EdgeDynamicIslandLayout(
                         state: .compact,
                         frame: CGRect(x: originX, y: topY - h, width: w, height: h),
-                        flareHeight: 4,
-                        flareReach: 3,
-                        cornerRadius: 3,
+                        flareHeight: 5,
+                        flareReach: 4,
+                        cornerRadius: 4,
                         isMinimizedBreathingStrip: true
                     )
                 }
                 let bodyW: CGFloat = telemetry.isTendederoRunning && !telemetry.hasLiveActivity
-                    ? 172
-                    : (telemetry.stashedDropCount > 0 ? 236 : 204)
-                let flareH: CGFloat = 14
+                    ? 236
+                    : (telemetry.stashedDropCount > 0 ? 328 : 292)
+                let flareH: CGFloat = 18
                 let totalW = min(maxAllowedWidth, bodyW + flareH * 2)
                 let height: CGFloat = defaultCompactRazorHeight
-                let originX = clampOriginX(centerX: centerX, width: totalW, minX: minScreenX, maxX: maxScreenX)
+                let originX = clampOriginX(centerX: targetCenterX, width: totalW, minX: minScreenX, maxX: maxScreenX)
                 return EdgeDynamicIslandLayout(
                     state: .compact,
                     frame: CGRect(x: originX, y: topY - height, width: totalW, height: height),
                     flareHeight: flareH,
-                    flareReach: 10,
-                    cornerRadius: 13,
+                    flareReach: 13,
+                    cornerRadius: 17,
                     isMinimizedBreathingStrip: false
                 )
             }
 
         case .peek:
-            // Strictly single-row flat horizontal expansion (36pt tall on standard screens, <= 38pt on notch screens)
-            let flareH: CGFloat = 18
-            let flareR: CGFloat = 13
-            let notchW = notch.hasHardwareNotch ? notch.physicalNotchWidth : 0
-            let bodyW: CGFloat = notch.hasHardwareNotch ? (notchW + 372) : 492
+            // Hover fluid liquid expansion (88–100pt tall) revealing top character skin banner artwork + 2-band controls
+            let flareH: CGFloat = 24
+            let flareR: CGFloat = 18
+            let notchW = useNotchCutout ? notch.physicalNotchWidth : 0
+            let bodyW: CGFloat = useNotchCutout ? (notchW + 464) : 604
             let totalW = min(maxAllowedWidth, (bodyW + flareH * 2).rounded())
-            let height: CGFloat = notch.hasHardwareNotch
-                ? min(38, max(36, notch.razorCompactHeight + 2))
-                : 36
-            let originX = clampOriginX(centerX: centerX, width: totalW, minX: minScreenX, maxX: maxScreenX)
+            let height: CGFloat = useNotchCutout
+                ? min(peekHeightRange.upperBound, max(peekHeightRange.lowerBound, notch.razorCompactHeight + 60))
+                : defaultPeekHeight
+            let originX = clampOriginX(centerX: targetCenterX, width: totalW, minX: minScreenX, maxX: maxScreenX)
             return EdgeDynamicIslandLayout(
                 state: .peek,
                 frame: CGRect(x: originX, y: topY - height, width: totalW, height: height),
                 flareHeight: flareH,
                 flareReach: flareR,
-                cornerRadius: 16,
+                cornerRadius: 22,
                 isMinimizedBreathingStrip: false,
                 notchCutoutWidth: notchW,
-                notchCutoutHeight: notch.hasHardwareNotch ? notch.razorCompactHeight : 0
+                notchCutoutHeight: useNotchCutout ? notch.razorCompactHeight : 0
             )
 
         case .expanded:
-            // Strictly single-row wide horizontal ribbon (40pt tall on standard screens, hard capped at <= 42pt!)
-            let flareH: CGFloat = 20
-            let flareR: CGFloat = 15
-            let notchW = notch.hasHardwareNotch ? notch.physicalNotchWidth : 0
-            let bodyW: CGFloat = notch.hasHardwareNotch ? (notchW + 568) : 716
+            // Click / drag-in full expansion (128–144pt tall) with full top skin banner + staged files + quick-send + Top Shelf
+            let flareH: CGFloat = 26
+            let flareR: CGFloat = 20
+            let notchW = useNotchCutout ? notch.physicalNotchWidth : 0
+            let bodyW: CGFloat = useNotchCutout ? (notchW + 600) : 768
             let totalW = min(maxAllowedWidth, (bodyW + flareH * 2).rounded())
-            let height: CGFloat = notch.hasHardwareNotch
-                ? min(maxFlatHeight, max(40, notch.razorCompactHeight + 4))
-                : 40
-            let originX = clampOriginX(centerX: centerX, width: totalW, minX: minScreenX, maxX: maxScreenX)
+            let height: CGFloat = useNotchCutout
+                ? min(expandedHeightRange.upperBound, max(expandedHeightRange.lowerBound, notch.razorCompactHeight + 104))
+                : defaultExpandedHeight
+            let originX = clampOriginX(centerX: targetCenterX, width: totalW, minX: minScreenX, maxX: maxScreenX)
             return EdgeDynamicIslandLayout(
                 state: .expanded,
                 frame: CGRect(x: originX, y: topY - height, width: totalW, height: height),
                 flareHeight: flareH,
                 flareReach: flareR,
-                cornerRadius: 18,
+                cornerRadius: 24,
                 isMinimizedBreathingStrip: false,
                 notchCutoutWidth: notchW,
-                notchCutoutHeight: notch.hasHardwareNotch ? notch.razorCompactHeight : 0
+                notchCutoutHeight: useNotchCutout ? notch.razorCompactHeight : 0
             )
         }
+    }
+
+    public static func clampHorizontalOffset(
+        _ rawOffset: CGFloat,
+        state: EdgeDynamicIslandExpansionState,
+        notch: EdgeNotchSpec,
+        telemetry: EdgeDynamicIslandTelemetrySnapshot = EdgeDynamicIslandTelemetrySnapshot(),
+        autoHideOnNonNotch: Bool = false,
+        snapToCenter: Bool = false
+    ) -> CGFloat {
+        let sanitized: CGFloat = rawOffset.isFinite ? rawOffset : 0
+        if snapToCenter && abs(sanitized) <= centerSnapThreshold {
+            return 0
+        }
+        let layout = resolveLayout(
+            state: state,
+            notch: notch,
+            telemetry: telemetry,
+            autoHideOnNonNotch: autoHideOnNonNotch,
+            horizontalOffset: sanitized
+        )
+        return layout.effectiveHorizontalOffset(relativeTo: notch)
     }
 
     private static func clampOriginX(centerX: CGFloat, width: CGFloat, minX: CGFloat, maxX: CGFloat) -> CGFloat {

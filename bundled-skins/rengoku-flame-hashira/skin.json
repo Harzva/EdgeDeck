@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "rengoku-flame-hashira",
+  "name": "炼狱 · 炎柱赤焰",
+  "subtitle": "紫藤斩鬼之刃 · 右缘｜炎之呼吸玖之型，烈焰猛虎燃长夜",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#170C07",
+    "surfaceHex": "#29160D",
+    "elevatedHex": "#3C2013",
+    "accentHex": "#FB923C",
+    "accentSecondaryHex": "#EF4444",
+    "primaryTextHex": "#FFF7ED",
+    "secondaryTextHex": "#FED7AA"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#170C07",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

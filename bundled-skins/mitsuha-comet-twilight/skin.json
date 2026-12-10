@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "mitsuha-comet-twilight",
+  "name": "君名 · 逢魔彗星",
+  "subtitle": "新海诚 · 晴空彗星 · 右缘｜黄昏双星划靛空，山湖镜影记初逢",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#0D0D1F",
+    "surfaceHex": "#191938",
+    "elevatedHex": "#262552",
+    "accentHex": "#818CF8",
+    "accentSecondaryHex": "#FB923C",
+    "primaryTextHex": "#EEF2FF",
+    "secondaryTextHex": "#C7D2FE"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.88,
+    "blurRadius": 0.0,
+    "scrimHex": "#0D0D1F",
+    "scrimOpacity": 0.34,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

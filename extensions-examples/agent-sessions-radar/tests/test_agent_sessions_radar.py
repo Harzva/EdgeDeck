@@ -252,6 +252,93 @@ class AgentSessionsRadarTests(unittest.TestCase):
             self.assertEqual(by_id["gemini"]["fiveHourLimit"], "—")
             self.assertIsNone(by_id["kimi"]["usedPercent"])
 
+    def test_codex_excludes_desktop_bundle_and_internal_daemons_with_rust_parity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            home.mkdir()
+            now_ts = 1_700_000_000.0
+
+            ps_lines = [
+                "212 /Applications/ChatGPT.app/Contents/MacOS/ChatGPT /Applications/ChatGPT.app/Contents/MacOS/ChatGPT --user-data-dir=/tmp/codex-home",
+                "281 /Applications/ChatGPT.app/Contents/Resources/codex-cli/codex /Applications/ChatGPT.app/Contents/Resources/codex-cli/codex app-server",
+                "1669 /Applications/ChatGPT.app/Contents/Resources/codex-cli/codex /Applications/ChatGPT.app/Contents/Resources/codex-cli/codex exec-server",
+                "9908 /Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-code-mode-host /Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-code-mode-host",
+                "9910 /opt/homebrew/bin/codex /opt/homebrew/bin/codex app-server --stdio",
+                "9911 /opt/homebrew/bin/codex /opt/homebrew/bin/codex mcp-server",
+                "9912 /opt/homebrew/bin/codex /opt/homebrew/bin/codex --model gpt-5",
+            ]
+            ps_file = Path(tmp) / "ps.txt"
+            ps_file.write_text("\n".join(ps_lines) + "\n", encoding="utf-8")
+
+            procs = [
+                radar.ProcessEntry(
+                    212,
+                    "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT",
+                    "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT --user-data-dir=/tmp/codex-home",
+                ),
+                radar.ProcessEntry(
+                    281,
+                    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex",
+                    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex app-server",
+                ),
+                radar.ProcessEntry(
+                    1669,
+                    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex",
+                    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex exec-server",
+                ),
+                radar.ProcessEntry(
+                    9908,
+                    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-code-mode-host",
+                    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-code-mode-host",
+                ),
+                radar.ProcessEntry(9910, "/opt/homebrew/bin/codex", "/opt/homebrew/bin/codex app-server --stdio"),
+                radar.ProcessEntry(9911, "/opt/homebrew/bin/codex", "/opt/homebrew/bin/codex mcp-server"),
+                radar.ProcessEntry(9912, "/opt/homebrew/bin/codex", "/opt/homebrew/bin/codex --model gpt-5"),
+            ]
+
+            cfg = radar.sanitize_config({"enabledAgents": ["codex"], "includeIdleAgents": True})
+            py_snap = radar.build_snapshot(cfg, home_dir=home, processes=procs, now_ts=now_ts)
+            py_codex = py_snap["state"]["agents"][0]
+            self.assertTrue(py_codex["running"])
+            self.assertEqual(py_codex["cliProcesses"], 1)
+            self.assertEqual(py_codex["activeSessions"], 1)
+
+            # With only ChatGPT.app internal codex-cli daemons, running=True but activeSessions=0
+            idle_snap = radar.build_snapshot(cfg, home_dir=home, processes=procs[:4], now_ts=now_ts)
+            idle_codex = idle_snap["state"]["agents"][0]
+            self.assertTrue(idle_codex["running"])
+            self.assertEqual(idle_codex["cliProcesses"], 0)
+            self.assertEqual(idle_codex["activeSessions"], 0)
+            self.assertEqual(idle_snap["appBadges"], [])
+
+            env = {
+                **os.environ,
+                "HOME": str(home),
+                "PATH": "/usr/bin:/bin",
+                "EDGEDECK_EXT_CONFIG_JSON": json.dumps({"enabledAgents": ["codex"], "includeIdleAgents": True}),
+            }
+            res = subprocess.run(
+                [
+                    str(BIN_PATH),
+                    "status",
+                    "--home-dir",
+                    str(home),
+                    "--now-ts",
+                    str(now_ts),
+                    "--ps-file",
+                    str(ps_file),
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=5.0,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            rust_snap = json.loads(res.stdout)
+            self.assertEqual(rust_snap["state"], py_snap["state"])
+            self.assertEqual(rust_snap["appBadges"], py_snap["appBadges"])
+
 
 if __name__ == "__main__":
     unittest.main()

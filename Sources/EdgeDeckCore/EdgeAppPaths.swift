@@ -43,6 +43,10 @@ public struct EdgeAppPaths: Equatable, Sendable {
         baseURL.appendingPathComponent("Skins", isDirectory: true)
     }
 
+    public var iconPacksDirectory: URL {
+        baseURL.appendingPathComponent("IconPacks", isDirectory: true)
+    }
+
     public var screenshotsDirectory: URL {
         baseURL.appendingPathComponent("Screenshots", isDirectory: true)
     }
@@ -71,6 +75,16 @@ public struct EdgeAppPaths: Equatable, Sendable {
         baseURL.appendingPathComponent("DropRelay", isDirectory: true)
     }
 
+    /// Managed APFS-isolated Staging Shelf root (`~/Library/Application Support/EdgeDeck/Staging/`).
+    /// Each staged item receives its own `<item-uuid>/` sandbox folder so `WKWebView` read access is strictly scoped.
+    public var stagingDirectory: URL {
+        baseURL.appendingPathComponent("Staging", isDirectory: true)
+    }
+
+    public func stagingItemDirectory(for itemID: UUID) -> URL {
+        stagingDirectory.appendingPathComponent(itemID.uuidString, isDirectory: true)
+    }
+
     public var schemasDirectory: URL {
         baseURL.appendingPathComponent("Schemas", isDirectory: true)
     }
@@ -97,6 +111,14 @@ public struct EdgeAppPaths: Equatable, Sendable {
         skinDirectory(for: skinID).appendingPathComponent("skin.json", isDirectory: false)
     }
 
+    public func iconPackDirectory(for packID: String) -> URL {
+        iconPacksDirectory.appendingPathComponent(packID, isDirectory: true)
+    }
+
+    public func iconPackManifestURL(for packID: String) -> URL {
+        iconPackDirectory(for: packID).appendingPathComponent("pack.json", isDirectory: false)
+    }
+
     /// Creates the canonical EdgeDeck directory tree if missing. Never touches TCC-protected folders.
     public func ensureCoreDirectories(fileManager: FileManager = .default) throws {
         let directories = [
@@ -104,9 +126,11 @@ public struct EdgeAppPaths: Equatable, Sendable {
             extensionsDirectory,
             extensionConfigsDirectory,
             skinsDirectory,
+            iconPacksDirectory,
             screenshotsStagingDirectory,
             screenshotsImportedDirectory,
             screenshotsPinnedDirectory,
+            stagingDirectory,
             recordingsDirectory,
             mediaDownloadsDirectory,
             schemasDirectory,

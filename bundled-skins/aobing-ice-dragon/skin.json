@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "aobing-ice-dragon",
+  "name": "敖丙 · 东海冰龙",
+  "subtitle": "国漫神话封神 · 右缘｜冰锤凝霜龙鳞耀，苍海龙影破寒云",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#07131B",
+    "surfaceHex": "#0E2230",
+    "elevatedHex": "#153247",
+    "accentHex": "#22D3EE",
+    "accentSecondaryHex": "#93C5FD",
+    "primaryTextHex": "#ECFEFF",
+    "secondaryTextHex": "#A5F3FC"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#07131B",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

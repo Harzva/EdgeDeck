@@ -24,15 +24,20 @@ final class EdgeAccountQuotaUIViewsTests: XCTestCase {
             EdgeAccountQuotaWindow(id: "w0", shortLabel: "5 小时", fullTitle: "5 小时", remainingPercent: 85),
             EdgeAccountQuotaWindow(id: "w1", shortLabel: "周额度", fullTitle: "周额度", remainingPercent: 60),
             EdgeAccountQuotaWindow(id: "w2", shortLabel: "Claude 5h", fullTitle: "Claude 5h", remainingPercent: 45),
-            EdgeAccountQuotaWindow(id: "w3", shortLabel: "Claude 周", fullTitle: "Claude 周", remainingPercent: 18),
+            EdgeAccountQuotaWindow(id: "w2b", shortLabel: "边界充裕", fullTitle: "边界充裕", remainingPercent: 21),
+            EdgeAccountQuotaWindow(id: "w3", shortLabel: "琥珀边界", fullTitle: "琥珀边界", remainingPercent: 20),
+            EdgeAccountQuotaWindow(id: "w3b", shortLabel: "低余量", fullTitle: "低余量", remainingPercent: 6),
+            EdgeAccountQuotaWindow(id: "w4a", shortLabel: "危急边界", fullTitle: "危急边界", remainingPercent: 5),
             EdgeAccountQuotaWindow(id: "w4", shortLabel: "已耗尽", fullTitle: "已耗尽", remainingPercent: 0),
         ]
 
-        // Verify palette deliberately picks cobalt/violet/tangerine/amber/coral rather than green
-        // and never paints healthy (>25%) rings with red/crimson hues.
+        // Verify v2.0 palette:
+        // - > 20%: cobalt/violet/indigo only (no green, no amber/orange, no red)
+        // - <= 20% && > 5%: amber-orange (#F59E0B)
+        // - <= 5% or 0%: rose-coral (#EF4444)
         for tokens in [tokensDark, tokensLight] {
             for (idx, win) in windows.enumerated() {
-                for candidateAccountHue in [nil, 0.02, 0.96, 0.60, 0.49] {
+                for candidateAccountHue in [nil, 0.02, 0.11, 0.96, 0.60, 0.49] {
                     let color = EdgeAccountQuotaRingPalette.color(
                         for: win,
                         index: idx,
@@ -47,13 +52,69 @@ final class EdgeAccountQuotaUIViewsTests: XCTestCase {
                     nsColor.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
                     let isGreenBand = (h > 0.19 && h < 0.48 && s > 0.20)
                     XCTAssertFalse(isGreenBand, "Window \(win.id) unexpectedly fell into green hue \(h)")
-                    if (win.remainingPercent ?? 0) > 25 {
-                        let isRedBand = ((h < 0.05 || h > 0.88) && s > 0.25)
-                        XCTAssertFalse(isRedBand, "Healthy window \(win.id) unexpectedly fell into red hue \(h)")
+
+                    let rem = win.remainingPercent ?? 0
+                    if rem > 20 {
+                        let isRedOrAmber = ((h < 0.18 || h > 0.85) && s > 0.25)
+                        XCTAssertFalse(
+                            isRedOrAmber,
+                            "Healthy window \(win.id) (\(rem)%) unexpectedly fell into red/amber hue \(h)"
+                        )
+                    } else if rem > 5 {
+                        XCTAssertTrue(
+                            h >= 0.07 && h <= 0.15,
+                            "Warning window \(win.id) (\(rem)%) should use amber-orange, got hue \(h)"
+                        )
+                    } else {
+                        XCTAssertTrue(
+                            h <= 0.04 || h >= 0.96,
+                            "Critical window \(win.id) (\(rem)%) should use rose-coral, got hue \(h)"
+                        )
                     }
                 }
             }
         }
+    }
+
+    func testExpandedAccountIDsAndSnapshotsSurviveDrawerHibernation() {
+        let codexDefault = EdgeMultiHomeAccountEntry(
+            providerKey: "codex",
+            name: "默认",
+            accountPath: "/tmp/qa-homes/default",
+            displayPath: "~",
+            isDefault: true
+        )
+        let googleDefault = EdgeMultiHomeAccountEntry(
+            providerKey: "google",
+            name: "默认",
+            accountPath: "/tmp/qa-homes/default",
+            displayPath: "~",
+            isDefault: true
+        )
+        let snap = EdgeAccountQuotaSnapshot(
+            accountID: codexDefault.id,
+            providerKey: "codex",
+            state: .loaded,
+            windows: [
+                EdgeAccountQuotaWindow(id: "c-5h", shortLabel: "5 小时", fullTitle: "Codex 5 小时", remainingPercent: 72),
+            ],
+            updatedAt: Date()
+        )
+        let store = EdgeAccountQuotaStore(initialSnapshots: [codexDefault.id: snap])
+        let controller = EdgeDrawerController(side: .left, accountQuotaStore: store)
+
+        XCTAssertTrue(controller.accountQuotaStore.expandedAccountIDs.isEmpty)
+        controller.accountQuotaStore.expandedAccountIDs.insert(codexDefault.id)
+
+        // Simulate 4-second hidden NSHostingView release
+        controller.releaseHiddenHostingViewIfEligible()
+
+        XCTAssertTrue(
+            controller.accountQuotaStore.expandedAccountIDs.contains(codexDefault.id),
+            "Expanded account IDs must survive drawer hibernation"
+        )
+        XCTAssertFalse(controller.accountQuotaStore.expandedAccountIDs.contains(googleDefault.id))
+        XCTAssertEqual(controller.accountQuotaStore.snapshot(for: codexDefault.id), snap)
     }
 
     func testIndependentExpansionIsolationAndRenderDarkAndLightScreenshots() throws {
@@ -108,10 +169,15 @@ final class EdgeAccountQuotaUIViewsTests: XCTestCase {
         )
         let googleHarzva = EdgeMultiHomeAccountEntry(
             providerKey: "google",
-            name: "harzva",
-            accountPath: "/tmp/qa-homes/agy/harzva",
-            displayPath: "~/.agy-accounts/harzva",
-            isDefault: false
+            name: "altuser",
+            accountPath: "/tmp/qa-homes/agy/altuser",
+            displayPath: "~/.agy-accounts/altuser",
+            isDefault: false,
+            cliHomePath: "/tmp/qa-homes/harvis/altuser",
+            antigravityHomePath: "/tmp/qa-homes/ag-google/home",
+            antigravityUserDataPath: "/tmp/qa-homes/ag-google/user-data",
+            geminiDesktopHomePath: "/tmp/qa-homes/harvis/altuser",
+            isHarvisLinked: true
         )
 
         let kimiDefault = EdgeMultiHomeAccountEntry(
@@ -139,7 +205,8 @@ final class EdgeAccountQuotaUIViewsTests: XCTestCase {
         XCTAssertNotEqual(codexDefault.id, googleDefault.id)
         XCTAssertNotEqual(codexDefault.id, kimiDefault.id)
 
-        let now = Date(timeIntervalSince1970: 1_796_630_000)
+        let now = Date()
+        let threeMinutesAgo = now.addingTimeInterval(-185)
         let snapshots: [String: EdgeAccountQuotaSnapshot] = [
             codexDefault.id: EdgeAccountQuotaSnapshot(
                 accountID: codexDefault.id,
@@ -158,13 +225,21 @@ final class EdgeAccountQuotaUIViewsTests: XCTestCase {
                         id: "c-def-wk",
                         shortLabel: "周额度",
                         fullTitle: "Codex 周额度",
-                        remainingPercent: 41,
-                        usedPercent: 59,
+                        remainingPercent: 18,
+                        usedPercent: 82,
                         resetSummaryText: "5天后重置 · 12-13 08:15"
+                    ),
+                    EdgeAccountQuotaWindow(
+                        id: "c-def-crit",
+                        shortLabel: "Pro",
+                        fullTitle: "Codex Pro",
+                        remainingPercent: 4,
+                        usedPercent: 96,
+                        resetSummaryText: "45分钟后重置"
                     ),
                 ],
                 planLabel: "PRO",
-                updatedAt: now,
+                updatedAt: threeMinutesAgo,
                 updatedAtText: "20:10"
             ),
             codex187.id: EdgeAccountQuotaSnapshot(
@@ -205,9 +280,9 @@ final class EdgeAccountQuotaUIViewsTests: XCTestCase {
                 accountID: codexBalanceOnly.id,
                 providerKey: "codex",
                 state: .balanceOnly,
-                balanceText: "7,597.64 Credits",
+                balanceText: "$14.80",
                 planLabel: "FREE",
-                updatedAt: now,
+                updatedAt: threeMinutesAgo,
                 updatedAtText: "20:08"
             ),
             googleDefault.id: EdgeAccountQuotaSnapshot(
@@ -226,10 +301,15 @@ final class EdgeAccountQuotaUIViewsTests: XCTestCase {
             googleHarzva.id: EdgeAccountQuotaSnapshot(
                 accountID: googleHarzva.id,
                 providerKey: "google",
-                state: .needsLogin,
-                statusMessage: "需完成独立 Google OAuth 登录",
+                state: .loaded,
+                windows: [
+                    EdgeAccountQuotaWindow(id: "g-alt-5h", shortLabel: "Gemini 5h", fullTitle: "Gemini 模型 · 5 小时", remainingPercent: 89, usedPercent: 11),
+                    EdgeAccountQuotaWindow(id: "g-alt-wk", shortLabel: "Gemini 周", fullTitle: "Gemini 模型 · 周额度", remainingPercent: 48, usedPercent: 52),
+                    EdgeAccountQuotaWindow(id: "c-alt-wk", shortLabel: "Claude 周", fullTitle: "Claude / GPT · 周额度", remainingPercent: 0, usedPercent: 100),
+                ],
                 updatedAt: now,
-                updatedAtText: "20:10"
+                updatedAtText: "01:05",
+                sourceLabel: "HarvisBar · AGY"
             ),
             kimiDefault.id: EdgeAccountQuotaSnapshot(
                 accountID: kimiDefault.id,
@@ -261,6 +341,24 @@ final class EdgeAccountQuotaUIViewsTests: XCTestCase {
         ]
 
         let quotaStore = EdgeAccountQuotaStore(initialSnapshots: snapshots)
+        let suiteName = "EdgeAccountQuotaUIVisualQA-\(UUID().uuidString)"
+        let qaDefaults = UserDefaults(suiteName: suiteName)!
+        defer { qaDefaults.removePersistentDomain(forName: suiteName) }
+        let qaPrefs = EdgeDeckPreferences(defaults: qaDefaults)
+        // Pin one non-default account per multi-account provider to visually verify:
+        // 1) intra-provider float-to-top ordering, 2) filled cobalt pin indicator + pin/folder header buttons,
+        // 3) "智能" adaptive badge on auto-expanded unpinned account.
+        qaPrefs.pinnedQuotaAccountIDs = [codexSingleZero.id, googleHarzva.id]
+        qaPrefs.adaptiveQuotaAutoExpandEnabled = true
+        quotaStore.recomputeAttention(
+            accountIDs: [googleDefault.id, googleHarzva.id, codexDefault.id, codex187.id, codexSingleZero.id],
+            pinnedAccountIDs: [codexSingleZero.id],
+            runningAccountIDs: [codexDefault.id],
+            usageLedger: [:],
+            adaptiveEnabled: true
+        )
+        XCTAssertTrue(quotaStore.isAutoExpanded(codexDefault.id))
+
         let runningMonitor = EdgeRunningAppsMonitor.shared
         let extManager = EdgeExtensionManager()
         let codexAccounts = [codexDefault, codex187, codexSingleZero, codexNeedsLogin, codexBalanceOnly]
@@ -342,12 +440,21 @@ final class EdgeAccountQuotaUIViewsTests: XCTestCase {
         let qaHarness = { (mode: EdgeAppearanceMode, scheme: ColorScheme) in
             let tokens = EdgeChromePalette.tokens(for: mode, activeSkin: nil, colorScheme: scheme)
             return VStack(alignment: .leading, spacing: 6) {
+                EdgePinnedGroupHeader(
+                    group: .aiAgents,
+                    count: 5,
+                    multiHomeDiscoveryEnabled: .constant(true),
+                    adaptiveQuotaAutoExpandEnabled: .constant(true),
+                    allAccountQuotasExpanded: true,
+                    onToggleAllAccountQuotas: {}
+                )
                 ForEach([googleProvider, codexProvider, kimiProvider, opencodeProvider, claudeProvider]) { prov in
                     EdgeFusedAIAgentProviderCard(
                         provider: prov,
                         accountHues: hues,
                         runtimeStatus: EdgeMultiHomeRuntimeSnapshot(),
                         side: .left,
+                        preferences: qaPrefs,
                         runningAppsMonitor: runningMonitor,
                         extensionManager: extManager,
                         appDropCoordinator: dropCoordinator,

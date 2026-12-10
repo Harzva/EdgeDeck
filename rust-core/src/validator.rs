@@ -8,6 +8,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 const MAX_SKIN_JSON_BYTES: usize = 65_536;
+const MAX_SKIN_BACKGROUND_IMAGE_BYTES: u64 = 4_194_304;
+const MAX_ICON_PACK_JSON_BYTES: usize = 262_144;
+const MAX_ICON_FILE_BYTES: u64 = 524_288;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ValidationReport {
@@ -53,9 +56,15 @@ pub fn validate_auto(path: &Path, strict: bool, force_skin: bool, force_ext: boo
         if name == "manifest.json" {
             return validate_extension(path.parent().unwrap_or(path));
         }
+        if name == "pack.json" {
+            return validate_icon_pack(path);
+        }
         if name.to_ascii_lowercase().ends_with(".json") {
             return validate_skin(path, strict);
         }
+    }
+    if path.is_dir() && path.join("pack.json").is_file() && !path.join("manifest.json").is_file() {
+        return validate_icon_pack(path);
     }
     if path.is_dir() && path.join("skin.json").is_file() && !path.join("manifest.json").is_file() {
         return validate_skin(path, strict);
@@ -426,6 +435,70 @@ pub fn validate_skin(target: &Path, strict: bool) -> ValidationReport {
         errors.push("Invalid skin JSON: missing required 'palette' object".to_string());
     }
 
+    if let Some(bg) = root.get("background") {
+        if !bg.is_object() {
+            errors.push("Invalid skin JSON: 'background' must be an object".to_string());
+        } else {
+            let skin_dir = skin_file.parent().unwrap_or(target);
+            match bg.get_str("imagePath").map(str::trim) {
+                Some(rel_path) if is_safe_asset_relative_path(rel_path, &["png", "webp", "jpg", "jpeg", "heic"]) => {
+                    if is_dir {
+                        if let Err(msg) = check_no_symlink_and_size(skin_dir, rel_path, MAX_SKIN_BACKGROUND_IMAGE_BYTES) {
+                            errors.push(format!("background.imagePath: {}", msg));
+                        }
+                    }
+                }
+                Some(bad) => {
+                    adjustments.push(format!("background.imagePath invalid or disallowed: '{}'", bad));
+                }
+                None => {
+                    adjustments.push("background.imagePath missing".to_string());
+                }
+            }
+            if let Some(op) = bg.get_f64("opacity") {
+                if !(0.05..=0.95).contains(&op) {
+                    adjustments.push(format!("background.opacity ({}) outside [0.05, 0.95]", op));
+                }
+            }
+            if let Some(blur) = bg.get_f64("blurRadius") {
+                if !(0.0..=24.0).contains(&blur) {
+                    adjustments.push(format!("background.blurRadius ({}) outside [0.0, 24.0]", blur));
+                }
+            }
+            if let Some(scrim_op) = bg.get_f64("scrimOpacity") {
+                if !(0.15..=0.92).contains(&scrim_op) {
+                    adjustments.push(format!("background.scrimOpacity ({}) outside [0.15, 0.92]", scrim_op));
+                }
+            }
+            if let Some(scrim_hex) = bg.get_str("scrimHex") {
+                if !scrim_hex.trim().is_empty() && parse_hex_rgb(scrim_hex).is_none() {
+                    adjustments.push(format!("background.scrimHex invalid hex '{}'", scrim_hex));
+                }
+            }
+            if let Some(cm) = bg.get_str("contentMode") {
+                if !matches!(cm.trim(), "fill" | "fit" | "top" | "bottom") {
+                    adjustments.push(format!("background.contentMode '{}' unknown (falls back to 'fill')", cm));
+                }
+            }
+            if let Some(align) = bg.get_str("alignment") {
+                if !matches!(
+                    align.trim(),
+                    "center"
+                        | "top"
+                        | "bottom"
+                        | "leading"
+                        | "trailing"
+                        | "topLeading"
+                        | "topTrailing"
+                        | "bottomLeading"
+                        | "bottomTrailing"
+                ) {
+                    adjustments.push(format!("background.alignment '{}' unknown (falls back to 'center')", align));
+                }
+            }
+        }
+    }
+
     if strict && !adjustments.is_empty() {
         for adj in &adjustments {
             errors.push(format!("Strict sanitizer violation: {}", adj));
@@ -475,4 +548,329 @@ fn contrast_ratio(c1: (f64, f64, f64), c2: (f64, f64, f64)) -> f64 {
     let l2 = relative_luminance(c2);
     let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
     (hi + 0.05) / (lo + 0.05)
+}
+
+pub fn validate_icon_pack(target: &Path) -> ValidationReport {
+    let is_dir = target.is_dir();
+    let pack_file = if is_dir {
+        target.join("pack.json")
+    } else {
+        target.to_path_buf()
+    };
+    let pack_dir = pack_file.parent().unwrap_or(target);
+    let target_path = fs::canonicalize(&pack_file)
+        .unwrap_or_else(|_| pack_file.clone())
+        .to_string_lossy()
+        .into_owned();
+
+    if !pack_file.is_file() {
+        return ValidationReport {
+            target_kind: "icon-pack".to_string(),
+            target_path,
+            is_valid: false,
+            errors: vec![format!("Missing pack.json at {}", pack_file.display())],
+            warnings: vec![],
+            sha256: None,
+        };
+    }
+
+    let bytes = match fs::read(&pack_file) {
+        Ok(b) => b,
+        Err(e) => {
+            return ValidationReport {
+                target_kind: "icon-pack".to_string(),
+                target_path,
+                is_valid: false,
+                errors: vec![format!("Unable to read pack.json: {}", e)],
+                warnings: vec![],
+                sha256: None,
+            };
+        }
+    };
+
+    if bytes.len() > MAX_ICON_PACK_JSON_BYTES {
+        return ValidationReport {
+            target_kind: "icon-pack".to_string(),
+            target_path,
+            is_valid: false,
+            errors: vec![format!(
+                "Logo pack JSON exceeds 256 KB limit ({} bytes)",
+                bytes.len()
+            )],
+            warnings: vec![],
+            sha256: None,
+        };
+    }
+
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(s) => s,
+        Err(_) => {
+            return ValidationReport {
+                target_kind: "icon-pack".to_string(),
+                target_path,
+                is_valid: false,
+                errors: vec!["Logo pack file is not valid UTF-8 text".to_string()],
+                warnings: vec![],
+                sha256: None,
+            };
+        }
+    };
+
+    let root = match JsonValue::parse(text) {
+        Ok(v) if v.is_object() => v,
+        Ok(_) => {
+            return ValidationReport {
+                target_kind: "icon-pack".to_string(),
+                target_path,
+                is_valid: false,
+                errors: vec!["Invalid logo pack JSON: top-level must be an object".to_string()],
+                warnings: vec![],
+                sha256: None,
+            };
+        }
+        Err(e) => {
+            return ValidationReport {
+                target_kind: "icon-pack".to_string(),
+                target_path,
+                is_valid: false,
+                errors: vec![format!("Invalid logo pack JSON: {}", e)],
+                warnings: vec![],
+                sha256: None,
+            };
+        }
+    };
+
+    let mut errors: Vec<String> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+
+    let schema_version = root
+        .get("schemaVersion")
+        .and_then(JsonValue::as_i64)
+        .unwrap_or(1);
+    if schema_version != 1 {
+        errors.push(format!("Unsupported icon-pack schemaVersion: {}", schema_version));
+    }
+
+    let pack_id = root.get_str("id").map(str::trim).unwrap_or("");
+    if !is_safe_identifier(pack_id) {
+        errors.push(format!("Logo pack id is invalid: '{}'", pack_id));
+    }
+    if is_dir {
+        if let Some(parent_name) = Path::new(&target_path)
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|s| s.to_str())
+        {
+            if !pack_id.is_empty() && parent_name != pack_id {
+                errors.push(format!(
+                    "Logo pack directory '{}' does not match pack id '{}'",
+                    parent_name, pack_id
+                ));
+            }
+        }
+    }
+
+    match root.get("entries").and_then(JsonValue::as_array) {
+        Some(entries) => {
+            if entries.is_empty() {
+                warnings.push("Logo pack declares no entries".to_string());
+            }
+            let mut seen_entry_ids: HashSet<String> = HashSet::new();
+            for entry in entries {
+                let eid = entry.get_str("id").map(str::trim).unwrap_or("");
+                if !is_safe_identifier(eid) {
+                    errors.push(format!("Invalid logo entry id: '{}'", eid));
+                    continue;
+                }
+                if !seen_entry_ids.insert(eid.to_string()) {
+                    errors.push(format!("Duplicate logo entry id: '{}'", eid));
+                }
+                let icon_file = entry.get_str("iconFile").map(str::trim).unwrap_or("");
+                if !is_safe_asset_relative_path(
+                    icon_file,
+                    &["png", "webp", "jpg", "jpeg", "icns", "svg"],
+                ) {
+                    errors.push(format!("Entry '{}' has invalid iconFile '{}'", eid, icon_file));
+                } else if let Err(msg) = check_no_symlink_and_size(pack_dir, icon_file, MAX_ICON_FILE_BYTES) {
+                    errors.push(format!("Entry '{}' iconFile '{}': {}", eid, icon_file, msg));
+                }
+            }
+        }
+        None => {
+            errors.push("Invalid logo pack JSON: missing required 'entries' array".to_string());
+        }
+    }
+
+    ValidationReport {
+        target_kind: "icon-pack".to_string(),
+        target_path,
+        is_valid: errors.is_empty(),
+        errors,
+        warnings,
+        sha256: None,
+    }
+}
+
+fn is_safe_asset_relative_path(raw: &str, allowed_exts: &[&str]) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 240
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || trimmed.starts_with('~')
+        || trimmed.contains('\\')
+        || trimmed.contains("://")
+        || trimmed.chars().any(|c| c.is_control())
+    {
+        return false;
+    }
+    for seg in trimmed.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." || seg.starts_with("._") {
+            return false;
+        }
+    }
+    let ext = Path::new(trimmed)
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    allowed_exts.iter().any(|allowed| *allowed == ext)
+}
+
+fn check_no_symlink_and_size(root_dir: &Path, rel_path: &str, max_bytes: u64) -> Result<(), String> {
+    let resolved_root = fs::canonicalize(root_dir)
+        .map_err(|e| format!("unable to resolve directory: {}", e))?;
+    let mut cursor = resolved_root.clone();
+    let mut last_meta = None;
+    for seg in rel_path.split('/') {
+        cursor.push(seg);
+        let meta = fs::symlink_metadata(&cursor)
+            .map_err(|_| format!("asset not found: {}", rel_path))?;
+        if meta.file_type().is_symlink() {
+            return Err(format!("symlink rejected: {}", rel_path));
+        }
+        last_meta = Some(meta);
+    }
+    let meta = last_meta.ok_or_else(|| format!("invalid path: {}", rel_path))?;
+    if !meta.file_type().is_file() {
+        return Err(format!("not a regular file: {}", rel_path));
+    }
+    if meta.len() > max_bytes {
+        return Err(format!(
+            "exceeds size limit ({} > {} bytes)",
+            meta.len(),
+            max_bytes
+        ));
+    }
+    let canonical = fs::canonicalize(&cursor)
+        .map_err(|e| format!("unable to canonicalize asset: {}", e))?;
+    if !canonical.starts_with(&resolved_root) {
+        return Err(format!("path escapes directory: {}", rel_path));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn make_temp_dir(label: &str) -> std::path::PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("edgedeck-rs-val-{}-{}", label, nanos));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn validates_skin_with_optional_background_and_rejects_traversal() {
+        let root = make_temp_dir("skin-bg");
+        let skin_dir = root.join("whale-ocean");
+        fs::create_dir_all(&skin_dir).unwrap();
+        fs::write(skin_dir.join("bg.png"), &[0x89, b'P', b'N', b'G', 0, 0, 0, 0]).unwrap();
+
+        let valid_json = r##"{
+            "schemaVersion": 1,
+            "id": "whale-ocean",
+            "name": "Whale Ocean",
+            "isDark": true,
+            "palette": {
+                "baseHex": "#07142B",
+                "surfaceHex": "#0E2040",
+                "elevatedHex": "#162C54",
+                "accentHex": "#4D6BFE",
+                "accentSecondaryHex": "#7CC7FF",
+                "primaryTextHex": "#F4F8FF",
+                "secondaryTextHex": "#9EB6DA"
+            },
+            "background": {
+                "imagePath": "bg.png",
+                "opacity": 0.42,
+                "blurRadius": 4.0,
+                "scrimHex": "#07142B",
+                "scrimOpacity": 0.55,
+                "contentMode": "fill",
+                "alignment": "center"
+            }
+        }"##;
+        fs::write(skin_dir.join("skin.json"), valid_json).unwrap();
+        let report = validate_skin(&skin_dir, true);
+        assert!(report.is_valid, "expected valid skin report, got: {:?}", report);
+
+        let high_opacity_json = valid_json.replace("0.42", "0.95");
+        fs::write(skin_dir.join("skin.json"), high_opacity_json).unwrap();
+        let high_report = validate_skin(&skin_dir, true);
+        assert!(high_report.is_valid, "expected 0.95 opacity valid, got: {:?}", high_report);
+
+        let over_opacity_json = valid_json.replace("0.42", "0.96");
+        fs::write(skin_dir.join("skin.json"), over_opacity_json).unwrap();
+        let over_report = validate_skin(&skin_dir, true);
+        assert!(!over_report.is_valid, "expected 0.96 opacity invalid in strict mode");
+
+        let bad_json = valid_json.replace("\"bg.png\"", "\"../escape.png\"");
+        fs::write(skin_dir.join("skin.json"), bad_json).unwrap();
+        let bad_report = validate_skin(&skin_dir, true);
+        assert!(!bad_report.is_valid);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn validates_icon_pack_and_rejects_symlink_icon() {
+        let root = make_temp_dir("icon-pack");
+        let pack_dir = root.join("demo-pack");
+        fs::create_dir_all(pack_dir.join("icons")).unwrap();
+        fs::write(pack_dir.join("icons/demo.png"), &[0x89, b'P', b'N', b'G']).unwrap();
+
+        let pack_json = r##"{
+            "schemaVersion": 1,
+            "id": "demo-pack",
+            "name": "Demo Pack",
+            "entries": [
+                {
+                    "id": "demo",
+                    "name": "Demo",
+                    "iconFile": "icons/demo.png",
+                    "match": { "domains": ["example.com"] }
+                }
+            ]
+        }"##;
+        fs::write(pack_dir.join("pack.json"), pack_json).unwrap();
+        let report = validate_auto(&pack_dir, false, false, false);
+        assert_eq!(report.target_kind, "icon-pack");
+        assert!(report.is_valid, "expected valid pack report, got: {:?}", report);
+
+        let outside = root.join("secret.png");
+        fs::write(&outside, &[0x89, b'P', b'N', b'G']).unwrap();
+        std::os::unix::fs::symlink(&outside, pack_dir.join("icons/link.png")).unwrap();
+        let link_json = pack_json.replace("icons/demo.png", "icons/link.png");
+        fs::write(pack_dir.join("pack.json"), link_json).unwrap();
+        let bad_report = validate_icon_pack(&pack_dir);
+        assert!(!bad_report.is_valid);
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }

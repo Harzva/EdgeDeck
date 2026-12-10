@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "deepseek-whale",
+  "name": "深海鲸鱼娘",
+  "subtitle": "深海光束与银发灵鲸立绘，静谧通透",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#061329",
+    "surfaceHex": "#0C2144",
+    "elevatedHex": "#14305E",
+    "accentHex": "#4D6BFE",
+    "accentSecondaryHex": "#38BDF8",
+    "primaryTextHex": "#F2F7FF",
+    "secondaryTextHex": "#A4C0E8"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.2,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.05,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.44
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.84,
+    "blurRadius": 0.0,
+    "scrimHex": "#061329",
+    "scrimOpacity": 0.4,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

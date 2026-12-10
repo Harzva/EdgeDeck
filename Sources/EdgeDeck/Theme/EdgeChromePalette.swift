@@ -40,6 +40,7 @@ public struct EdgeSkinTokens: @unchecked Sendable {
     public let resolvedSkin: EdgeAppearanceMode
     public let skinID: String
     public let isDark: Bool
+    public let hasBackgroundImage: Bool
     public let materialStyle: EdgeSkinMaterialStyle
     public let baseTint: Color
     public let baseTintOpacity: Double
@@ -93,6 +94,7 @@ public struct EdgeSkinTokens: @unchecked Sendable {
         resolvedSkin: EdgeAppearanceMode,
         skinID: String? = nil,
         isDark: Bool,
+        hasBackgroundImage: Bool = false,
         materialStyle: EdgeSkinMaterialStyle? = nil,
         baseTint: Color? = nil,
         baseTintOpacity: Double? = nil,
@@ -132,6 +134,7 @@ public struct EdgeSkinTokens: @unchecked Sendable {
         self.resolvedSkin = resolvedSkin
         self.skinID = skinID ?? resolvedSkin.rawValue
         self.isDark = isDark
+        self.hasBackgroundImage = hasBackgroundImage
         self.materialStyle = materialStyle ?? (isDark ? .hudWindow : .popover)
         self.baseTint = baseTint ?? shellBottom.opacity(resolvedOpacity)
         self.baseTintOpacity = resolvedOpacity
@@ -318,10 +321,17 @@ public enum EdgeChromePalette {
         let resolvedLegacy = EdgeSkinPresets.legacyAppearance(forSkinID: clean.id)
             ?? (isDark ? .obsidian : .porcelain)
 
+        let hasBackground = clean.hasBackgroundImage
+        let cardTopOpacity = hasBackground ? (isDark ? 0.54 : 0.64) : (isDark ? 0.94 : 0.92)
+        let cardBottomOpacity = hasBackground ? (isDark ? 0.60 : 0.58) : (isDark ? 0.96 : 0.86)
+        let pillFillOpacity = hasBackground ? (isDark ? 0.68 : 0.78) : (isDark ? 0.96 : 0.92)
+        let dockControlFillOpacity = hasBackground ? (isDark ? 0.64 : 0.76) : (isDark ? 0.94 : 0.90)
+
         return EdgeSkinTokens(
             resolvedSkin: resolvedLegacy,
             skinID: clean.id,
             isDark: isDark,
+            hasBackgroundImage: hasBackground,
             materialStyle: clean.material.style,
             baseTint: color(rgb: baseRGB, opacity: baseTintOpacity),
             baseTintOpacity: baseTintOpacity,
@@ -347,28 +357,32 @@ public enum EdgeChromePalette {
             rimOuter: isDark
                 ? color(rgb: rimMidTintRGB, opacity: min(0.26, max(0.075, rimOpacity * 0.62)))
                 : color(rgb: primaryTextRGB, opacity: min(0.18, max(0.08, hairlineOpacity * 1.15))),
-            cardTop: color(rgb: surfaceRGB, opacity: isDark ? 0.94 : 0.92),
-            cardBottom: color(rgb: cardBottomRGB, opacity: isDark ? 0.96 : 0.86),
-            cardStrokeTop: isDark
-                ? color(rgb: strokeTintRGB, opacity: min(0.24, max(0.085, hairlineOpacity * 1.15)))
-                : Color.white.opacity(0.92),
+            cardTop: color(rgb: surfaceRGB, opacity: cardTopOpacity),
+            cardBottom: color(rgb: cardBottomRGB, opacity: cardBottomOpacity),
+            cardStrokeTop: hasBackground
+                ? (isDark
+                    ? color(rgb: strokeTintRGB, opacity: min(0.32, max(0.14, hairlineOpacity * 1.45)))
+                    : Color.white.opacity(0.95))
+                : (isDark
+                    ? color(rgb: strokeTintRGB, opacity: min(0.24, max(0.085, hairlineOpacity * 1.15)))
+                    : Color.white.opacity(0.92)),
             cardStrokeBottom: isDark
                 ? color(rgb: accentRGB, opacity: min(0.12, max(0.04, hairlineOpacity * 0.50)))
                 : color(rgb: primaryTextRGB, opacity: min(0.12, max(0.055, hairlineOpacity * 0.85))),
-            pillFill: color(rgb: elevatedRGB, opacity: isDark ? 0.96 : 0.92),
+            pillFill: color(rgb: elevatedRGB, opacity: pillFillOpacity),
             pillBorder: isDark
                 ? color(rgb: strokeTintRGB, opacity: min(0.28, max(0.12, hairlineOpacity * 1.35)))
                 : color(rgb: primaryTextRGB, opacity: min(0.18, max(0.09, hairlineOpacity * 1.25))),
             inactivePillFill: isDark
-                ? color(rgb: elevatedRGB, opacity: 0.94)
-                : color(rgb: primaryTextRGB, opacity: 0.065),
+                ? color(rgb: elevatedRGB, opacity: hasBackground ? 0.58 : 0.94)
+                : color(rgb: primaryTextRGB, opacity: hasBackground ? 0.085 : 0.065),
             activePillFill: isDark
                 ? color(rgb: blend(primaryTextRGB, with: whiteRGB, fraction: 0.65))
                 : color(rgb: primaryTextRGB),
             activePillText: isDark
                 ? color(rgb: baseRGB)
                 : color(rgb: surfaceRGB),
-            dockControlFill: color(rgb: elevatedRGB, opacity: isDark ? 0.94 : 0.90),
+            dockControlFill: color(rgb: elevatedRGB, opacity: dockControlFillOpacity),
             dockControlBorder: isDark
                 ? color(rgb: strokeTintRGB, opacity: min(0.24, max(0.11, hairlineOpacity * 1.25)))
                 : color(rgb: primaryTextRGB, opacity: min(0.16, max(0.085, hairlineOpacity * 1.1))),
@@ -389,6 +403,35 @@ public enum EdgeChromePalette {
             accent: color(rgb: accentRGB),
             accentSecondary: color(rgb: accentSecondaryRGB)
         )
+    }
+
+    /// Resolves readability scrim colors for a skin background image, preferring explicit `scrimHex`
+    /// and falling back to the skin's shell top/bottom pigments.
+    public static func backgroundScrimColors(
+        for background: EdgeSkinBackground,
+        tokens: EdgeSkinTokens
+    ) -> (top: Color, bottom: Color) {
+        if let rawHex = background.scrimHex,
+           let rgb = EdgeSkinSanitizer.parseHex(rawHex) {
+            let scrimColor = color(rgb: rgb)
+            return (scrimColor, scrimColor)
+        }
+        return (tokens.shellTop, tokens.shellBottom)
+    }
+
+    /// Maps a declarative `EdgeSkinBackgroundAlignment` to a SwiftUI `Alignment`.
+    public static func swiftUIAlignment(for alignment: EdgeSkinBackgroundAlignment) -> Alignment {
+        switch alignment {
+        case .center: return .center
+        case .top: return .top
+        case .bottom: return .bottom
+        case .leading: return .leading
+        case .trailing: return .trailing
+        case .topLeading: return .topLeading
+        case .topTrailing: return .topTrailing
+        case .bottomLeading: return .bottomLeading
+        case .bottomTrailing: return .bottomTrailing
+        }
     }
 
     /// Roundtable contrast floor for hairline dividers: when `borderAlpha < 0.08`, falls back to

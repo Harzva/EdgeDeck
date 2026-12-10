@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "megumi-ten-shadows",
+  "name": "伏黑惠 · 十影嵌合",
+  "subtitle": "咒术领域展开 · 顶缘｜墨蓝影兽踏暗渊，玉犬浑影随行",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#080D17",
+    "surfaceHex": "#101A2C",
+    "elevatedHex": "#182742",
+    "accentHex": "#60A5FA",
+    "accentSecondaryHex": "#818CF8",
+    "primaryTextHex": "#EFF6FF",
+    "secondaryTextHex": "#BFDBFE"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#080D17",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

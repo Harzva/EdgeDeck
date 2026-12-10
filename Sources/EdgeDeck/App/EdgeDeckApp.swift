@@ -32,11 +32,15 @@ public enum EdgeDeckLaunchArguments {
     public static let skinPrefix = "--skin="
     public static let surfaceStylePrefix = "--surface-style="
     public static let focusHoverIDPrefix = "--focus-hover-id="
+    public static let widgetLayoutPrefix = "--widget-layout="
+    public static let widgetTabPrefix = "--widget-tab="
+    public static let widgetFocusPrefix = "--widget-focus="
     public static let snapshotOutputPrefix = "--snapshot-output="
     public static let queryPrefix = "--query="
     public static let extensionsDirPrefix = "--extensions-dir="
     public static let screenshotsDirPrefix = "--screenshots-dir="
     public static let marketTabPrefix = "--market-tab="
+    public static let skinMarketTabPrefix = "--skin-market-tab="
     public static let marketCategoryPrefix = "--market-category="
     public static let marketExtPrefix = "--market-ext="
     public static let marketViewPrefix = "--market-view="
@@ -54,6 +58,7 @@ public enum EdgeDeckLaunchArguments {
     public static let userNicknamePrefix = "--user-nickname="
     public static let railModePrefix = "--rail-mode="
     public static let dockLayoutPrefix = "--dock-layout="
+    public static let dockTabPrefix = "--dock-tab="
     public static let publicAIOnlyFlag = "--public-ai-only"
     public static let openWorkbenchFlag = "--open-workbench"
 
@@ -167,6 +172,35 @@ public enum EdgeDeckLaunchArguments {
         return raw
     }
 
+    public static func requestedWidgetLayout(_ arguments: [String]) -> EdgeWidgetLayoutMode? {
+        guard let raw = value(after: widgetLayoutPrefix, in: arguments)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased(),
+              !raw.isEmpty else {
+            return nil
+        }
+        return EdgeWidgetLayoutMode(rawValue: raw)
+    }
+
+    public static func requestedWidgetTab(_ arguments: [String]) -> EdgeWidgetDeckTab? {
+        guard let raw = value(after: widgetTabPrefix, in: arguments)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased(),
+              !raw.isEmpty else {
+            return nil
+        }
+        return EdgeWidgetDeckTab.normalize(raw)
+    }
+
+    public static func requestedWidgetDetailFocusID(_ arguments: [String]) -> String? {
+        guard let raw = value(after: widgetFocusPrefix, in: arguments)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
     public static func isPublicAIOnly(_ arguments: [String]) -> Bool {
         arguments.contains(publicAIOnlyFlag)
     }
@@ -214,6 +248,25 @@ public enum EdgeDeckLaunchArguments {
             return nil
         }
         return EdgeMarketplaceTab(rawValue: raw)
+    }
+
+    public static func requestedSkinMarketTab(_ arguments: [String]) -> EdgeAppearanceMarketTab? {
+        guard let raw = value(after: skinMarketTabPrefix, in: arguments)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        if let exact = EdgeAppearanceMarketTab(rawValue: raw) {
+            return exact
+        }
+        switch raw.lowercased() {
+        case "skins", "skin", "themes", "theme":
+            return .skins
+        case "logopacks", "logo-packs", "logo_packs", "logos", "icons", "iconpacks", "icon-packs":
+            return .logoPacks
+        default:
+            return nil
+        }
     }
 
     public static func requestedMarketCategory(_ arguments: [String]) -> EdgeMarketplaceCategory? {
@@ -319,6 +372,24 @@ public enum EdgeDeckLaunchArguments {
             return nil
         }
         return EdgePinnedLayoutMode(rawValue: raw)
+    }
+
+    public static func requestedDockTabRaw(_ arguments: [String]) -> String? {
+        guard let raw = value(after: dockTabPrefix, in: arguments)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased(),
+              !raw.isEmpty else {
+            return nil
+        }
+        switch raw {
+        case "workbench", "workbenches", "工作台":
+            return "web"
+        default:
+            guard EdgeDeckPreferences.validDockTabRawValues.contains(raw) else {
+                return nil
+            }
+            return raw
+        }
     }
 
     public static func snapshotOutputURL(_ arguments: [String]) -> URL? {
@@ -576,6 +647,7 @@ final class EdgeDeckCoordinator: ObservableObject {
     let extensionManager: EdgeExtensionManager
     let pinnedStore: EdgePinnedDockStore
     let skinStore: EdgeSkinStore
+    let logoPackStore: EdgeLogoPackStore
     let screenshotStore: EdgeScreenshotShelfStore
     let fileWatchCoordinator: EdgeFileWatchCoordinator
     let paths: EdgeAppPaths
@@ -599,6 +671,7 @@ final class EdgeDeckCoordinator: ObservableObject {
         extensionManager: EdgeExtensionManager = .shared,
         pinnedStore: EdgePinnedDockStore = .shared,
         skinStore: EdgeSkinStore = .shared,
+        logoPackStore: EdgeLogoPackStore = .shared,
         screenshotStore: EdgeScreenshotShelfStore = .shared,
         fileWatchCoordinator: EdgeFileWatchCoordinator = .shared,
         paths: EdgeAppPaths = .shared
@@ -607,6 +680,7 @@ final class EdgeDeckCoordinator: ObservableObject {
         self.extensionManager = extensionManager
         self.pinnedStore = pinnedStore
         self.skinStore = skinStore
+        self.logoPackStore = logoPackStore
         self.screenshotStore = screenshotStore
         self.fileWatchCoordinator = fileWatchCoordinator
         self.paths = paths
@@ -687,7 +761,9 @@ final class EdgeDeckCoordinator: ObservableObject {
         started = true
 
         _ = try? EdgeAgentBridge.syncSchemas(to: paths.schemasDirectory)
-        skinStore.reloadCustomSkins()
+        EdgeFinderServiceInstaller.installIfNeeded()
+        skinStore.reload()
+        logoPackStore.reload()
         applyActiveThemeToRuntime()
 
         cancellables.removeAll()
@@ -841,6 +917,9 @@ final class EdgeDeckCoordinator: ObservableObject {
             screenshotStore: screenshotStore,
             onOpenFullShelf: { [weak self] in
                 self?.openScreenshotShelf()
+            },
+            onOpenTopShelf: { [weak self] in
+                self?.openDrawer(on: .top)
             }
         )
         startPushAsideManager()
@@ -1071,16 +1150,19 @@ final class EdgeDeckCoordinator: ObservableObject {
 
     func applyActiveThemeToRuntime() {
         applyAppAppearance(for: preferences.appearanceMode)
-        let activeSkin = skinStore.activeSkin
         for side in EdgeDockSide.allCases {
-            venomControllers[side]?.updateSkin(activeSkin)
+            let sideSkin = skinStore.resolvedSkin(for: side)
+            venomControllers[side]?.updateSkin(sideSkin)
             drawerControllers[side]?.refreshActiveSkin()
         }
         EdgeDynamicIslandController.shared.refreshAppearance()
     }
 
     func reloadAllResources() {
-        skinStore.reloadCustomSkins()
+        skinStore.reload()
+        EdgeSkinBackgroundCache.shared.purge()
+        logoPackStore.reload()
+        EdgePinnedIconCache.shared.purgeLogoPackIcons()
         applyActiveThemeToRuntime()
         pinnedStore.reload()
         extensionManager.reload()
@@ -1111,8 +1193,13 @@ final class EdgeDeckCoordinator: ObservableObject {
         ) { [weak self] categories in
             guard let self else { return }
             if categories.contains(.skins) {
-                self.skinStore.reloadCustomSkins()
+                self.skinStore.reload()
+                EdgeSkinBackgroundCache.shared.purge()
                 self.applyActiveThemeToRuntime()
+            }
+            if categories.contains(.iconPacks) {
+                self.logoPackStore.reload()
+                EdgePinnedIconCache.shared.purgeLogoPackIcons()
             }
             if categories.contains(.extensions) {
                 self.extensionManager.reload()
@@ -1143,6 +1230,7 @@ final class EdgeDeckCoordinator: ObservableObject {
 
         if preferences.autoRevealDrawerOnNewScreenshot {
             screenshotStore.highlightedScreenshotID = latest.id
+            EdgeDynamicIslandController.shared.notifyNewScreenshotCaptured(filename: latest.filename)
             let targetSide = preferredScreenshotDrawerSide()
             if !preferences.config(for: targetSide).enabled {
                 preferences.setSideEnabled(targetSide, enabled: true)
@@ -1189,7 +1277,7 @@ final class EdgeDeckCoordinator: ObservableObject {
     private func scheduleClearScreenshotHighlight(for screenshotID: String) {
         screenshotHighlightClearTask?.cancel()
         screenshotHighlightClearTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(2800))
+            try? await Task.sleep(for: .milliseconds(6000))
             guard !Task.isCancelled, let self else { return }
             if self.screenshotStore.highlightedScreenshotID == screenshotID {
                 self.screenshotStore.highlightedScreenshotID = nil
@@ -1410,6 +1498,7 @@ final class EdgeDeckCoordinator: ObservableObject {
         marketplaceTab: EdgeMarketplaceTab? = nil,
         marketplaceCategory: EdgeMarketplaceCategory? = nil,
         marketplaceViewMode: EdgeMarketplaceViewMode? = nil,
+        skinMarketTab: EdgeAppearanceMarketTab = .skins,
         presentStarterSheet: Bool = false,
         agentMode: EdgeAgentTaskMode? = nil,
         agentGoal: String? = nil
@@ -1425,6 +1514,7 @@ final class EdgeDeckCoordinator: ObservableObject {
             marketplaceTab: marketplaceTab,
             marketplaceCategory: marketplaceCategory,
             marketplaceViewMode: marketplaceViewMode,
+            skinMarketTab: skinMarketTab,
             presentStarterSheet: presentStarterSheet,
             agentMode: agentMode,
             agentGoal: agentGoal
@@ -1462,7 +1552,10 @@ final class EdgeDeckCoordinator: ObservableObject {
                 self?.openHub(section: .marketplace, marketplaceTab: .curated)
             },
             openSkinMarketplace: { [weak self] in
-                self?.openHub(section: .skins)
+                self?.openHub(section: .skins, skinMarketTab: .skins)
+            },
+            openLogoPackMarketplace: { [weak self] in
+                self?.openHub(section: .skins, skinMarketTab: .logoPacks)
             },
             openAgentCreator: { [weak self] in
                 self?.openHub(section: .agentStudio, agentMode: .createExtension)
@@ -1580,6 +1673,7 @@ final class EdgeDeckCoordinator: ObservableObject {
                 preferences.setSideEnabled(item.side, enabled: true)
             }
             openDrawer(on: item.side)
+            controller(for: item.side).notifyExternalPin(item)
         case .searchToggle:
             toggleSearch()
         case .searchOpen:
@@ -1607,6 +1701,7 @@ final class EdgeDeckCoordinator: ObservableObject {
         _ = try? EdgeAgentBridge.syncSchemas(to: snapshotPaths.schemasDirectory)
 
         let snapshotSkinStore = EdgeSkinStore(paths: snapshotPaths, preferences: snapshotPreferences)
+        EdgeLogoPackStore.shared.reload()
         let resolvedSkin: EdgeSkinDefinition = {
             if let requestedID = EdgeDeckLaunchArguments.requestedSkinID(arguments) {
                 if let match = snapshotSkinStore.skin(for: requestedID)
@@ -1654,10 +1749,18 @@ final class EdgeDeckCoordinator: ObservableObject {
             }
             do {
                 if wantIsland {
+                    let topSkin = snapshotSkinStore.resolvedSkin(
+                        for: .top,
+                        baseSkinID: resolvedSkin.id,
+                        triEdgeLinkingEnabled: snapshotPreferences.triEdgeSkinLinkingEnabled
+                    )
+                    let triSetName = snapshotSkinStore.triEdgeSet(containing: resolvedSkin.id)?.setName
                     try EdgeDynamicIslandController.renderSnapshot(
                         state: EdgeDeckLaunchArguments.requestedIslandState(arguments),
                         hasHardwareNotch: EdgeDeckLaunchArguments.isIslandHardwareNotch(arguments),
-                        skin: resolvedSkin,
+                        skin: topSkin,
+                        skinStore: snapshotSkinStore,
+                        triEdgeSetName: triSetName,
                         outputURL: outputURL
                     )
                 } else if wantPerimeterVenom {
@@ -1789,6 +1892,9 @@ final class EdgeDeckCoordinator: ObservableObject {
         if let requestedDockLayout = EdgeDeckLaunchArguments.requestedDockLayout(arguments) {
             snapshotPreferences.pinnedLayoutMode = requestedDockLayout
         }
+        if let requestedDockTab = EdgeDeckLaunchArguments.requestedDockTabRaw(arguments) {
+            snapshotPreferences.lastSelectedDockTabRaw = requestedDockTab
+        }
 
         let snapshotDrawer = EdgeDrawerController(
             side: edge,
@@ -1810,6 +1916,7 @@ final class EdgeDeckCoordinator: ObservableObject {
                     ?? (wantStarterSheetSnapshot ? .curated : .installed)
                 let marketCategory = EdgeDeckLaunchArguments.requestedMarketCategory(arguments) ?? .all
                 let marketViewMode = EdgeDeckLaunchArguments.requestedMarketViewMode(arguments) ?? .showcase
+                let skinMarketTab = EdgeDeckLaunchArguments.requestedSkinMarketTab(arguments) ?? .skins
                 let requestedExtID = EdgeDeckLaunchArguments.requestedMarketExtensionID(arguments)
                 let preferredExtID = requestedExtID.flatMap { extID in
                     snapshotExtManager.items.first(where: { $0.id == extID })?.id
@@ -1821,6 +1928,7 @@ final class EdgeDeckCoordinator: ObservableObject {
                     marketplaceTab: marketTab,
                     marketplaceCategory: marketCategory,
                     marketplaceViewMode: marketViewMode,
+                    skinMarketTab: skinMarketTab,
                     presentStarterSheet: wantStarterSheetSnapshot,
                     selectedExtensionID: preferredExtID,
                     agentMode: .createExtension,
@@ -1884,6 +1992,10 @@ final class EdgeDeckCoordinator: ObservableObject {
                     skin: resolvedSkin,
                     surfaceStyleOverride: requestedSurfaceStyle,
                     focusHoverID: requestedFocusHoverID,
+                    widgetLayoutOverride: EdgeDeckLaunchArguments.requestedWidgetLayout(arguments),
+                    widgetTabOverride: EdgeDeckLaunchArguments.requestedWidgetTab(arguments),
+                    widgetDetailFocusID: EdgeDeckLaunchArguments.requestedWidgetDetailFocusID(arguments),
+                    bodyWidthOverride: EdgeDeckLaunchArguments.requestedWidth(arguments),
                     preferences: snapshotPreferences,
                     extensionManager: snapshotExtManager,
                     skinStore: snapshotSkinStore,

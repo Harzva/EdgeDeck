@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "totoro-rainforest-bus",
+  "name": "龙猫 · 翠雨林站",
+  "subtitle": "宫崎骏 · 绘梦物语 · 左缘｜暮雨森荫暖灯明，林间微风守候归途",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#081410",
+    "surfaceHex": "#10241D",
+    "elevatedHex": "#18362B",
+    "accentHex": "#34D399",
+    "accentSecondaryHex": "#FBBF24",
+    "primaryTextHex": "#ECFDF5",
+    "secondaryTextHex": "#A7F3D0"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#081410",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

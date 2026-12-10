@@ -223,6 +223,111 @@ struct EdgeMultiHomeLaunchLabel: View {
 }
 
 @MainActor
+internal enum EdgeAgentQuotasExtensionBridge {
+    static func makeFetcher(
+        extensionManager: EdgeExtensionManager
+    ) -> EdgeAccountQuotaStore.AgentQuotasLiveFetcher {
+        { forceRefresh in
+            guard let item = extensionManager.item(for: "agent-quotas"),
+                  item.isTrusted else {
+                return nil
+            }
+            let params: [String: Any] = forceRefresh ? ["force": true] : [:]
+            guard let raw = try? await extensionManager.invoke(
+                extensionID: "agent-quotas",
+                actionID: "full-snapshot",
+                params: params
+            ) else {
+                return nil
+            }
+            return try? JSONSerialization.data(withJSONObject: raw, options: [])
+        }
+    }
+}
+
+@MainActor
+internal struct EdgeFusedAIAgentProviderListView: View {
+    let allProviders: [EdgeMultiHomeProviderGroup]
+    let filteredProviders: [EdgeMultiHomeProviderGroup]
+    let runtimeStatus: EdgeMultiHomeRuntimeSnapshot
+    let isPanelVisible: Bool
+    let side: EdgeDockSide
+    @ObservedObject var preferences: EdgeDeckPreferences
+    @ObservedObject var runningAppsMonitor: EdgeRunningAppsMonitor
+    @ObservedObject var extensionManager: EdgeExtensionManager
+    @ObservedObject var appDropCoordinator: EdgeAppDropTargetCoordinator
+    @ObservedObject var quotaStore: EdgeAccountQuotaStore
+    let onStatusNotice: @MainActor (String) -> Void
+
+    private struct AttentionSyncKey: Equatable {
+        let isPanelVisible: Bool
+        let accountIDs: [String]
+        let runningAccountIDs: Set<String>
+        let pinnedAccountIDs: [String]
+        let adaptiveEnabled: Bool
+    }
+
+    private var visibleAccountPairs: [(provider: EdgeMultiHomeProviderGroup, account: EdgeMultiHomeAccountEntry)] {
+        filteredProviders.flatMap { provider in
+            let ordered = EdgeAccountQuotaAttentionEngine.orderedAccounts(
+                for: provider.accounts,
+                pinnedOrder: preferences.pinnedQuotaAccountIDs
+            )
+            return ordered.map { (provider: provider, account: $0) }
+        }
+    }
+
+    private var attentionSyncKey: AttentionSyncKey {
+        AttentionSyncKey(
+            isPanelVisible: isPanelVisible,
+            accountIDs: visibleAccountPairs.map(\.account.id),
+            runningAccountIDs: runtimeStatus.allRunningAccountIDs,
+            pinnedAccountIDs: preferences.pinnedQuotaAccountIDs,
+            adaptiveEnabled: preferences.adaptiveQuotaAutoExpandEnabled
+        )
+    }
+
+    var body: some View {
+        let accountIDs = allProviders.filter(\.isMultiAccount).flatMap { $0.accounts.map(\.id) }
+        let accountHues = EdgeAccountColorBar.hues(for: accountIDs)
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach(filteredProviders) { provider in
+                EdgeFusedAIAgentProviderCard(
+                    provider: provider,
+                    accountHues: accountHues,
+                    runtimeStatus: runtimeStatus,
+                    side: side,
+                    preferences: preferences,
+                    runningAppsMonitor: runningAppsMonitor,
+                    extensionManager: extensionManager,
+                    appDropCoordinator: appDropCoordinator,
+                    expandedAccountIDs: $quotaStore.expandedAccountIDs,
+                    quotaStore: quotaStore,
+                    onStatusNotice: onStatusNotice
+                )
+            }
+        }
+        .task(id: attentionSyncKey) {
+            guard isPanelVisible else { return }
+            let pairs = visibleAccountPairs
+            guard !pairs.isEmpty else { return }
+            quotaStore.recomputeAttention(
+                accountIDs: pairs.map(\.account.id),
+                pinnedAccountIDs: Set(preferences.pinnedQuotaAccountIDs),
+                runningAccountIDs: runtimeStatus.allRunningAccountIDs,
+                usageLedger: preferences.quotaAccountUsageLedger,
+                adaptiveEnabled: preferences.adaptiveQuotaAutoExpandEnabled
+            )
+            await quotaStore.refreshExpandedAccountsBounded(
+                pairs: pairs,
+                force: false,
+                agentQuotasFetcher: EdgeAgentQuotasExtensionBridge.makeFetcher(extensionManager: extensionManager)
+            )
+        }
+    }
+}
+
+@MainActor
 internal struct EdgeFusedAIAgentProviderCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.edgeAppearanceMode) private var appearanceMode
@@ -232,6 +337,7 @@ internal struct EdgeFusedAIAgentProviderCard: View {
     let accountHues: [String: Double]
     let runtimeStatus: EdgeMultiHomeRuntimeSnapshot
     let side: EdgeDockSide
+    @ObservedObject var preferences: EdgeDeckPreferences
     @ObservedObject var runningAppsMonitor: EdgeRunningAppsMonitor
     @ObservedObject var extensionManager: EdgeExtensionManager
     @ObservedObject var appDropCoordinator: EdgeAppDropTargetCoordinator
@@ -241,6 +347,32 @@ internal struct EdgeFusedAIAgentProviderCard: View {
 
     @State private var isExpanded: Bool = true
     @State private var isHovered: Bool = false
+
+    init(
+        provider: EdgeMultiHomeProviderGroup,
+        accountHues: [String: Double],
+        runtimeStatus: EdgeMultiHomeRuntimeSnapshot,
+        side: EdgeDockSide,
+        preferences: EdgeDeckPreferences = .shared,
+        runningAppsMonitor: EdgeRunningAppsMonitor,
+        extensionManager: EdgeExtensionManager,
+        appDropCoordinator: EdgeAppDropTargetCoordinator,
+        expandedAccountIDs: Binding<Set<String>>,
+        quotaStore: EdgeAccountQuotaStore,
+        onStatusNotice: @escaping @MainActor (String) -> Void
+    ) {
+        self.provider = provider
+        self.accountHues = accountHues
+        self.runtimeStatus = runtimeStatus
+        self.side = side
+        self._preferences = ObservedObject(wrappedValue: preferences)
+        self._runningAppsMonitor = ObservedObject(wrappedValue: runningAppsMonitor)
+        self._extensionManager = ObservedObject(wrappedValue: extensionManager)
+        self._appDropCoordinator = ObservedObject(wrappedValue: appDropCoordinator)
+        self._expandedAccountIDs = expandedAccountIDs
+        self._quotaStore = ObservedObject(wrappedValue: quotaStore)
+        self.onStatusNotice = onStatusNotice
+    }
 
     private var tokens: EdgeSkinTokens {
         EdgeChromePalette.tokens(for: appearanceMode, activeSkin: activeSkin, colorScheme: colorScheme)
@@ -334,21 +466,34 @@ internal struct EdgeFusedAIAgentProviderCard: View {
         }
     }
 
+    private var orderedProviderAccounts: [EdgeMultiHomeAccountEntry] {
+        EdgeAccountQuotaAttentionEngine.orderedAccounts(
+            for: provider.accounts,
+            pinnedOrder: preferences.pinnedQuotaAccountIDs
+        )
+    }
+
     private func singleAccountRow(account: EdgeMultiHomeAccountEntry) -> some View {
         let badge = sessionBadge
         let activeCount = badge?.activeSessions ?? 0
         let emerald = EdgeLiveRunningDot.emeraldColor(isDark: tokens.isDark)
         let isAccountExpanded = expandedAccountIDs.contains(account.id)
+        let isPinned = preferences.isQuotaAccountPinned(account.id)
+        let isAutoExpanded = quotaStore.isAutoExpanded(account.id)
         let accountHue = accountHues[account.id]
+        let abbreviatedPath = (account.effectiveCLIHomePath as NSString).abbreviatingWithTildeInPath
 
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 5) {
-                accountDisclosureButton(account: account, isExpanded: isAccountExpanded, width: 18, height: 28)
-
                 Button {
-                    handlePrimaryTap(account: account)
+                    handleAccountRowPrimaryTap(account)
                 } label: {
-                    HStack(spacing: 9) {
+                    HStack(spacing: 6) {
+                        Image(systemName: isAccountExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(isPinned ? tokens.accent : tokens.tertiaryText)
+                            .frame(width: 14, height: 26)
+
                         EdgePinnedItemBadgeIcon(
                             item: syntheticBadgeItem,
                             isAvailable: provider.primaryInstalledAppPath != nil || provider.cliExecutablePath != nil,
@@ -358,10 +503,18 @@ internal struct EdgeFusedAIAgentProviderCard: View {
                         )
 
                         VStack(alignment: .leading, spacing: 1.5) {
-                            Text(provider.displayName)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(tokens.primaryText)
-                                .lineLimit(1)
+                            HStack(spacing: 4) {
+                                Text(provider.displayName)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(tokens.primaryText)
+                                    .lineLimit(1)
+                                if isPinned {
+                                    Image(systemName: "pin.fill")
+                                        .font(.system(size: 8, weight: .semibold))
+                                        .foregroundStyle(tokens.accent)
+                                        .accessibilityHidden(true)
+                                }
+                            }
 
                             Text(subtitleLine)
                                 .font(.system(size: 10, weight: activeCount > 0 ? .medium : .regular))
@@ -374,11 +527,16 @@ internal struct EdgeFusedAIAgentProviderCard: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("点击启动 \(provider.displayName)")
+                .help(isAccountExpanded
+                    ? "点击收起「\(provider.displayName)」额度明细 · 按住 ⌥ 单击在访达打开目录"
+                    : "点击展开「\(provider.displayName)」额度明细 · 按住 ⌥ 单击在访达打开目录")
+                .accessibilityLabel("\(provider.displayName) 额度明细")
+                .accessibilityValue(Text(isAccountExpanded ? "已展开" : "已收起"))
+                .accessibilityIdentifier("edgedeck.dock.account.toggle.\(account.id)")
 
                 inlineLaunchCapsules(for: account)
             }
-            .padding(.leading, 4)
+            .padding(.leading, 6)
             .padding(.trailing, 8)
             .padding(.vertical, 6)
 
@@ -393,7 +551,17 @@ internal struct EdgeFusedAIAgentProviderCard: View {
                     snapshot: quotaStore.snapshot(for: account.id),
                     isLoading: quotaStore.isLoading(account.id),
                     accountHue: accountHue,
+                    isPinned: isPinned,
+                    isAutoExpanded: isAutoExpanded,
+                    finderPathHint: abbreviatedPath,
+                    onTogglePin: {
+                        toggleAccountPin(account)
+                    },
+                    onRevealInFinder: {
+                        revealAccountInFinder(account)
+                    },
                     onRefresh: {
+                        preferences.recordQuotaAccountInteraction(account.id, weight: 0.5)
                         loadQuota(for: account, force: true)
                     }
                 )
@@ -404,8 +572,15 @@ internal struct EdgeFusedAIAgentProviderCard: View {
         }
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isHovered ? tokens.hoverSurface : tokens.subtleSurface.opacity(0.58))
+                .fill(isHovered ? tokens.hoverSurface : tokens.subtleSurface.opacity(isPinned ? 0.72 : 0.58))
         )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(isPinned ? tokens.accent.opacity(tokens.isDark ? 0.28 : 0.20) : .clear, lineWidth: 0.65)
+        )
+        .contextMenu {
+            accountContextMenuItems(for: account, abbreviatedPath: abbreviatedPath)
+        }
         .edgeAppDropTarget(
             dropTargetDescriptor,
             coordinator: appDropCoordinator,
@@ -416,68 +591,138 @@ internal struct EdgeFusedAIAgentProviderCard: View {
         .accessibilityIdentifier("edgedeck.dock.fusedagent.\(provider.providerKey)")
     }
 
+    private var allProviderAccountsExpanded: Bool {
+        !provider.accounts.isEmpty && provider.accounts.allSatisfy { expandedAccountIDs.contains($0.id) }
+    }
+
+    private func toggleAllProviderAccounts() {
+        let accounts = orderedProviderAccounts
+        let ids = accounts.map(\.id)
+        let pinnedSet = Set(preferences.pinnedQuotaAccountIDs)
+        var outcome: (expandedIDsToLoad: [String], keptPinnedCount: Int) = ([], 0)
+        withAnimation(.easeOut(duration: 0.16)) {
+            outcome = quotaStore.toggleBulkAccounts(ids, pinnedAccountIDs: pinnedSet)
+        }
+        if outcome.keptPinnedCount > 0 {
+            onStatusNotice("已收起临时额度，保留 \(outcome.keptPinnedCount) 个固定额度")
+        }
+        if !outcome.expandedIDsToLoad.isEmpty {
+            let pairs = accounts.map { (provider: provider, account: $0) }
+            Task { @MainActor in
+                await quotaStore.refreshExpandedAccountsBounded(
+                    pairs: pairs,
+                    force: false,
+                    agentQuotasFetcher: EdgeAgentQuotasExtensionBridge.makeFetcher(extensionManager: extensionManager)
+                )
+            }
+        }
+    }
+
     private var multiAccountParentAndChildren: some View {
         let badge = sessionBadge
         let activeCount = badge?.activeSessions ?? 0
         let emerald = EdgeLiveRunningDot.emeraldColor(isDark: tokens.isDark)
 
         return VStack(alignment: .leading, spacing: 3) {
-            Button {
-                withAnimation(.easeOut(duration: 0.16)) {
-                    isExpanded.toggle()
-                }
-            } label: {
-                HStack(spacing: 9) {
-                    EdgePinnedItemBadgeIcon(
-                        item: syntheticBadgeItem,
-                        isAvailable: provider.primaryInstalledAppPath != nil || provider.cliExecutablePath != nil,
-                        isRunning: isAnyAppRunning,
-                        sessionBadge: badge,
-                        size: 32
-                    )
+            HStack(spacing: 4) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        isExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        EdgePinnedItemBadgeIcon(
+                            item: syntheticBadgeItem,
+                            isAvailable: provider.primaryInstalledAppPath != nil || provider.cliExecutablePath != nil,
+                            isRunning: isAnyAppRunning,
+                            sessionBadge: badge,
+                            size: 32
+                        )
 
-                    VStack(alignment: .leading, spacing: 1.5) {
-                        HStack(spacing: 5) {
-                            Text(provider.displayName)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(tokens.primaryText)
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            HStack(spacing: 4) {
+                                Text(provider.displayName)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(tokens.primaryText)
+                                    .lineLimit(1)
+                                    .layoutPriority(1)
+
+                                Text("\(provider.accounts.count) 账号")
+                                    .font(.system(size: 9, weight: .semibold, design: .rounded))
+                                    .monospacedDigit()
+                                    .foregroundStyle(tokens.accent)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .padding(.horizontal, 4.5)
+                                    .padding(.vertical, 1)
+                                    .background(
+                                        Capsule(style: .continuous)
+                                            .fill(tokens.accent.opacity(tokens.isDark ? 0.16 : 0.10))
+                                    )
+                            }
+
+                            Text(subtitleLine)
+                                .font(.system(size: 10, weight: activeCount > 0 ? .medium : .regular))
+                                .foregroundStyle(activeCount > 0 ? emerald : tokens.tertiaryText)
                                 .lineLimit(1)
-
-                            Text("\(provider.accounts.count) 账号")
-                                .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                                .monospacedDigit()
-                                .foregroundStyle(tokens.accent)
-                                .padding(.horizontal, 5.5)
-                                .padding(.vertical, 1)
-                                .background(
-                                    Capsule(style: .continuous)
-                                        .fill(tokens.accent.opacity(tokens.isDark ? 0.16 : 0.10))
-                                )
+                                .truncationMode(.middle)
                         }
 
-                        Text(subtitleLine)
-                            .font(.system(size: 10, weight: activeCount > 0 ? .medium : .regular))
-                            .foregroundStyle(activeCount > 0 ? emerald : tokens.tertiaryText)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                        Spacer(minLength: 0)
                     }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
 
-                    Spacer(minLength: 4)
+                if isExpanded {
+                    Button {
+                        toggleAllProviderAccounts()
+                    } label: {
+                        HStack(spacing: 2) {
+                            Image(systemName: allProviderAccountsExpanded ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 7, weight: .bold))
+                            Text(allProviderAccountsExpanded ? "收起" : "展开")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .foregroundStyle(allProviderAccountsExpanded ? tokens.accent : tokens.secondaryText)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2.5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(allProviderAccountsExpanded ? tokens.accent.opacity(tokens.isDark ? 0.16 : 0.11) : tokens.subtleSurface)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help(allProviderAccountsExpanded
+                        ? "一键收起「\(provider.displayName)」全部账号额度"
+                        : "一键展开「\(provider.displayName)」全部账号额度")
+                    .accessibilityLabel(allProviderAccountsExpanded
+                        ? "收起 \(provider.displayName) 全部账号额度"
+                        : "展开 \(provider.displayName) 全部账号额度")
+                    .accessibilityIdentifier("edgedeck.dock.provider.toggleAll.\(provider.providerKey)")
+                }
 
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        isExpanded.toggle()
+                    }
+                } label: {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(tokens.tertiaryText)
-                        .frame(width: 16)
+                        .frame(width: 14, height: 26)
+                        .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(isHovered ? tokens.hoverSurface : tokens.subtleSurface.opacity(0.66))
-                )
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .help(isExpanded ? "收起「\(provider.displayName)」账号列表" : "展开「\(provider.displayName)」账号列表")
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isHovered ? tokens.hoverSurface : tokens.subtleSurface.opacity(0.66))
+            )
             .edgeAppDropTarget(
                 dropTargetDescriptor,
                 coordinator: appDropCoordinator,
@@ -489,7 +734,7 @@ internal struct EdgeFusedAIAgentProviderCard: View {
 
             if isExpanded {
                 VStack(alignment: .leading, spacing: 2.5) {
-                    ForEach(provider.accounts) { account in
+                    ForEach(orderedProviderAccounts) { account in
                         indentedAccountChildRow(account)
                     }
                 }
@@ -503,56 +748,85 @@ internal struct EdgeFusedAIAgentProviderCard: View {
             EdgeAccountColorBar.color(hue: $0, isDark: tokens.isDark)
         } ?? tokens.accent
         let isAccountExpanded = expandedAccountIDs.contains(account.id)
+        let isPinned = preferences.isQuotaAccountPinned(account.id)
+        let isAutoExpanded = quotaStore.isAutoExpanded(account.id)
+        let effectiveCLIPath = account.effectiveCLIHomePath
+        let abbreviatedEffectiveCLIPath = (effectiveCLIPath as NSString).abbreviatingWithTildeInPath
 
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
-                accountDisclosureButton(account: account, isExpanded: isAccountExpanded, width: 20, height: 26)
-
-                Capsule()
-                    .fill(barColor)
-                    .frame(width: 3, height: 22)
-                    .accessibilityHidden(true)
-
                 Button {
-                    NSWorkspace.shared.open(URL(fileURLWithPath: account.accountPath))
+                    handleAccountRowPrimaryTap(account)
                 } label: {
-                    VStack(alignment: .leading, spacing: 0.5) {
-                        HStack(spacing: 4) {
-                            Text(account.name)
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(tokens.primaryText)
-                                .lineLimit(1)
-                            if account.usesCodexHomeEnv {
-                                Text("CODEX_HOME")
-                                    .font(.system(size: 8, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(tokens.accent)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 0.5)
-                                    .background(Capsule().fill(tokens.accent.opacity(tokens.isDark ? 0.16 : 0.10)))
+                    HStack(spacing: 5) {
+                        Image(systemName: isAccountExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(isPinned ? tokens.accent : tokens.tertiaryText)
+                            .frame(width: 16, height: 26)
+
+                        Capsule()
+                            .fill(barColor)
+                            .frame(width: 3, height: 22)
+                            .accessibilityHidden(true)
+
+                        VStack(alignment: .leading, spacing: 0.5) {
+                            HStack(spacing: 4) {
+                                Text(account.name)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(tokens.primaryText)
+                                    .lineLimit(1)
+                                if isPinned {
+                                    Image(systemName: "pin.fill")
+                                        .font(.system(size: 7.5, weight: .semibold))
+                                        .foregroundStyle(tokens.accent)
+                                        .accessibilityHidden(true)
+                                }
+                                if account.usesCodexHomeEnv {
+                                    Text("CODEX_HOME")
+                                        .font(.system(size: 8, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(tokens.accent)
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .padding(.horizontal, 4)
+                                        .padding(.vertical, 0.5)
+                                        .background(Capsule().fill(tokens.accent.opacity(tokens.isDark ? 0.16 : 0.10)))
+                                }
+                            }
+                            if account.isHarvisLinked {
+                                Text("HarvisBar 已同步")
+                                    .font(.system(size: 9, weight: .medium))
+                                    .foregroundStyle(tokens.accent.opacity(tokens.isDark ? 0.88 : 0.82))
+                                    .lineLimit(1)
+                            } else {
+                                Text(account.displayPath)
+                                    .font(.system(size: 9, design: .monospaced))
+                                    .foregroundStyle(tokens.tertiaryText)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
                             }
                         }
-                        Text(account.displayPath)
-                            .font(.system(size: 9, design: .monospaced))
-                            .foregroundStyle(tokens.tertiaryText)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("点击在访达中查看此账号隔离目录：\(account.displayPath)")
+                .help(isAccountExpanded
+                    ? "点击收起「\(account.name)」额度明细 · 按住 ⌥ 单击在访达打开：\(abbreviatedEffectiveCLIPath)"
+                    : "点击展开「\(account.name)」额度明细 · 按住 ⌥ 单击在访达打开：\(abbreviatedEffectiveCLIPath)")
+                .accessibilityLabel("\(account.name) 额度明细")
+                .accessibilityValue(Text(isAccountExpanded ? "已展开" : "已收起"))
+                .accessibilityIdentifier("edgedeck.dock.account.toggle.\(account.id)")
 
                 inlineLaunchCapsules(for: account)
             }
-            .padding(.leading, 4)
+            .padding(.leading, 5)
             .padding(.trailing, 7)
             .padding(.vertical, 4)
 
             if isAccountExpanded {
                 Divider()
                     .overlay(tokens.effectiveHairline)
-                    .padding(.leading, 28)
+                    .padding(.leading, 26)
                     .padding(.trailing, 8)
 
                 EdgeAccountQuotaDetailView(
@@ -560,53 +834,123 @@ internal struct EdgeFusedAIAgentProviderCard: View {
                     snapshot: quotaStore.snapshot(for: account.id),
                     isLoading: quotaStore.isLoading(account.id),
                     accountHue: hue,
+                    isPinned: isPinned,
+                    isAutoExpanded: isAutoExpanded,
+                    finderPathHint: abbreviatedEffectiveCLIPath,
+                    onTogglePin: {
+                        toggleAccountPin(account)
+                    },
+                    onRevealInFinder: {
+                        revealAccountInFinder(account)
+                    },
                     onRefresh: {
+                        preferences.recordQuotaAccountInteraction(account.id, weight: 0.5)
                         loadQuota(for: account, force: true)
                     }
                 )
-                .padding(.leading, 28)
+                .padding(.leading, 26)
                 .padding(.trailing, 8)
                 .padding(.vertical, 7)
             }
         }
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(tokens.subtleSurface.opacity(0.44))
+                .fill(tokens.subtleSurface.opacity(isPinned ? 0.62 : 0.44))
         )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(isPinned ? tokens.accent.opacity(tokens.isDark ? 0.28 : 0.20) : .clear, lineWidth: 0.65)
+        )
+        .contextMenu {
+            accountContextMenuItems(for: account, abbreviatedPath: abbreviatedEffectiveCLIPath)
+        }
     }
 
-    private func accountDisclosureButton(
-        account: EdgeMultiHomeAccountEntry,
-        isExpanded: Bool,
-        width: CGFloat,
-        height: CGFloat
+    @ViewBuilder
+    private func accountContextMenuItems(
+        for account: EdgeMultiHomeAccountEntry,
+        abbreviatedPath: String
     ) -> some View {
+        let isPinned = preferences.isQuotaAccountPinned(account.id)
         Button {
-            toggleAccountExpansion(account)
+            toggleAccountPin(account)
         } label: {
-            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                .font(.system(size: 8.5, weight: .semibold))
-                .foregroundStyle(tokens.tertiaryText)
-                .frame(width: width, height: height)
-                .contentShape(Rectangle())
+            Label(
+                isPinned ? "取消固定额度" : "固定额度（置顶常驻）",
+                systemImage: isPinned ? "pin.slash" : "pin.fill"
+            )
         }
-        .buttonStyle(.plain)
-        .help(isExpanded ? "收起「\(account.name)」额度明细" : "展开「\(account.name)」额度明细")
-        .accessibilityLabel("\(account.name) 额度明细")
-        .accessibilityValue(Text(isExpanded ? "已展开" : "已收起"))
-        .accessibilityIdentifier("edgedeck.dock.account.toggle.\(account.id)")
+
+        Button {
+            revealAccountInFinder(account)
+        } label: {
+            Label("在访达中显示目录", systemImage: "folder")
+        }
+
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(account.effectiveCLIHomePath, forType: .string)
+            onStatusNotice("已复制目录路径：\(abbreviatedPath)")
+        } label: {
+            Label("复制目录路径", systemImage: "doc.on.doc")
+        }
+
+        Button {
+            if !expandedAccountIDs.contains(account.id) {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    _ = quotaStore.toggleAccountExpansion(account.id)
+                }
+            }
+            preferences.recordQuotaAccountInteraction(account.id, weight: 0.5)
+            loadQuota(for: account, force: true)
+        } label: {
+            Label("立即刷新额度", systemImage: "arrow.clockwise")
+        }
+
+        Divider()
+
+        Toggle(isOn: $preferences.adaptiveQuotaAutoExpandEnabled) {
+            Label("智能自动展开常用额度", systemImage: "sparkles")
+        }
+    }
+
+    private func handleAccountRowPrimaryTap(_ account: EdgeMultiHomeAccountEntry) {
+        if NSEvent.modifierFlags.contains(.option) {
+            revealAccountInFinder(account)
+            return
+        }
+        toggleAccountExpansion(account)
+    }
+
+    private func revealAccountInFinder(_ account: EdgeMultiHomeAccountEntry) {
+        let path = account.effectiveCLIHomePath
+        NSWorkspace.shared.open(URL(fileURLWithPath: path))
+        let display = (path as NSString).abbreviatingWithTildeInPath
+        onStatusNotice("已在访达中打开：\(display)")
+    }
+
+    private func toggleAccountPin(_ account: EdgeMultiHomeAccountEntry) {
+        let nowPinned: Bool = withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+            let pinned = preferences.togglePinnedQuotaAccount(account.id)
+            quotaStore.applyPinnedState(account.id, isPinned: pinned)
+            return pinned
+        }
+        if nowPinned {
+            preferences.recordQuotaAccountInteraction(account.id, weight: 1.0)
+            loadQuota(for: account, force: false)
+            onStatusNotice("已固定「\(account.name)」额度：跨重启常驻并置顶")
+        } else {
+            onStatusNotice("已取消固定「\(account.name)」额度")
+        }
     }
 
     private func toggleAccountExpansion(_ account: EdgeMultiHomeAccountEntry) {
-        let shouldExpand = !expandedAccountIDs.contains(account.id)
+        var didExpand = false
         withAnimation(.easeOut(duration: 0.16)) {
-            if shouldExpand {
-                expandedAccountIDs.insert(account.id)
-            } else {
-                expandedAccountIDs.remove(account.id)
-            }
+            didExpand = quotaStore.toggleAccountExpansion(account.id)
         }
-        if shouldExpand {
+        if didExpand {
+            preferences.recordQuotaAccountInteraction(account.id, weight: 0.75)
             loadQuota(for: account, force: false)
         }
     }
@@ -617,21 +961,7 @@ internal struct EdgeFusedAIAgentProviderCard: View {
                 for: account,
                 provider: provider,
                 force: force,
-                agentQuotasFetcher: { forceRefresh in
-                    guard let item = extensionManager.item(for: "agent-quotas"),
-                          item.isTrusted else {
-                        return nil
-                    }
-                    let params: [String: Any] = forceRefresh ? ["force": true] : [:]
-                    guard let raw = try? await extensionManager.invoke(
-                        extensionID: "agent-quotas",
-                        actionID: "full-snapshot",
-                        params: params
-                    ) else {
-                        return nil
-                    }
-                    return try? JSONSerialization.data(withJSONObject: raw, options: [])
-                }
+                agentQuotasFetcher: EdgeAgentQuotasExtensionBridge.makeFetcher(extensionManager: extensionManager)
             )
         }
     }
@@ -649,6 +979,7 @@ internal struct EdgeFusedAIAgentProviderCard: View {
                 guard let cliPath = provider.cliExecutablePath else { return }
                 do {
                     try EdgeMultiHomeAgentService.launchCLI(account: account, cliExecutablePath: cliPath)
+                    preferences.recordQuotaAccountInteraction(account.id, weight: 1.5)
                     onStatusNotice("已在终端拉起 \(provider.cliBinaryName)（\(account.name)）")
                 } catch {
                     onStatusNotice(error.localizedDescription)
@@ -675,6 +1006,7 @@ internal struct EdgeFusedAIAgentProviderCard: View {
                 Button {
                     do {
                         try EdgeMultiHomeAgentService.launchApp(account: account, appTarget: appTarget)
+                        preferences.recordQuotaAccountInteraction(account.id, weight: 1.5)
                         onStatusNotice("已拉起 \(appTarget.label == "APP" ? provider.displayName : appTarget.label)（\(account.name)）")
                     } catch {
                         onStatusNotice(error.localizedDescription)
@@ -692,25 +1024,5 @@ internal struct EdgeFusedAIAgentProviderCard: View {
             }
         }
         .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private func handlePrimaryTap(account: EdgeMultiHomeAccountEntry) {
-        if let firstInstalledApp = provider.appTargets.first(where: \.isInstalled) {
-            do {
-                try EdgeMultiHomeAgentService.launchApp(account: account, appTarget: firstInstalledApp)
-                onStatusNotice("已打开 \(provider.displayName)（\(account.name)）")
-            } catch {
-                onStatusNotice(error.localizedDescription)
-            }
-            return
-        }
-        if let cliPath = provider.cliExecutablePath {
-            do {
-                try EdgeMultiHomeAgentService.launchCLI(account: account, cliExecutablePath: cliPath)
-                onStatusNotice("已在终端打开 \(provider.cliBinaryName)（\(account.name)）")
-            } catch {
-                onStatusNotice(error.localizedDescription)
-            }
-        }
     }
 }

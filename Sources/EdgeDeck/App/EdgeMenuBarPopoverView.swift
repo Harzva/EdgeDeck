@@ -314,7 +314,7 @@ struct EdgeMenuBarPopoverView: View {
             }
 
             menuRowButton(
-                title: "皮肤市场与毒液设置",
+                title: "皮肤与图标市场",
                 symbol: "paintpalette",
                 trailingText: skinStore.activeSkin.name
             ) {

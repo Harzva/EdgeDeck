@@ -32,6 +32,11 @@ public struct EdgeMultiHomeAccountEntry: Equatable, Identifiable, Sendable {
     public let displayPath: String
     public let isDefault: Bool
     public let usesCodexHomeEnv: Bool
+    public let cliHomePath: String?
+    public let antigravityHomePath: String?
+    public let antigravityUserDataPath: String?
+    public let geminiDesktopHomePath: String?
+    public let isHarvisLinked: Bool
 
     public init(
         providerKey: String,
@@ -39,7 +44,12 @@ public struct EdgeMultiHomeAccountEntry: Equatable, Identifiable, Sendable {
         accountPath: String,
         displayPath: String,
         isDefault: Bool,
-        usesCodexHomeEnv: Bool = false
+        usesCodexHomeEnv: Bool = false,
+        cliHomePath: String? = nil,
+        antigravityHomePath: String? = nil,
+        antigravityUserDataPath: String? = nil,
+        geminiDesktopHomePath: String? = nil,
+        isHarvisLinked: Bool = false
     ) {
         self.providerKey = providerKey
         self.name = name
@@ -47,7 +57,42 @@ public struct EdgeMultiHomeAccountEntry: Equatable, Identifiable, Sendable {
         self.displayPath = displayPath
         self.isDefault = isDefault
         self.usesCodexHomeEnv = usesCodexHomeEnv
+        self.cliHomePath = cliHomePath
+        self.antigravityHomePath = antigravityHomePath
+        self.antigravityUserDataPath = antigravityUserDataPath
+        self.geminiDesktopHomePath = geminiDesktopHomePath
+        self.isHarvisLinked = isHarvisLinked
     }
+
+    public var effectiveCLIHomePath: String {
+        cliHomePath ?? accountPath
+    }
+
+    public var effectiveAntigravityHomePath: String {
+        antigravityHomePath ?? accountPath
+    }
+
+    public var effectiveAntigravityUserDataPath: String {
+        antigravityUserDataPath
+            ?? URL(fileURLWithPath: effectiveAntigravityHomePath, isDirectory: true)
+                .appendingPathComponent(".antigravity-user-data", isDirectory: true)
+                .path
+    }
+
+    public var effectiveGeminiDesktopHomePath: String {
+        geminiDesktopHomePath ?? effectiveCLIHomePath
+    }
+}
+
+public struct EdgeHarvisGoogleProfile: Equatable, Sendable {
+    public let aliasKey: String
+    public let emailAliasKey: String?
+    public let displayName: String
+    public let cliHomePath: String?
+    public let antigravityHomePath: String?
+    public let antigravityUserDataPath: String?
+    public let geminiDesktopHomePath: String?
+    public let discoverableWhenAbsent: Bool
 }
 
 public struct EdgeMultiHomeProviderGroup: Equatable, Identifiable, Sendable {
@@ -189,12 +234,27 @@ public enum EdgeMultiHomeAgentService {
 
             var accounts: [EdgeMultiHomeAccountEntry] = []
             var seenPaths: Set<String> = []
+            let harvisProfiles = (spec.key == "google") ? discoverHarvisGoogleProfiles(homeURL: home) : []
+            var matchedProfileAliases: Set<String> = []
+
+            func matchingHarvisProfile(for name: String) -> EdgeHarvisGoogleProfile? {
+                guard spec.key == "google" else { return nil }
+                let alias = normalizedGoogleAliasKey(name)
+                guard !alias.isEmpty else { return nil }
+                return harvisProfiles.first { profile in
+                    profile.aliasKey == alias || profile.emailAliasKey == alias
+                }
+            }
 
             func appendAccount(url: URL, name: String, isDefault: Bool) {
                 let canon = url.standardizedFileURL.resolvingSymlinksInPath()
                 guard isSafeInsideHome(canon, homeURL: home) else { return }
                 guard seenPaths.insert(canon.path).inserted else { return }
                 let usesCodexEnv = (spec.key == "codex" && !isDefault && detectsDirectCodexHomeLayout(at: canon))
+                let matchedProfile = isDefault ? nil : matchingHarvisProfile(for: name)
+                if let matchedProfile {
+                    matchedProfileAliases.insert(matchedProfile.aliasKey)
+                }
                 accounts.append(
                     EdgeMultiHomeAccountEntry(
                         providerKey: spec.key,
@@ -202,7 +262,12 @@ public enum EdgeMultiHomeAgentService {
                         accountPath: canon.path,
                         displayPath: abbreviatePath(canon.path, homePath: home.path),
                         isDefault: isDefault,
-                        usesCodexHomeEnv: usesCodexEnv
+                        usesCodexHomeEnv: usesCodexEnv,
+                        cliHomePath: matchedProfile?.cliHomePath,
+                        antigravityHomePath: matchedProfile?.antigravityHomePath,
+                        antigravityUserDataPath: matchedProfile?.antigravityUserDataPath,
+                        geminiDesktopHomePath: matchedProfile?.geminiDesktopHomePath,
+                        isHarvisLinked: matchedProfile != nil
                     )
                 )
             }
@@ -236,6 +301,40 @@ public enum EdgeMultiHomeAgentService {
                     if matchesProvider {
                         appendAccount(url: canon, name: canon.lastPathComponent, isDefault: false)
                     }
+                }
+            }
+
+            if spec.key == "google" {
+                for profile in harvisProfiles where profile.discoverableWhenAbsent {
+                    guard !matchedProfileAliases.contains(profile.aliasKey) else { continue }
+                    guard let primaryPath = profile.antigravityHomePath
+                        ?? profile.cliHomePath
+                        ?? profile.geminiDesktopHomePath else {
+                        continue
+                    }
+                    let primaryURL = URL(fileURLWithPath: primaryPath, isDirectory: true)
+                    let canon = primaryURL.standardizedFileURL.resolvingSymlinksInPath()
+                    guard canon.path != home.path,
+                          isSafeAccountDirectory(primaryURL, homeURL: home, allowUserOwnedVolume: true),
+                          seenPaths.insert(canon.path).inserted else {
+                        continue
+                    }
+                    matchedProfileAliases.insert(profile.aliasKey)
+                    accounts.append(
+                        EdgeMultiHomeAccountEntry(
+                            providerKey: spec.key,
+                            name: profile.displayName,
+                            accountPath: canon.path,
+                            displayPath: abbreviatePath(canon.path, homePath: home.path),
+                            isDefault: false,
+                            usesCodexHomeEnv: false,
+                            cliHomePath: profile.cliHomePath,
+                            antigravityHomePath: profile.antigravityHomePath,
+                            antigravityUserDataPath: profile.antigravityUserDataPath,
+                            geminiDesktopHomePath: profile.geminiDesktopHomePath,
+                            isHarvisLinked: true
+                        )
+                    )
                 }
             }
 
@@ -390,10 +489,11 @@ public enum EdgeMultiHomeAgentService {
         realHomeURL: URL = FileManager.default.homeDirectoryForCurrentUser
     ) throws -> [String] {
         let home = realHomeURL.standardizedFileURL.resolvingSymlinksInPath()
-        let acctURL = URL(fileURLWithPath: account.accountPath).standardizedFileURL.resolvingSymlinksInPath()
-        guard isSafeInsideHome(acctURL, homeURL: home) else {
+        let rawAcctURL = URL(fileURLWithPath: account.accountPath, isDirectory: true)
+        guard isSafeAccountDirectory(rawAcctURL, homeURL: home, allowUserOwnedVolume: account.isHarvisLinked) else {
             throw EdgePinError.invalidRoute("拒绝：账号目录必须位于当前用户 HOME 内且不含受保护 TCC 目录")
         }
+        let acctURL = rawAcctURL.standardizedFileURL.resolvingSymlinksInPath()
         guard let bundlePath = appTarget.bundlePath, !bundlePath.isEmpty else {
             throw EdgePinError.fileNotFound(appTarget.label)
         }
@@ -415,14 +515,36 @@ public enum EdgeMultiHomeAgentService {
         }
 
         if account.providerKey == "google" && appTarget.id == "antigravity" {
-            let userDataDir = acctURL.appendingPathComponent(".antigravity-user-data", isDirectory: true).path
+            let rawAGHome = URL(fileURLWithPath: account.effectiveAntigravityHomePath, isDirectory: true)
+            let rawAGUserData = URL(fileURLWithPath: account.effectiveAntigravityUserDataPath, isDirectory: true)
+            guard isSafeAccountDirectory(rawAGHome, homeURL: home, allowUserOwnedVolume: account.isHarvisLinked),
+                  isSafeAccountDirectory(rawAGUserData, homeURL: home, allowUserOwnedVolume: account.isHarvisLinked) else {
+                throw EdgePinError.invalidRoute("拒绝：Antigravity 账号目录越界或位于 TCC 目录")
+            }
+            let agHome = rawAGHome.standardizedFileURL.resolvingSymlinksInPath()
+            let agUserData = rawAGUserData.standardizedFileURL.resolvingSymlinksInPath()
             return [
                 "/usr/bin/open",
                 "-n",
-                "--env", "HOME=\(acctURL.path)",
+                "--env", "HOME=\(agHome.path)",
                 "-a", bundlePath,
                 "--args",
-                "--user-data-dir=\(userDataDir)",
+                "--user-data-dir=\(agUserData.path)",
+            ]
+        }
+
+        if account.providerKey == "google" && appTarget.id == "gemini" {
+            let rawGMHome = URL(fileURLWithPath: account.effectiveGeminiDesktopHomePath, isDirectory: true)
+            guard isSafeAccountDirectory(rawGMHome, homeURL: home, allowUserOwnedVolume: account.isHarvisLinked) else {
+                throw EdgePinError.invalidRoute("拒绝：Gemini 账号目录越界或位于 TCC 目录")
+            }
+            let gmHome = rawGMHome.standardizedFileURL.resolvingSymlinksInPath()
+            return [
+                "/usr/bin/open",
+                "-n",
+                "--env", "HOME=\(gmHome.path)",
+                "--env", "CFFIXED_USER_HOME=\(gmHome.path)",
+                "-a", bundlePath,
             ]
         }
 
@@ -442,10 +564,11 @@ public enum EdgeMultiHomeAgentService {
         cacheDirectory: URL = EdgeCLILauncher.defaultCacheDirectory
     ) throws -> URL {
         let home = realHomeURL.standardizedFileURL.resolvingSymlinksInPath()
-        let acctURL = URL(fileURLWithPath: account.accountPath).standardizedFileURL.resolvingSymlinksInPath()
-        guard isSafeInsideHome(acctURL, homeURL: home) else {
+        let rawAcctURL = URL(fileURLWithPath: account.accountPath, isDirectory: true)
+        guard isSafeAccountDirectory(rawAcctURL, homeURL: home, allowUserOwnedVolume: account.isHarvisLinked) else {
             throw EdgePinError.invalidRoute("拒绝：账号目录越界或位于 TCC 目录")
         }
+        let acctURL = rawAcctURL.standardizedFileURL.resolvingSymlinksInPath()
         guard FileManager.default.isExecutableFile(atPath: cliExecutablePath) else {
             throw EdgePinError.fileNotFound(cliExecutablePath)
         }
@@ -471,6 +594,13 @@ public enum EdgeMultiHomeAgentService {
             envLines = "export HOME=\(shellQuote(home.path))\n"
         } else if account.providerKey == "codex" && account.usesCodexHomeEnv {
             envLines = "export HOME=\(shellQuote(home.path))\nexport CODEX_HOME=\(shellQuote(acctURL.path))\n"
+        } else if account.providerKey == "google" {
+            let rawCLIHome = URL(fileURLWithPath: account.effectiveCLIHomePath, isDirectory: true)
+            guard isSafeAccountDirectory(rawCLIHome, homeURL: home, allowUserOwnedVolume: account.isHarvisLinked) else {
+                throw EdgePinError.invalidRoute("拒绝：Google CLI 账号目录越界或位于 TCC 目录")
+            }
+            let cliHome = rawCLIHome.standardizedFileURL.resolvingSymlinksInPath()
+            envLines = "export HOME=\(shellQuote(cliHome.path))\nexport CFFIXED_USER_HOME=\(shellQuote(cliHome.path))\n"
         } else {
             envLines = "export HOME=\(shellQuote(acctURL.path))\n"
         }
@@ -517,7 +647,7 @@ public enum EdgeMultiHomeAgentService {
         NSWorkspace.shared.open(scriptURL)
     }
 
-    // MARK: - Path Safety & Helpers
+    // MARK: - Path Safety & HarvisBar Google Bridge Helpers
 
     public static func isSafeInsideHome(_ candidateURL: URL, homeURL: URL) -> Bool {
         let homeStd = homeURL.standardizedFileURL.resolvingSymlinksInPath().path
@@ -531,6 +661,245 @@ public enum EdgeMultiHomeAgentService {
             }
         }
         return true
+    }
+
+    public static func isSafeAccountDirectory(
+        _ candidateURL: URL,
+        homeURL: URL,
+        allowUserOwnedVolume: Bool = false
+    ) -> Bool {
+        let rawPath = candidateURL.path
+        guard !rawPath.isEmpty,
+              !rawPath.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
+              !candidateURL.pathComponents.contains("..") else {
+            return false
+        }
+        if isSafeInsideHome(candidateURL, homeURL: homeURL) {
+            return true
+        }
+        guard allowUserOwnedVolume else { return false }
+        let fm = FileManager.default
+        if let vals = try? candidateURL.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey]) {
+            if vals.isSymbolicLink == true {
+                return false
+            }
+        }
+        let std = candidateURL.standardizedFileURL.resolvingSymlinksInPath()
+        guard std.path.hasPrefix("/Volumes/"), std.pathComponents.count >= 4 else {
+            return false
+        }
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: std.path, isDirectory: &isDir), isDir.boolValue else {
+            return false
+        }
+        guard let attrs = try? fm.attributesOfItem(atPath: std.path),
+              (attrs[.ownerAccountID] as? NSNumber)?.uint32Value == getuid() else {
+            return false
+        }
+        return true
+    }
+
+    public static func normalizedGoogleAliasKey(_ raw: String) -> String {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return "" }
+        if let at = trimmed.firstIndex(of: "@") {
+            trimmed = String(trimmed[..<at])
+        }
+        let separators = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "·•(（/:"))
+        let token = trimmed
+            .components(separatedBy: separators)
+            .first(where: { !$0.isEmpty }) ?? ""
+        if token.isEmpty || ["默认", "default", "system", "系统账号"].contains(token) {
+            return ""
+        }
+        return token
+    }
+
+    public static func discoverHarvisGoogleProfiles(
+        homeURL: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> [EdgeHarvisGoogleProfile] {
+        struct HarvisGoogleAccountRecord: Decodable {
+            let name: String
+            let email: String?
+            let antigravityHome: String
+            let antigravityUserData: String
+            let geminiDesktopHome: String
+            let agyCLIHome: String
+        }
+        struct HarvisGeminiHomeRecord: Decodable {
+            let id: String?
+            let name: String
+            let cliHome: String
+            let desktopHome: String
+        }
+
+        let stdHome = homeURL.standardizedFileURL.resolvingSymlinksInPath()
+
+        func validatedDir(_ path: String?) -> String? {
+            guard let raw = path?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty,
+                  raw.hasPrefix("/") else {
+                return nil
+            }
+            let url = URL(fileURLWithPath: raw, isDirectory: true)
+            var isDir: ObjCBool = false
+            let std = url.standardizedFileURL.resolvingSymlinksInPath()
+            guard FileManager.default.fileExists(atPath: std.path, isDirectory: &isDir),
+                  isDir.boolValue,
+                  isSafeAccountDirectory(url, homeURL: stdHome, allowUserOwnedVolume: true) else {
+                return nil
+            }
+            return std.path
+        }
+
+        // Source 1: Explicit HarvisBar GoogleAccounts registry (when present)
+        let googleAccountsFile = stdHome.appendingPathComponent(
+            "Library/Application Support/HarvisBar/GoogleAccounts/accounts.json",
+            isDirectory: false
+        )
+        if let data = readSafeLocalFile(at: googleAccountsFile, maxBytes: 524_288),
+           let records = try? JSONDecoder().decode([HarvisGoogleAccountRecord].self, from: data) {
+            var profiles: [EdgeHarvisGoogleProfile] = []
+            for record in records {
+                let cliPath = validatedDir(record.agyCLIHome)
+                let agHomePath = validatedDir(record.antigravityHome)
+                let agUserDataPath = validatedDir(record.antigravityUserData)
+                let gmDesktopPath = validatedDir(record.geminiDesktopHome)
+
+                // Skip default system home entry
+                if (cliPath == nil || cliPath == stdHome.path),
+                   (agHomePath == nil || agHomePath == stdHome.path) {
+                    continue
+                }
+
+                let alias = normalizedGoogleAliasKey(record.name)
+                let emailAlias = record.email.map(normalizedGoogleAliasKey).flatMap { $0.isEmpty ? nil : $0 }
+                let resolvedAlias = alias.isEmpty ? (emailAlias ?? "") : alias
+                guard !resolvedAlias.isEmpty else { continue }
+
+                let cleanName = record.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                profiles.append(
+                    EdgeHarvisGoogleProfile(
+                        aliasKey: resolvedAlias,
+                        emailAliasKey: emailAlias,
+                        displayName: cleanName.isEmpty ? resolvedAlias : cleanName,
+                        cliHomePath: cliPath,
+                        antigravityHomePath: agHomePath,
+                        antigravityUserDataPath: agUserDataPath,
+                        geminiDesktopHomePath: gmDesktopPath,
+                        discoverableWhenAbsent: true
+                    )
+                )
+            }
+            return profiles
+        }
+
+        // Source 2: HarvisBar bootstrap assembly (GeminiHomes/homes.json + gcloud + Antigravity Google)
+        let gcloudEmail = readGcloudDefaultAccountEmail(homeURL: stdHome)
+        let gcloudAlias = gcloudEmail.map(normalizedGoogleAliasKey).flatMap { $0.isEmpty ? nil : $0 }
+
+        let agGoogleRoot = stdHome.appendingPathComponent("Library/Application Support/Antigravity Google", isDirectory: true)
+        let agHomeDir = validatedDir(agGoogleRoot.appendingPathComponent("home", isDirectory: true).path)
+        let agUserDataDir = validatedDir(agGoogleRoot.appendingPathComponent("user-data", isDirectory: true).path)
+
+        let geminiHomesFile = stdHome.appendingPathComponent(
+            "Library/Application Support/HarvisBar/GeminiHomes/homes.json",
+            isDirectory: false
+        )
+        var profiles: [EdgeHarvisGoogleProfile] = []
+        var matchedGcloudAlias = false
+
+        if let data = readSafeLocalFile(at: geminiHomesFile, maxBytes: 524_288),
+           let records = try? JSONDecoder().decode([HarvisGeminiHomeRecord].self, from: data) {
+            for record in records {
+                let alias = normalizedGoogleAliasKey(record.name)
+                guard !alias.isEmpty else { continue }
+
+                let validCLI = validatedDir(record.cliHome)
+                let validDesktop = validatedDir(record.desktopHome)
+                guard validCLI != nil || validDesktop != nil else { continue }
+
+                let pairsPrimaryBootstrap = (gcloudAlias != nil && alias == gcloudAlias && agUserDataDir != nil)
+                if pairsPrimaryBootstrap {
+                    matchedGcloudAlias = true
+                }
+
+                profiles.append(
+                    EdgeHarvisGoogleProfile(
+                        aliasKey: alias,
+                        emailAliasKey: pairsPrimaryBootstrap ? gcloudAlias : nil,
+                        displayName: alias,
+                        cliHomePath: validCLI ?? validDesktop,
+                        antigravityHomePath: pairsPrimaryBootstrap ? agHomeDir : nil,
+                        antigravityUserDataPath: pairsPrimaryBootstrap ? agUserDataDir : nil,
+                        geminiDesktopHomePath: validDesktop ?? validCLI,
+                        discoverableWhenAbsent: pairsPrimaryBootstrap
+                    )
+                )
+            }
+        }
+
+        if let gcloudAlias, !matchedGcloudAlias, let agUserDataDir {
+            profiles.append(
+                EdgeHarvisGoogleProfile(
+                    aliasKey: gcloudAlias,
+                    emailAliasKey: gcloudAlias,
+                    displayName: gcloudAlias,
+                    cliHomePath: agHomeDir,
+                    antigravityHomePath: agHomeDir,
+                    antigravityUserDataPath: agUserDataDir,
+                    geminiDesktopHomePath: agHomeDir,
+                    discoverableWhenAbsent: true
+                )
+            )
+        }
+
+        return profiles
+    }
+
+    private static func readSafeLocalFile(at fileURL: URL, maxBytes: Int) -> Data? {
+        let fm = FileManager.default
+        guard let values = try? fileURL.resourceValues(
+            forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey]
+        ),
+              values.isSymbolicLink != true,
+              values.isRegularFile == true,
+              let size = values.fileSize,
+              size > 0,
+              size <= maxBytes,
+              let attrs = try? fm.attributesOfItem(atPath: fileURL.path),
+              (attrs[.ownerAccountID] as? NSNumber)?.uint32Value == getuid() else {
+            return nil
+        }
+        return try? Data(contentsOf: fileURL)
+    }
+
+    private static func readGcloudDefaultAccountEmail(homeURL: URL) -> String? {
+        let configFile = homeURL.appendingPathComponent(".config/gcloud/configurations/config_default", isDirectory: false)
+        guard let data = readSafeLocalFile(at: configFile, maxBytes: 65_536),
+              let content = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        var inCoreSection = false
+        for rawLine in content.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty, !line.hasPrefix("#"), !line.hasPrefix(";") else { continue }
+            if line.hasPrefix("[") && line.hasSuffix("]") {
+                inCoreSection = line.lowercased() == "[core]"
+                continue
+            }
+            guard inCoreSection else { continue }
+            let parts = line.split(separator: "=", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            let key = parts[0].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if key == "account" {
+                let value = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+                if value.contains("@"), value.count <= 320 {
+                    return value
+                }
+            }
+        }
+        return nil
     }
 
     private static func parseSafeExtraRoots(_ raw: String, homeURL: URL) -> [URL] {

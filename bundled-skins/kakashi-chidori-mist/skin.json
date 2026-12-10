@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "kakashi-chidori-mist",
+  "name": "卡卡西 · 写轮雷切",
+  "subtitle": "木叶第七班 · 顶缘｜银发暗夜雷切，雾隐苍蓝电弧",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#091018",
+    "surfaceHex": "#111D2B",
+    "elevatedHex": "#1B2C40",
+    "accentHex": "#38BDF8",
+    "accentSecondaryHex": "#EF4444",
+    "primaryTextHex": "#F0F9FF",
+    "secondaryTextHex": "#93C5FD"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#091018",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

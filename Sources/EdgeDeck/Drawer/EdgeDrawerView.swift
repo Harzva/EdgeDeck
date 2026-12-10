@@ -44,9 +44,11 @@ public struct EdgeDrawerView: View {
     public let dragCallbacks: EdgeDrawerDragCallbacks
     public let showsShellShadow: Bool
     public let side: EdgeDockSide?
+    public let forcedLayoutMode: EdgeWidgetLayoutMode?
+    public let forcedDeckTab: EdgeWidgetDeckTab?
 
-    @State private var isCustomizing = false
     @State private var isDraggingGrip = false
+    @State private var selectedTab: EdgeWidgetDeckTab
     @State private var assistantNameDraft = ""
     @State private var userNicknameDraft = ""
     @State private var draggingWidgetID: String?
@@ -69,7 +71,9 @@ public struct EdgeDrawerView: View {
         onClose: @escaping @MainActor () -> Void,
         dragCallbacks: EdgeDrawerDragCallbacks = EdgeDrawerDragCallbacks(),
         showsShellShadow: Bool = false,
-        side: EdgeDockSide? = nil
+        side: EdgeDockSide? = nil,
+        forcedLayoutMode: EdgeWidgetLayoutMode? = nil,
+        forcedDeckTab: EdgeWidgetDeckTab? = nil
     ) {
         self.preferences = preferences
         self.extensionManager = extensionManager
@@ -85,6 +89,10 @@ public struct EdgeDrawerView: View {
         self.dragCallbacks = dragCallbacks
         self.showsShellShadow = showsShellShadow
         self.side = side
+        self.forcedLayoutMode = forcedLayoutMode
+        self.forcedDeckTab = forcedDeckTab
+        let initialTab = forcedDeckTab ?? EdgeWidgetDeckTab.normalize(preferences.lastSelectedWidgetTabRaw)
+        self._selectedTab = State(initialValue: initialTab)
     }
 
     private var tokens: EdgeSkinTokens {
@@ -110,12 +118,46 @@ public struct EdgeDrawerView: View {
         }
     }
 
+    private var isCustomizing: Bool {
+        focusCoordinator.isCustomizing
+    }
+
+    private var effectiveLayoutMode: EdgeWidgetLayoutMode {
+        if let forcedLayoutMode {
+            return forcedLayoutMode
+        }
+        // Backward compatibility: --focus-hover-id visual QA snapshots render legacy list rows cleanly.
+        if focusCoordinator.forcedHoverID != nil {
+            return .list
+        }
+        return preferences.widgetLayoutMode
+    }
+
+    private var effectiveSelectedTab: EdgeWidgetDeckTab {
+        if let forcedDeckTab {
+            return forcedDeckTab
+        }
+        if focusCoordinator.forcedHoverID != nil && forcedLayoutMode == nil {
+            return .all
+        }
+        return selectedTab
+    }
+
+    private var isSearching: Bool {
+        !focusCoordinator.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     public var body: some View {
         let activeSide = effectiveSide
         let orientation = EdgeGlassOrientation(dockSide: activeSide)
         let isTopShelf = activeSide.isHorizontal
         let flareHeight = EdgeArchitecturalMetrics.flareHeight
         let flareReach = EdgeArchitecturalMetrics.flareReach
+        let allEntries = focusRailEntries
+        let nonGuideCount = allEntries.filter {
+            if case .builtIn(.starterGuide) = $0 { return false }
+            return true
+        }.count
 
         EdgeGlassShell(
             orientation: orientation,
@@ -125,25 +167,66 @@ public struct EdgeDrawerView: View {
             showsShadow: showsShellShadow
         ) {
             VStack(spacing: 0) {
-                EdgeDragGrip(
-                    isDragging: $isDraggingGrip,
-                    callbacks: dragCallbacks
-                )
+                if isTopShelf {
+                    EdgeDragGrip(
+                        isDragging: $isDraggingGrip,
+                        callbacks: dragCallbacks
+                    )
 
-                headerBar(isTopShelf: isTopShelf, activeSide: activeSide)
+                    headerBar(isTopShelf: true, activeSide: activeSide)
 
-                EdgeDeckHairline(horizontalInset: 12)
-
-                if isCustomizing {
-                    customizeBody(isTopShelf: isTopShelf)
-                } else if isTopShelf {
-                    topShelfBody
-                } else {
-                    verticalRailBody
-                }
-
-                if !isTopShelf {
                     EdgeDeckHairline(horizontalInset: 12)
+
+                    if isCustomizing {
+                        customizeBody(isTopShelf: true)
+                    } else {
+                        topShelfBody
+                    }
+                } else {
+                    EdgeDrawerHeaderBar(
+                        preferences: preferences,
+                        appUpdater: appUpdater,
+                        marketplaceUpdates: marketplaceUpdates,
+                        side: activeSide,
+                        itemCount: nonGuideCount,
+                        isCustomizing: isCustomizing,
+                        isDetailFocused: focusCoordinator.focusedDetailWidgetID != nil,
+                        isPinned: effectivePinned,
+                        onExitSubMode: {
+                            let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                            withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 1.0)) {
+                                if focusCoordinator.isCustomizing {
+                                    focusCoordinator.isCustomizing = false
+                                } else {
+                                    focusCoordinator.exitDetailFocus()
+                                }
+                            }
+                        },
+                        onOpenHub: onOpenHub,
+                        onOpenWorkbench: onOpenWorkbench,
+                        onTogglePin: { toggleEffectivePin() },
+                        onClose: onClose
+                    )
+
+                    if isCustomizing {
+                        EdgeDeckHairline(horizontalInset: 12)
+                        customizeBody(isTopShelf: false)
+                    } else if let focusedID = focusCoordinator.focusedDetailWidgetID,
+                              let focusedEntry = allEntries.first(where: { $0.id == focusedID }),
+                              !isUntrustedEntry(focusedEntry) {
+                        if !extensionManager.pendingTrustItems.isEmpty {
+                            pendingTrustBanner
+                                .padding(.horizontal, surfaceStyle == .hairline ? 0 : 12)
+                                .padding(.bottom, 6)
+                        }
+                        detailFocusStage(for: focusedEntry, allEntries: allEntries)
+                    } else {
+                        verticalDeckBody(allEntries: allEntries)
+                    }
+
+                    Divider()
+                        .overlay(tokens.hairline)
+                        .padding(.horizontal, 14)
 
                     sculpturalBottomDockBar
                 }
@@ -155,6 +238,21 @@ public struct EdgeDrawerView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             syncPersonaDraftsFromPreferences()
+            if forcedDeckTab == nil {
+                selectedTab = EdgeWidgetDeckTab.normalize(preferences.lastSelectedWidgetTabRaw)
+            }
+        }
+        .onChange(of: selectedTab) { nextTab in
+            if forcedDeckTab == nil && preferences.lastSelectedWidgetTabRaw != nextTab.rawValue {
+                preferences.lastSelectedWidgetTabRaw = nextTab.rawValue
+            }
+        }
+        .onChange(of: preferences.lastSelectedWidgetTabRaw) { newRaw in
+            guard forcedDeckTab == nil else { return }
+            let normalized = EdgeWidgetDeckTab.normalize(newRaw)
+            if selectedTab != normalized {
+                selectedTab = normalized
+            }
         }
         .onChange(of: preferences.assistantName) { newValue in
             if assistantNameDraft != newValue {
@@ -361,36 +459,593 @@ public struct EdgeDrawerView: View {
         return orderedIDs.compactMap { byID[$0] }
     }
 
-    private var verticalRailBody: some View {
-        let entries = focusRailEntries
-        let orderedIDs = entries.map(\.id)
+    // MARK: - Vertical Deck Body (Swivora Mirrored Shell + Bento Grid / Single-Open List / Detail Focus)
+
+    private static let bentoGridColumns: [GridItem] = [
+        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 8),
+    ]
+
+    private func category(for entry: FocusRailEntry) -> EdgeWidgetCategory {
+        switch entry {
+        case let .builtIn(widgetID):
+            return EdgeWidgetCategoryResolver.category(for: widgetID)
+        case let .extensionItem(item):
+            return EdgeWidgetCategoryResolver.category(for: item.descriptor.manifest)
+        }
+    }
+
+    private func descriptor(for entry: FocusRailEntry) -> EdgeWidgetTileDescriptor {
+        let meta = focusHeaderMetadata(for: entry)
+        let pref = preferences.widgetFocusPreference(for: entry.id)
+        let cat = category(for: entry)
+        switch entry {
+        case let .builtIn(widgetID):
+            return EdgeWidgetTileDescriptor(
+                id: entry.id,
+                symbol: meta.symbol,
+                logoImage: nil,
+                title: meta.title,
+                metricText: meta.metricText,
+                metricTone: meta.metricTone,
+                category: cat,
+                preference: pref,
+                isUntrusted: false,
+                isPendingReTrust: false,
+                hasWorkbench: false,
+                extensionID: nil,
+                isQuickCapture: widgetID == .quickCapture
+            )
+        case let .extensionItem(item):
+            let logo = EdgeExtensionLogoCache.shared.image(
+                extensionID: item.id,
+                rootURL: item.descriptor.rootURL,
+                logoFileName: item.descriptor.manifest.logo
+            )
+            let isPendingReTrust: Bool = {
+                if case .pendingReTrust = item.trustStatus { return true }
+                return false
+            }()
+            return EdgeWidgetTileDescriptor(
+                id: entry.id,
+                symbol: meta.symbol,
+                logoImage: logo,
+                title: meta.title,
+                metricText: meta.metricText,
+                metricTone: meta.metricTone,
+                category: cat,
+                preference: pref,
+                isUntrusted: !item.isTrusted,
+                isPendingReTrust: isPendingReTrust,
+                hasWorkbench: item.descriptor.manifest.hasWorkbench,
+                extensionID: item.id,
+                isQuickCapture: false
+            )
+        }
+    }
+
+    private func filteredDeckEntries(from allEntries: [FocusRailEntry]) -> (items: [FocusRailEntry], starterGuideEntry: FocusRailEntry?) {
+        let query = focusCoordinator.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let activeTab = effectiveSelectedTab
+        var starterGuideEntry: FocusRailEntry?
+        var candidates: [FocusRailEntry] = []
+
+        for entry in allEntries {
+            if case .builtIn(.starterGuide) = entry {
+                starterGuideEntry = entry
+                if query.isEmpty {
+                    // Demote starter guide out of primary Bento/Favorites/AI rows; shown as footer strip.
+                    continue
+                }
+            }
+            candidates.append(entry)
+        }
+
+        if !query.isEmpty {
+            let matched = candidates.filter { entry in
+                let meta = focusHeaderMetadata(for: entry)
+                let cat = category(for: entry)
+                if entry.id.lowercased().contains(query)
+                    || meta.title.lowercased().contains(query)
+                    || meta.metricText.lowercased().contains(query)
+                    || cat.displayName.lowercased().contains(query)
+                    || cat.shortLabel.lowercased().contains(query) {
+                    return true
+                }
+                if case let .extensionItem(item) = entry {
+                    return item.descriptor.manifest.id.lowercased().contains(query)
+                        || (item.descriptor.manifest.subtitle?.lowercased().contains(query) ?? false)
+                }
+                return false
+            }
+            return (matched, nil)
+        }
+
+        let filtered: [FocusRailEntry] = {
+            switch activeTab {
+            case .all:
+                return candidates
+            case .favorites:
+                let explicitlyPinned = candidates.filter { preferences.widgetFocusPreference(for: $0.id).isPinned }
+                if !explicitlyPinned.isEmpty {
+                    return explicitlyPinned
+                }
+                // Day-one non-empty guarantee: default Favorites shows SystemPulse + QuickCapture.
+                return candidates.filter {
+                    if case .builtIn(.systemPulse) = $0 { return true }
+                    if case .builtIn(.quickCapture) = $0 { return true }
+                    return false
+                }
+            case .system, .ai, .workspace, .connector:
+                guard let targetCat = activeTab.correspondingCategory else { return candidates }
+                return candidates.filter { category(for: $0) == targetCat }
+            }
+        }()
+
+        let showGuideFooter = starterGuideEntry != nil && (activeTab == .all || activeTab == .workspace)
+        return (filtered, showGuideFooter ? starterGuideEntry : nil)
+    }
+
+    private func verticalDeckBody(allEntries: [FocusRailEntry]) -> some View {
+        let globalIDs = allEntries.map(\.id)
+        let (visibleEntries, starterGuideEntry) = filteredDeckEntries(from: allEntries)
+        let layoutMode = effectiveLayoutMode
+        let hasExpandedCards: Bool = {
+            if layoutMode == .grid {
+                return visibleEntries.contains { entry in
+                    let pref = preferences.widgetFocusPreference(for: entry.id)
+                    return pref.isPinned && pref.expandPolicy == .pinnedOpen
+                }
+            }
+            return visibleEntries.contains { entry in
+                let pref = preferences.widgetFocusPreference(for: entry.id)
+                return pref.expandPolicy == .pinnedOpen || focusCoordinator.forcedHoverID == entry.id
+            }
+        }()
+
+        return VStack(spacing: 0) {
+            EdgeWidgetFilterBar(
+                searchText: $focusCoordinator.searchText,
+                selectedTab: $selectedTab,
+                preferences: preferences,
+                layoutMode: layoutMode,
+                hasExpandedCards: hasExpandedCards,
+                isSearchingAcrossAll: isSearching,
+                onTabSelected: { _ in
+                    focusCoordinator.exitDetailFocus()
+                },
+                onCollapseAll: {
+                    let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
+                        preferences.collapseAllWidgets(allIDs: globalIDs, keepPinnedOpen: false)
+                        focusCoordinator.resetImmediately()
+                    }
+                },
+                onRefreshAll: {
+                    refreshAllVisibleWidgets()
+                },
+                onOpenGlobalSearch: onOpenSearch
+            )
+
+            if !extensionManager.pendingTrustItems.isEmpty {
+                pendingTrustBanner
+                    .padding(.horizontal, surfaceStyle == .hairline ? 0 : 12)
+                    .padding(.bottom, 6)
+            }
+
+            if layoutMode == .grid {
+                bentoGridScrollBody(
+                    visibleEntries: visibleEntries,
+                    allGlobalIDs: globalIDs,
+                    starterGuideEntry: starterGuideEntry
+                )
+            } else {
+                listModeScrollBody(
+                    visibleEntries: visibleEntries,
+                    allGlobalIDs: globalIDs,
+                    starterGuideEntry: starterGuideEntry
+                )
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func bentoGridScrollBody(
+        visibleEntries: [FocusRailEntry],
+        allGlobalIDs: [String],
+        starterGuideEntry: FocusRailEntry?
+    ) -> some View {
         let isHairline = surfaceStyle == .hairline
+        let activeTab = effectiveSelectedTab
+        let showHeroes = !isSearching && (activeTab == .all || activeTab == .favorites || activeTab == .system)
+
+        // Controlled Pinned Hero Slot: strictly orthogonal (`isPinned && expandPolicy == .pinnedOpen`), capped at 2.
+        let heroCandidates: [FocusRailEntry] = showHeroes
+            ? visibleEntries.filter { entry in
+                let pref = preferences.widgetFocusPreference(for: entry.id)
+                if case let .extensionItem(ext) = entry, !ext.isTrusted {
+                    return false
+                }
+                return pref.isPinned && pref.expandPolicy == .pinnedOpen
+            }
+            : []
+        let heroEntries = Array(heroCandidates.prefix(EdgeWidgetOrdering.maxPinnedHeroExpanded))
+        let heroIDSet = Set(heroEntries.map(\.id))
+        let tileEntries = visibleEntries.filter { !heroIDSet.contains($0.id) }
+        let visibleSubsetIDs = visibleEntries.map(\.id)
+
+        return ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 10) {
+                if visibleEntries.isEmpty && starterGuideEntry == nil {
+                    emptyFilteredNotice
+                        .padding(.horizontal, isHairline ? 12 : 0)
+                } else {
+                    if !heroEntries.isEmpty {
+                        VStack(spacing: isHairline ? 0 : 8) {
+                            ForEach(heroEntries) { entry in
+                                let desc = descriptor(for: entry)
+                                EdgeWidgetBentoHeroCard(
+                                    descriptor: desc,
+                                    onOpenDetail: {
+                                        openWidgetDetail(entry: entry)
+                                    },
+                                    onCollapseToTile: {
+                                        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
+                                            preferences.setWidgetExpandPolicy(entry.id, policy: .hover)
+                                        }
+                                    },
+                                    onTogglePin: {
+                                        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
+                                            preferences.setWidgetPinned(entry.id, isPinned: false, allIDs: allGlobalIDs)
+                                        }
+                                    }
+                                ) {
+                                    focusExpandedBody(for: entry, isExpanded: true)
+                                }
+                            }
+                        }
+                    }
+
+                    if !tileEntries.isEmpty {
+                        if preferences.widgetGroupedView && activeTab == .all && !isSearching {
+                            groupedBentoSections(
+                                tileEntries: tileEntries,
+                                visibleSubsetIDs: visibleSubsetIDs,
+                                allGlobalIDs: allGlobalIDs
+                            )
+                        } else {
+                            bentoTileGrid(
+                                entries: tileEntries,
+                                visibleSubsetIDs: visibleSubsetIDs,
+                                allGlobalIDs: allGlobalIDs
+                            )
+                            .padding(.horizontal, isHairline ? 12 : 0)
+                        }
+                    }
+
+                    if let guideEntry = starterGuideEntry {
+                        EdgeStarterGuideFooterStrip(
+                            onOpenGuide: {
+                                openWidgetDetail(entry: guideEntry)
+                            },
+                            onDismiss: {
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    preferences.setWidgetVisible(.starterGuide, visible: false)
+                                }
+                            }
+                        )
+                        .padding(.horizontal, isHairline ? 12 : 0)
+                        .padding(.top, 2)
+                    }
+                }
+            }
+            .padding(.horizontal, isHairline ? 0 : 12)
+            .padding(.top, 4)
+            .padding(.bottom, 22)
+        }
+        .scrollIndicators(.hidden)
+        .edgeScrollBottomFade(height: 18)
+    }
+
+    @ViewBuilder
+    private func groupedBentoSections(
+        tileEntries: [FocusRailEntry],
+        visibleSubsetIDs: [String],
+        allGlobalIDs: [String]
+    ) -> some View {
+        let isHairline = surfaceStyle == .hairline
+        let pinnedTiles = tileEntries.filter { preferences.widgetFocusPreference(for: $0.id).isPinned }
+        let unpinnedTiles = tileEntries.filter { !preferences.widgetFocusPreference(for: $0.id).isPinned }
+
+        VStack(alignment: .leading, spacing: 10) {
+            if !pinnedTiles.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    EdgeWidgetSectionHeader(
+                        title: "置顶常用",
+                        symbol: "star.fill",
+                        count: pinnedTiles.count,
+                        highlighted: true
+                    )
+                    bentoTileGrid(
+                        entries: pinnedTiles,
+                        visibleSubsetIDs: visibleSubsetIDs,
+                        allGlobalIDs: allGlobalIDs
+                    )
+                }
+                .padding(.horizontal, isHairline ? 12 : 0)
+            }
+
+            ForEach(EdgeWidgetCategory.allCases) { cat in
+                let bucket = unpinnedTiles.filter { category(for: $0) == cat }
+                if !bucket.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        EdgeWidgetSectionHeader(
+                            title: cat.displayName,
+                            symbol: cat.symbolName,
+                            count: bucket.count,
+                            highlighted: cat == .ai
+                        )
+                        bentoTileGrid(
+                            entries: bucket,
+                            visibleSubsetIDs: visibleSubsetIDs,
+                            allGlobalIDs: allGlobalIDs
+                        )
+                    }
+                    .padding(.horizontal, isHairline ? 12 : 0)
+                }
+            }
+        }
+    }
+
+    private func bentoTileGrid(
+        entries: [FocusRailEntry],
+        visibleSubsetIDs: [String],
+        allGlobalIDs: [String]
+    ) -> some View {
+        LazyVGrid(columns: Self.bentoGridColumns, spacing: 8) {
+            ForEach(entries) { entry in
+                let desc = descriptor(for: entry)
+                let canUp = canMoveWidgetInVisibleScope(
+                    entryID: entry.id,
+                    delta: -1,
+                    visibleSubsetIDs: visibleSubsetIDs,
+                    allGlobalIDs: allGlobalIDs
+                )
+                let canDown = canMoveWidgetInVisibleScope(
+                    entryID: entry.id,
+                    delta: 1,
+                    visibleSubsetIDs: visibleSubsetIDs,
+                    allGlobalIDs: allGlobalIDs
+                )
+                EdgeWidgetBentoTile(
+                    descriptor: desc,
+                    canMoveUp: canUp,
+                    canMoveDown: canDown,
+                    onTap: {
+                        handleBentoTileTap(entry: entry, descriptor: desc)
+                    },
+                    onTogglePin: {
+                        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
+                            preferences.setWidgetPinned(
+                                entry.id,
+                                isPinned: !desc.preference.isPinned,
+                                allIDs: allGlobalIDs
+                            )
+                        }
+                    },
+                    onPromoteHero: {
+                        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
+                            if !desc.preference.isPinned {
+                                preferences.setWidgetPinned(entry.id, isPinned: true, allIDs: allGlobalIDs)
+                            }
+                            preferences.setWidgetExpandPolicy(
+                                entry.id,
+                                policy: .pinnedOpen,
+                                allIDs: allGlobalIDs,
+                                respectSingleExpand: false,
+                                enforceHeroCap: true
+                            )
+                        }
+                    },
+                    onMoveUp: {
+                        moveWidgetInVisibleScope(
+                            entryID: entry.id,
+                            delta: -1,
+                            visibleSubsetIDs: visibleSubsetIDs,
+                            allGlobalIDs: allGlobalIDs
+                        )
+                    },
+                    onMoveDown: {
+                        moveWidgetInVisibleScope(
+                            entryID: entry.id,
+                            delta: 1,
+                            visibleSubsetIDs: visibleSubsetIDs,
+                            allGlobalIDs: allGlobalIDs
+                        )
+                    },
+                    onOpenWorkbench: desc.extensionID.map { extID in
+                        { @MainActor in onOpenWorkbench(extID) }
+                    },
+                    onQuickCaptureDrop: desc.isQuickCapture
+                        ? { @MainActor providers in quickCaptureStore.acceptDroppedProviders(providers) }
+                        : nil
+                )
+            }
+        }
+    }
+
+    private func isUntrustedEntry(_ entry: FocusRailEntry) -> Bool {
+        if case let .extensionItem(ext) = entry {
+            return !ext.isTrusted
+        }
+        return false
+    }
+
+    private func canMoveWidgetInVisibleScope(
+        entryID: String,
+        delta: Int,
+        visibleSubsetIDs: [String],
+        allGlobalIDs: [String]
+    ) -> Bool {
+        if visibleSubsetIDs.count < allGlobalIDs.count {
+            let isPinned = preferences.widgetFocusPreference(for: entryID).isPinned
+            let samePartitionVisible = visibleSubsetIDs.filter {
+                preferences.widgetFocusPreference(for: $0).isPinned == isPinned
+            }
+            guard let idx = samePartitionVisible.firstIndex(of: entryID) else { return false }
+            let target = idx + delta
+            return target >= 0 && target < samePartitionVisible.count
+        }
+        return preferences.canMoveWidget(entryID, delta: delta, allIDs: allGlobalIDs)
+    }
+
+    private func moveWidgetInVisibleScope(
+        entryID: String,
+        delta: Int,
+        visibleSubsetIDs: [String],
+        allGlobalIDs: [String]
+    ) {
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+            if visibleSubsetIDs.count < allGlobalIDs.count {
+                let isPinned = preferences.widgetFocusPreference(for: entryID).isPinned
+                let samePartitionVisible = visibleSubsetIDs.filter {
+                    preferences.widgetFocusPreference(for: $0).isPinned == isPinned
+                }
+                guard let idx = samePartitionVisible.firstIndex(of: entryID) else { return }
+                let targetIdx = idx + delta
+                guard targetIdx >= 0 && targetIdx < samePartitionVisible.count else { return }
+                let beforeTarget: String? = delta < 0
+                    ? samePartitionVisible[targetIdx]
+                    : (targetIdx + 1 < samePartitionVisible.count ? samePartitionVisible[targetIdx + 1] : nil)
+                preferences.spliceReorderWidget(
+                    draggedID: entryID,
+                    beforeTargetID: beforeTarget,
+                    visibleSubsetIDs: samePartitionVisible,
+                    allGlobalIDs: allGlobalIDs
+                )
+            } else {
+                preferences.moveWidget(entryID, delta: delta, allIDs: allGlobalIDs)
+            }
+        }
+    }
+
+    private func handleBentoTileTap(entry: FocusRailEntry, descriptor: EdgeWidgetTileDescriptor) {
+        openWidgetDetail(entry: entry)
+    }
+
+    private func openWidgetDetail(entry: FocusRailEntry) {
+        if case let .extensionItem(ext) = entry, !ext.isTrusted {
+            // Security invariant: never instantiate untrusted extension body; reveal trust selector instead.
+            let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                selectedTrustIDs.insert(ext.id)
+                isSelectingTrustItems = true
+            }
+            return
+        }
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+            focusCoordinator.openDetailFocus(id: entry.id)
+        }
+    }
+
+    private func detailFocusStage(
+        for entry: FocusRailEntry,
+        allEntries: [FocusRailEntry]
+    ) -> some View {
+        let allGlobalIDs = allEntries.map(\.id)
+        let desc = descriptor(for: entry)
+        let isHeroExpanded = desc.preference.isPinned && desc.preference.expandPolicy == .pinnedOpen
+
+        return EdgeWidgetDetailFocusView(
+            descriptor: desc,
+            isHeroExpanded: isHeroExpanded,
+            onBack: {
+                let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                    focusCoordinator.exitDetailFocus()
+                }
+            },
+            onTogglePin: {
+                let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                    preferences.setWidgetPinned(
+                        entry.id,
+                        isPinned: !desc.preference.isPinned,
+                        allIDs: allGlobalIDs
+                    )
+                }
+            },
+            onToggleHeroExpanded: {
+                let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                    if isHeroExpanded {
+                        preferences.setWidgetExpandPolicy(entry.id, policy: .hover)
+                    } else {
+                        if !desc.preference.isPinned {
+                            preferences.setWidgetPinned(entry.id, isPinned: true, allIDs: allGlobalIDs)
+                        }
+                        preferences.setWidgetExpandPolicy(
+                            entry.id,
+                            policy: .pinnedOpen,
+                            allIDs: allGlobalIDs,
+                            respectSingleExpand: false,
+                            enforceHeroCap: true
+                        )
+                    }
+                }
+            },
+            onRefresh: {
+                refreshSingleWidget(entry: entry)
+            },
+            onOpenWorkbench: desc.extensionID.map { extID in
+                { @MainActor in onOpenWorkbench(extID) }
+            }
+        ) {
+            focusExpandedBody(for: entry, isExpanded: true)
+        }
+    }
+
+    private func listModeScrollBody(
+        visibleEntries: [FocusRailEntry],
+        allGlobalIDs: [String],
+        starterGuideEntry: FocusRailEntry?
+    ) -> some View {
+        let visibleIDs = visibleEntries.map(\.id)
+        let isHairline = surfaceStyle == .hairline
+        let activeTab = effectiveSelectedTab
+        let showGrouped = preferences.widgetGroupedView && activeTab == .all && !isSearching && focusCoordinator.forcedHoverID == nil
 
         return ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: isHairline ? 0 : 8) {
-                studioQuickAccessStrip
-                    .padding(.horizontal, isHairline ? 12 : 0)
-                    .padding(.bottom, isHairline ? 8 : 2)
-
-                if !extensionManager.pendingTrustItems.isEmpty {
-                    pendingTrustBanner
-                }
-
-                if entries.isEmpty {
-                    emptyWidgetsNotice
+                if visibleEntries.isEmpty && starterGuideEntry == nil {
+                    emptyFilteredNotice
                         .padding(.horizontal, isHairline ? 12 : 0)
+                } else if showGrouped {
+                    groupedListSections(
+                        entries: visibleEntries,
+                        visibleSubsetIDs: visibleIDs,
+                        allGlobalIDs: allGlobalIDs
+                    )
                 } else {
                     VStack(spacing: isHairline ? 0 : 8) {
-                        ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                        ForEach(Array(visibleEntries.enumerated()), id: \.element.id) { index, entry in
                             focusWidgetRow(
                                 entry: entry,
                                 index: index,
-                                totalCount: entries.count,
-                                orderedIDs: orderedIDs
+                                totalCount: visibleEntries.count,
+                                visibleSubsetIDs: visibleIDs,
+                                allGlobalIDs: allGlobalIDs,
+                                allowDrag: !isSearching
                             )
                         }
 
-                        if draggingWidgetID != nil {
+                        if draggingWidgetID != nil && !isSearching {
                             Color.clear
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 16)
@@ -408,7 +1063,8 @@ public struct EdgeDrawerView: View {
                                     of: [.plainText],
                                     delegate: EdgeWidgetReorderDropDelegate(
                                         targetID: nil,
-                                        orderedIDs: orderedIDs,
+                                        visibleSubsetIDs: visibleIDs,
+                                        allGlobalIDs: allGlobalIDs,
                                         preferences: preferences,
                                         draggingWidgetID: $draggingWidgetID,
                                         dropTargetWidgetID: $dropTargetWidgetID,
@@ -418,20 +1074,159 @@ public struct EdgeDrawerView: View {
                         }
                     }
                 }
+
+                if let guideEntry = starterGuideEntry {
+                    EdgeStarterGuideFooterStrip(
+                        onOpenGuide: {
+                            openWidgetDetail(entry: guideEntry)
+                        },
+                        onDismiss: {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                preferences.setWidgetVisible(.starterGuide, visible: false)
+                            }
+                        }
+                    )
+                    .padding(.horizontal, isHairline ? 12 : 0)
+                    .padding(.top, isHairline ? 8 : 2)
+                }
             }
             .padding(.horizontal, isHairline ? 0 : 12)
-            .padding(.top, 10)
+            .padding(.top, 4)
             .padding(.bottom, 22)
         }
         .scrollIndicators(.hidden)
         .edgeScrollBottomFade(height: 18)
     }
 
+    @ViewBuilder
+    private func groupedListSections(
+        entries: [FocusRailEntry],
+        visibleSubsetIDs: [String],
+        allGlobalIDs: [String]
+    ) -> some View {
+        let isHairline = surfaceStyle == .hairline
+        let pinnedItems = entries.filter { preferences.widgetFocusPreference(for: $0.id).isPinned }
+        let unpinnedItems = entries.filter { !preferences.widgetFocusPreference(for: $0.id).isPinned }
+
+        VStack(alignment: .leading, spacing: isHairline ? 6 : 10) {
+            if !pinnedItems.isEmpty {
+                VStack(alignment: .leading, spacing: isHairline ? 0 : 6) {
+                    EdgeWidgetSectionHeader(
+                        title: "置顶常用",
+                        symbol: "star.fill",
+                        count: pinnedItems.count,
+                        highlighted: true
+                    )
+                    .padding(.horizontal, isHairline ? 12 : 0)
+                    ForEach(Array(pinnedItems.enumerated()), id: \.element.id) { idx, entry in
+                        focusWidgetRow(
+                            entry: entry,
+                            index: idx,
+                            totalCount: pinnedItems.count,
+                            visibleSubsetIDs: visibleSubsetIDs,
+                            allGlobalIDs: allGlobalIDs,
+                            allowDrag: !isSearching
+                        )
+                    }
+                }
+            }
+
+            ForEach(EdgeWidgetCategory.allCases) { cat in
+                let bucket = unpinnedItems.filter { category(for: $0) == cat }
+                if !bucket.isEmpty {
+                    VStack(alignment: .leading, spacing: isHairline ? 0 : 6) {
+                        EdgeWidgetSectionHeader(
+                            title: cat.displayName,
+                            symbol: cat.symbolName,
+                            count: bucket.count,
+                            highlighted: cat == .ai
+                        )
+                        .padding(.horizontal, isHairline ? 12 : 0)
+                        ForEach(Array(bucket.enumerated()), id: \.element.id) { idx, entry in
+                            focusWidgetRow(
+                                entry: entry,
+                                index: idx,
+                                totalCount: bucket.count,
+                                visibleSubsetIDs: visibleSubsetIDs,
+                                allGlobalIDs: allGlobalIDs,
+                                allowDrag: !isSearching
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var emptyFilteredNotice: some View {
+        EdgeGlassCard(cornerRadius: EdgeArchitecturalMetrics.defaultInnerCardRadius, padding: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(isSearching ? "未找到匹配的组件" : "当前分类暂无组件")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(tokens.primaryText)
+                Text(
+                    isSearching
+                        ? "试试换个关键词，或按 Esc 清空搜索回到全部视图。"
+                        : "可以切换到「全部」查看所有组件，或打开插件市场安装更多扩展。"
+                )
+                .font(.system(size: 11))
+                .foregroundStyle(tokens.secondaryText)
+
+                HStack(spacing: 8) {
+                    if isSearching {
+                        Button("清空搜索") {
+                            focusCoordinator.searchText = ""
+                        }
+                        .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
+                    } else if selectedTab != .all {
+                        Button("查看全部") {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                selectedTab = .all
+                            }
+                        }
+                        .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
+                    } else {
+                        Button("恢复默认布局") {
+                            preferences.resetWidgets()
+                        }
+                        .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
+                    }
+                }
+            }
+        }
+    }
+
+    private func refreshSingleWidget(entry: FocusRailEntry) {
+        switch entry {
+        case .builtIn(.systemPulse):
+            systemPulseModel.refresh()
+        case let .extensionItem(item):
+            guard item.isTrusted else { return }
+            Task { @MainActor in
+                await extensionManager.refreshCard(extensionID: item.id)
+            }
+        default:
+            break
+        }
+    }
+
+    private func refreshAllVisibleWidgets() {
+        systemPulseModel.refresh()
+        let trustedIDs = extensionManager.items.filter(\.isTrusted).map(\.id)
+        Task { @MainActor in
+            for extID in trustedIDs {
+                await extensionManager.refreshCard(extensionID: extID)
+            }
+        }
+    }
+
     private func focusWidgetRow(
         entry: FocusRailEntry,
         index: Int,
         totalCount: Int,
-        orderedIDs: [String]
+        visibleSubsetIDs: [String],
+        allGlobalIDs: [String],
+        allowDrag: Bool
     ) -> some View {
         let pref = preferences.widgetFocusPreference(for: entry.id)
         let expanded = pref.expandPolicy == .pinnedOpen || focusCoordinator.forcedHoverID == entry.id
@@ -446,12 +1241,23 @@ public struct EdgeDrawerView: View {
             }
             return nil
         }()
-        let canMoveUp = preferences.canMoveWidget(entry.id, delta: -1, allIDs: orderedIDs)
-        let canMoveDown = preferences.canMoveWidget(entry.id, delta: 1, allIDs: orderedIDs)
+        let canMoveUp = canMoveWidgetInVisibleScope(
+            entryID: entry.id,
+            delta: -1,
+            visibleSubsetIDs: visibleSubsetIDs,
+            allGlobalIDs: allGlobalIDs
+        )
+        let canMoveDown = canMoveWidgetInVisibleScope(
+            entryID: entry.id,
+            delta: 1,
+            visibleSubsetIDs: visibleSubsetIDs,
+            allGlobalIDs: allGlobalIDs
+        )
         let isDropTarget = dropTargetWidgetID == entry.id && draggingWidgetID != entry.id
         let isDraggingRow = draggingWidgetID == entry.id
+        let untrusted = isUntrustedEntry(entry)
 
-        return EdgeFocusWidgetRow(
+        let row = EdgeFocusWidgetRow(
             widgetID: entry.id,
             symbol: headerMeta.symbol,
             logoImage: resolvedLogoImage,
@@ -467,41 +1273,54 @@ public struct EdgeDrawerView: View {
             onClickHeader: {
                 let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
-                    preferences.setWidgetExpandPolicy(entry.id, policy: expanded ? .hover : .pinnedOpen)
+                    let nextPolicy: EdgeWidgetExpandPolicy = expanded ? .hover : .pinnedOpen
+                    preferences.setWidgetExpandPolicy(
+                        entry.id,
+                        policy: nextPolicy,
+                        allIDs: allGlobalIDs,
+                        respectSingleExpand: preferences.widgetSingleExpand
+                    )
                     focusCoordinator.resetImmediately()
                 }
             },
             onTogglePin: {
                 let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
-                    preferences.setWidgetPinned(entry.id, isPinned: !pref.isPinned, allIDs: orderedIDs)
+                    preferences.setWidgetPinned(entry.id, isPinned: !pref.isPinned, allIDs: allGlobalIDs)
                 }
             },
             onMoveUp: {
-                let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
-                    preferences.moveWidget(entry.id, delta: -1, allIDs: orderedIDs)
-                }
+                moveWidgetInVisibleScope(
+                    entryID: entry.id,
+                    delta: -1,
+                    visibleSubsetIDs: visibleSubsetIDs,
+                    allGlobalIDs: allGlobalIDs
+                )
             },
             onMoveDown: {
-                let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
-                    preferences.moveWidget(entry.id, delta: 1, allIDs: orderedIDs)
-                }
+                moveWidgetInVisibleScope(
+                    entryID: entry.id,
+                    delta: 1,
+                    visibleSubsetIDs: visibleSubsetIDs,
+                    allGlobalIDs: allGlobalIDs
+                )
             },
             onCollapseAll: {
                 let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
-                    preferences.collapseAllWidgets(allIDs: orderedIDs, keepPinnedOpen: false)
+                    preferences.collapseAllWidgets(allIDs: allGlobalIDs, keepPinnedOpen: false)
                     focusCoordinator.resetImmediately()
                 }
             },
             onCollapseUnpinned: {
                 let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
-                    preferences.collapseAllWidgets(allIDs: orderedIDs, keepPinnedOpen: true)
+                    preferences.collapseAllWidgets(allIDs: allGlobalIDs, keepPinnedOpen: true)
                     focusCoordinator.resetImmediately()
                 }
+            },
+            onOpenDetailFocus: untrusted ? nil : { @MainActor in
+                openWidgetDetail(entry: entry)
             }
         ) { isExpanded in
             focusExpandedBody(for: entry, isExpanded: isExpanded)
@@ -516,21 +1335,29 @@ public struct EdgeDrawerView: View {
             }
         }
         .opacity(isDraggingRow ? 0.55 : 1.0)
-        .onDrag {
-            draggingWidgetID = entry.id
-            return NSItemProvider(object: entry.id as NSString)
-        }
-        .onDrop(
-            of: [.plainText],
-            delegate: EdgeWidgetReorderDropDelegate(
-                targetID: entry.id,
-                orderedIDs: orderedIDs,
-                preferences: preferences,
-                draggingWidgetID: $draggingWidgetID,
-                dropTargetWidgetID: $dropTargetWidgetID,
-                isDropTargetedTail: $isDropTargetedTail
+
+        if allowDrag {
+            return AnyView(
+                row
+                    .onDrag {
+                        draggingWidgetID = entry.id
+                        return NSItemProvider(object: entry.id as NSString)
+                    }
+                    .onDrop(
+                        of: [.plainText],
+                        delegate: EdgeWidgetReorderDropDelegate(
+                            targetID: entry.id,
+                            visibleSubsetIDs: visibleSubsetIDs,
+                            allGlobalIDs: allGlobalIDs,
+                            preferences: preferences,
+                            draggingWidgetID: $draggingWidgetID,
+                            dropTargetWidgetID: $dropTargetWidgetID,
+                            isDropTargetedTail: $isDropTargetedTail
+                        )
+                    )
             )
-        )
+        }
+        return AnyView(row)
     }
 
     private var pendingTrustBanner: some View {
@@ -828,7 +1655,7 @@ public struct EdgeDrawerView: View {
     private var studioQuickAccessStrip: some View {
         let entries: [(section: EdgeHubSection, label: String, symbol: String)] = [
             (.marketplace, "插件市场", "square.grid.2x2"),
-            (.skins, "皮肤·毒液", "paintpalette"),
+            (.skins, "皮肤·图标", "paintpalette"),
             (.agentStudio, "Agent 创造", "sparkles"),
         ]
         let isHairline = surfaceStyle == .hairline
@@ -935,7 +1762,10 @@ public struct EdgeDrawerView: View {
         isDropTargetedTail = false
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.32, dampingFraction: 1.0)) {
-            isCustomizing.toggle()
+            if !focusCoordinator.isCustomizing {
+                focusCoordinator.exitDetailFocus()
+            }
+            focusCoordinator.isCustomizing.toggle()
         }
     }
 
@@ -1587,7 +2417,7 @@ public struct EdgeDrawerView: View {
                     Spacer()
                     Button("完成") {
                         withAnimation(.easeOut(duration: 0.16)) {
-                            isCustomizing = false
+                            focusCoordinator.isCustomizing = false
                         }
                     }
                     .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
@@ -1603,7 +2433,8 @@ public struct EdgeDrawerView: View {
 @MainActor
 private struct EdgeWidgetReorderDropDelegate: DropDelegate {
     let targetID: String?
-    let orderedIDs: [String]
+    let visibleSubsetIDs: [String]
+    let allGlobalIDs: [String]
     let preferences: EdgeDeckPreferences
     @Binding var draggingWidgetID: String?
     @Binding var dropTargetWidgetID: String?
@@ -1611,7 +2442,7 @@ private struct EdgeWidgetReorderDropDelegate: DropDelegate {
 
     func validateDrop(info: DropInfo) -> Bool {
         guard let draggedID = draggingWidgetID else { return false }
-        return orderedIDs.contains(draggedID)
+        return allGlobalIDs.contains(draggedID)
     }
 
     func dropEntered(info: DropInfo) {
@@ -1647,7 +2478,7 @@ private struct EdgeWidgetReorderDropDelegate: DropDelegate {
             isDropTargetedTail = false
         }
         guard let draggedID = draggingWidgetID,
-              orderedIDs.contains(draggedID) else {
+              allGlobalIDs.contains(draggedID) else {
             return false
         }
         if let targetID, draggedID == targetID {
@@ -1655,12 +2486,21 @@ private struct EdgeWidgetReorderDropDelegate: DropDelegate {
         }
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
-            preferences.reorderWidget(
-                draggedID: draggedID,
-                beforeTargetID: targetID,
-                allIDs: orderedIDs,
-                allowCrossPartition: true
-            )
+            if visibleSubsetIDs.count < allGlobalIDs.count {
+                preferences.spliceReorderWidget(
+                    draggedID: draggedID,
+                    beforeTargetID: targetID,
+                    visibleSubsetIDs: visibleSubsetIDs,
+                    allGlobalIDs: allGlobalIDs
+                )
+            } else {
+                preferences.reorderWidget(
+                    draggedID: draggedID,
+                    beforeTargetID: targetID,
+                    allIDs: allGlobalIDs,
+                    allowCrossPartition: true
+                )
+            }
         }
         return true
     }

@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "ink-wash-literary",
+  "name": "东方青绿 · 千里江山",
+  "subtitle": "宋韵宣纸留白与青绿山水孤舟，三线书卷风",
+  "author": "EdgeDeck",
+  "isDark": false,
+  "palette": {
+    "baseHex": "#F4EFE4",
+    "surfaceHex": "#FAF7F0",
+    "elevatedHex": "#FFFFFF",
+    "accentHex": "#246B5C",
+    "accentSecondaryHex": "#B9382C",
+    "primaryTextHex": "#1F2622",
+    "secondaryTextHex": "#55615A"
+  },
+  "material": {
+    "style": "sidebar",
+    "baseTintOpacity": 0.88,
+    "rimOpacity": 0.14,
+    "hairlineOpacity": 0.16,
+    "surfaceStyle": "hairline"
+  },
+  "liquid": {
+    "bulgeIntensity": 0.85,
+    "bulgeSpread": 0.95,
+    "glowOpacity": 0.28
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.84,
+    "blurRadius": 0.0,
+    "scrimHex": "#F4EFE4",
+    "scrimOpacity": 0.28,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

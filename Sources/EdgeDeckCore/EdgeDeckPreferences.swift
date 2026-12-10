@@ -281,6 +281,9 @@ public final class EdgeDeckPreferences: ObservableObject {
     public static let shared = EdgeDeckPreferences()
 
     nonisolated public static let dwellRange: ClosedRange<Int> = 80...800
+    nonisolated public static let skinBackgroundIntensityRange: ClosedRange<Double> = 0.0...1.20
+    nonisolated public static let defaultSkinBackgroundIntensity: Double = 1.0
+    nonisolated public static let skinPanelOpacityRange: ClosedRange<Double> = 0.40...1.0
     nonisolated public static let tendederoBundleIdentifier = "app.tendedero.Tendedero"
     nonisolated public static let defaultAssistantName = "EdgeDeck"
     nonisolated public static let maxPersonaNameLength = 40
@@ -308,8 +311,17 @@ public final class EdgeDeckPreferences: ObservableObject {
         static let sideConfigs = "EdgeDeck.sideConfigs"
         static let appearanceMode = "EdgeDeck.appearanceMode"
         static let activeSkinID = "EdgeDeck.activeSkinID"
+        static let triEdgeSkinLinkingEnabled = "EdgeDeck.triEdgeSkinLinkingEnabled"
+        static let skinBackgroundIntensity = "EdgeDeck.skinBackgroundIntensity"
+        static let skinPanelOpacityOverride = "EdgeDeck.skinPanelOpacityOverride"
         static let surfaceStyleOverride = "EdgeDeck.surfaceStyleOverride"
+        static let enabledIconPackIDs = "EdgeDeck.enabledIconPackIDs"
+        static let hasCustomizedIconPacks = "EdgeDeck.hasCustomizedIconPacks"
         static let widgetFocusPreferences = "EdgeDeck.widgetFocusPreferences"
+        static let lastSelectedWidgetTabRaw = "EdgeDeck.lastSelectedWidgetTabRaw"
+        static let widgetLayoutMode = "EdgeDeck.widgetLayoutMode"
+        static let widgetGroupedView = "EdgeDeck.widgetGroupedView"
+        static let widgetSingleExpand = "EdgeDeck.widgetSingleExpand"
         static let venomEdgeEnabled = "EdgeDeck.venomEdgeEnabled"
         static let perimeterVenomEnabled = "EdgeDeck.perimeterVenomEnabled"
         static let perimeterVenomPreset = "EdgeDeck.perimeterVenomPreset"
@@ -318,6 +330,7 @@ public final class EdgeDeckPreferences: ObservableObject {
         static let perimeterVenomGlowIntensity = "EdgeDeck.perimeterVenomGlowIntensity"
         static let dynamicIslandEnabled = "EdgeDeck.dynamicIslandEnabled"
         static let dynamicIslandAutoHideOnNonNotch = "EdgeDeck.dynamicIslandAutoHideOnNonNotch"
+        static let dynamicIslandHorizontalOffset = "EdgeDeck.dynamicIslandHorizontalOffset"
         static let screenshotAuthorizedFolderPath = "EdgeDeck.screenshotAuthorizedFolderPath"
         static let screenshotAuthorizedFolderBookmark = "EdgeDeck.screenshotAuthorizedFolderBookmark"
         static let customImportedImagesFolderPath = "edgedeck.importedImages.folderPath"
@@ -328,6 +341,7 @@ public final class EdgeDeckPreferences: ObservableObject {
         static let pinnedSortMode = "EdgeDeck.pinnedSortMode"
         static let pinnedGroupedView = "EdgeDeck.pinnedGroupedView"
         static let pinnedLayoutMode = "EdgeDeck.pinnedLayoutMode"
+        static let autoPinClipboardPathsInFilesTab = "EdgeDeck.autoPinClipboardPathsInFilesTab"
         static let autoCopyNewScreenshotToClipboard = "edgedeck.screenshots.autoCopyClipboard"
         static let autoRevealDrawerOnNewScreenshot = "edgedeck.screenshots.autoRevealDrawer"
         static let screenshotAutoCopyMode = "edgedeck.screenshots.autoCopyMode"
@@ -343,6 +357,12 @@ public final class EdgeDeckPreferences: ObservableObject {
         static let projectsLayoutMode = "EdgeDeck.projectsLayoutMode"
         static let multiHomeAgentDiscoveryEnabled = "EdgeDeck.multiHomeAgentDiscoveryEnabled"
         static let multiHomeExtraDirectories = "EdgeDeck.multiHomeExtraDirectories"
+        static let pinnedQuotaAccountIDs = "EdgeDeck.pinnedQuotaAccountIDs"
+        static let adaptiveQuotaAutoExpandEnabled = "EdgeDeck.adaptiveQuotaAutoExpandEnabled"
+        static let quotaAccountUsageLedger = "EdgeDeck.quotaAccountUsageLedger"
+        static let lastSelectedDockTabRaw = "EdgeDeck.lastSelectedDockTabRaw"
+        static let dockScrollOffsets = "EdgeDeck.dockScrollOffsets"
+        static let collapsedDockGroupIDs = "EdgeDeck.collapsedDockGroupIDs"
     }
 
     public let defaults: UserDefaults
@@ -511,10 +531,104 @@ public final class EdgeDeckPreferences: ObservableObject {
         }
     }
 
+    @Published public var triEdgeSkinLinkingEnabled: Bool {
+        didSet {
+            persistIfReady {
+                defaults.set(triEdgeSkinLinkingEnabled, forKey: Keys.triEdgeSkinLinkingEnabled)
+            }
+        }
+    }
+
     @Published public var surfaceStyleOverride: EdgeSurfaceStyleOverride {
         didSet {
             persistIfReady {
                 defaults.set(surfaceStyleOverride.rawValue, forKey: Keys.surfaceStyleOverride)
+            }
+        }
+    }
+
+    @Published public var skinBackgroundIntensity: Double {
+        didSet {
+            let clamped = Self.clampSkinBackgroundIntensity(skinBackgroundIntensity)
+            if !skinBackgroundIntensity.isFinite || abs(clamped - skinBackgroundIntensity) > 1e-6 {
+                skinBackgroundIntensity = clamped
+                return
+            }
+            persistIfReady {
+                defaults.set(clamped, forKey: Keys.skinBackgroundIntensity)
+            }
+        }
+    }
+
+    /// Optional live override for the active skin's shell/glass tint opacity (`nil` = follow active skin default).
+    @Published public var skinPanelOpacityOverride: Double? {
+        didSet {
+            if let value = skinPanelOpacityOverride {
+                let clamped = Self.clampSkinPanelOpacity(value)
+                if !value.isFinite || abs(clamped - value) > 1e-6 {
+                    skinPanelOpacityOverride = clamped
+                    return
+                }
+                persistIfReady {
+                    defaults.set(clamped, forKey: Keys.skinPanelOpacityOverride)
+                }
+            } else {
+                persistIfReady {
+                    defaults.removeObject(forKey: Keys.skinPanelOpacityOverride)
+                }
+            }
+        }
+    }
+
+    /// Non-persisted live-drag preview for wallpaper background intensity (zero disk writes while dragging).
+    @Published public var liveSkinBackgroundIntensityPreview: Double? = nil
+
+    /// Non-persisted live-drag preview for sidebar glass opacity override (zero disk writes while dragging).
+    @Published public var liveSkinPanelOpacityPreview: Double? = nil
+
+    public var effectiveSkinBackgroundIntensity: Double {
+        Self.clampSkinBackgroundIntensity(liveSkinBackgroundIntensityPreview ?? skinBackgroundIntensity)
+    }
+
+    public func effectiveSkinPanelOpacity(defaultOpacity: Double) -> Double {
+        let fallback = defaultOpacity.isFinite ? defaultOpacity : 0.85
+        let candidate = liveSkinPanelOpacityPreview ?? skinPanelOpacityOverride ?? fallback
+        return Self.clampSkinPanelOpacity(candidate, fallback: fallback)
+    }
+
+    public var hasCustomOpacityOverrides: Bool {
+        abs(effectiveSkinBackgroundIntensity - Self.defaultSkinBackgroundIntensity) > 0.005
+            || (liveSkinPanelOpacityPreview ?? skinPanelOpacityOverride) != nil
+    }
+
+    public func resetOpacityOverrides() {
+        liveSkinBackgroundIntensityPreview = nil
+        liveSkinPanelOpacityPreview = nil
+        if abs(skinBackgroundIntensity - Self.defaultSkinBackgroundIntensity) > 1e-6 {
+            skinBackgroundIntensity = Self.defaultSkinBackgroundIntensity
+        }
+        if skinPanelOpacityOverride != nil {
+            skinPanelOpacityOverride = nil
+        }
+    }
+
+    @Published public var enabledIconPackIDs: [String] {
+        didSet {
+            let normalized = Self.normalizeIconPackIDs(enabledIconPackIDs)
+            if normalized != enabledIconPackIDs {
+                enabledIconPackIDs = normalized
+                return
+            }
+            persistIfReady {
+                defaults.set(normalized, forKey: Keys.enabledIconPackIDs)
+            }
+        }
+    }
+
+    @Published public var hasCustomizedIconPacks: Bool {
+        didSet {
+            persistIfReady {
+                defaults.set(hasCustomizedIconPacks, forKey: Keys.hasCustomizedIconPacks)
             }
         }
     }
@@ -632,6 +746,17 @@ public final class EdgeDeckPreferences: ObservableObject {
 
     @Published public var dynamicIslandAutoHideOnNonNotch: Bool {
         didSet { persistIfReady { defaults.set(dynamicIslandAutoHideOnNonNotch, forKey: Keys.dynamicIslandAutoHideOnNonNotch) } }
+    }
+
+    @Published public var dynamicIslandHorizontalOffset: Double {
+        didSet {
+            let sanitized = dynamicIslandHorizontalOffset.isFinite ? dynamicIslandHorizontalOffset.rounded() : 0
+            if sanitized != dynamicIslandHorizontalOffset {
+                dynamicIslandHorizontalOffset = sanitized
+                return
+            }
+            persistIfReady { defaults.set(sanitized, forKey: Keys.dynamicIslandHorizontalOffset) }
+        }
     }
 
     @Published public var screenshotAuthorizedFolderPath: String? {
@@ -761,10 +886,98 @@ public final class EdgeDeckPreferences: ObservableObject {
         }
     }
 
+    @Published public var autoPinClipboardPathsInFilesTab: Bool {
+        didSet {
+            persistIfReady {
+                defaults.set(autoPinClipboardPathsInFilesTab, forKey: Keys.autoPinClipboardPathsInFilesTab)
+            }
+        }
+    }
+
     @Published public var projectsLayoutMode: EdgePinnedLayoutMode {
         didSet {
             persistIfReady {
                 defaults.set(projectsLayoutMode.rawValue, forKey: Keys.projectsLayoutMode)
+            }
+        }
+    }
+
+    nonisolated public static let validDockTabRawValues: Set<String> = [
+        "all", "web", "apps", "projects", "files", "screenshots",
+    ]
+
+    @Published public var lastSelectedDockTabRaw: String {
+        didSet {
+            let normalized = Self.normalizeDockTabRaw(lastSelectedDockTabRaw)
+            if normalized != lastSelectedDockTabRaw {
+                lastSelectedDockTabRaw = normalized
+                return
+            }
+            persistIfReady {
+                defaults.set(normalized, forKey: Keys.lastSelectedDockTabRaw)
+            }
+        }
+    }
+
+    @Published public var lastSelectedWidgetTabRaw: String {
+        didSet {
+            let normalized = EdgeWidgetDeckTab.normalize(lastSelectedWidgetTabRaw).rawValue
+            if normalized != lastSelectedWidgetTabRaw {
+                lastSelectedWidgetTabRaw = normalized
+                return
+            }
+            persistIfReady {
+                defaults.set(normalized, forKey: Keys.lastSelectedWidgetTabRaw)
+            }
+        }
+    }
+
+    @Published public var widgetLayoutMode: EdgeWidgetLayoutMode {
+        didSet {
+            persistIfReady {
+                defaults.set(widgetLayoutMode.rawValue, forKey: Keys.widgetLayoutMode)
+            }
+        }
+    }
+
+    @Published public var widgetGroupedView: Bool {
+        didSet {
+            persistIfReady {
+                defaults.set(widgetGroupedView, forKey: Keys.widgetGroupedView)
+            }
+        }
+    }
+
+    @Published public var widgetSingleExpand: Bool {
+        didSet {
+            persistIfReady {
+                defaults.set(widgetSingleExpand, forKey: Keys.widgetSingleExpand)
+            }
+        }
+    }
+
+    @Published public var dockScrollOffsets: [String: Double] {
+        didSet {
+            let sanitized = Self.sanitizeDockScrollOffsets(dockScrollOffsets)
+            if sanitized != dockScrollOffsets {
+                dockScrollOffsets = sanitized
+                return
+            }
+            persistIfReady {
+                persistDockScrollOffsets(sanitized)
+            }
+        }
+    }
+
+    @Published public var collapsedDockGroupIDs: Set<String> {
+        didSet {
+            let sanitized = Self.sanitizeCollapsedDockGroupIDs(collapsedDockGroupIDs)
+            if sanitized != collapsedDockGroupIDs {
+                collapsedDockGroupIDs = sanitized
+                return
+            }
+            persistIfReady {
+                defaults.set(sanitized.sorted(), forKey: Keys.collapsedDockGroupIDs)
             }
         }
     }
@@ -837,6 +1050,42 @@ public final class EdgeDeckPreferences: ObservableObject {
         didSet {
             persistIfReady {
                 defaults.set(multiHomeExtraDirectories, forKey: Keys.multiHomeExtraDirectories)
+            }
+        }
+    }
+
+    @Published public var pinnedQuotaAccountIDs: [String] {
+        didSet {
+            persistIfReady {
+                let normalized = Self.normalizePinnedQuotaAccountIDs(pinnedQuotaAccountIDs)
+                if normalized != pinnedQuotaAccountIDs {
+                    pinnedQuotaAccountIDs = normalized
+                    return
+                }
+                defaults.set(normalized, forKey: Keys.pinnedQuotaAccountIDs)
+            }
+        }
+    }
+
+    @Published public var adaptiveQuotaAutoExpandEnabled: Bool {
+        didSet {
+            persistIfReady {
+                defaults.set(adaptiveQuotaAutoExpandEnabled, forKey: Keys.adaptiveQuotaAutoExpandEnabled)
+            }
+        }
+    }
+
+    @Published public var quotaAccountUsageLedger: [String: EdgeAccountQuotaUsageSignal] {
+        didSet {
+            persistIfReady {
+                let pruned = Self.pruneQuotaUsageLedger(quotaAccountUsageLedger)
+                if pruned != quotaAccountUsageLedger {
+                    quotaAccountUsageLedger = pruned
+                    return
+                }
+                if let encoded = try? JSONEncoder().encode(pruned) {
+                    defaults.set(encoded, forKey: Keys.quotaAccountUsageLedger)
+                }
             }
         }
     }
@@ -1010,6 +1259,20 @@ public final class EdgeDeckPreferences: ObservableObject {
         }()
         let storedSurfaceStyleOverride = defaults.string(forKey: Keys.surfaceStyleOverride)
             .flatMap(EdgeSurfaceStyleOverride.init(rawValue:)) ?? .followSkin
+        let storedSkinBackgroundIntensity = Self.clampSkinBackgroundIntensity(
+            defaults.object(forKey: Keys.skinBackgroundIntensity) as? Double
+                ?? Self.defaultSkinBackgroundIntensity
+        )
+        let storedSkinPanelOpacityOverride: Double? = {
+            if let raw = defaults.object(forKey: Keys.skinPanelOpacityOverride) as? Double, raw.isFinite {
+                return Self.clampSkinPanelOpacity(raw)
+            }
+            return nil
+        }()
+        let storedEnabledIconPackIDs = Self.normalizeIconPackIDs(
+            defaults.stringArray(forKey: Keys.enabledIconPackIDs) ?? []
+        )
+        let storedHasCustomizedIconPacks = defaults.object(forKey: Keys.hasCustomizedIconPacks) as? Bool ?? false
         let storedWidgetFocusPreferences: [String: EdgeWidgetFocusItemPreference] = {
             if let data = defaults.data(forKey: Keys.widgetFocusPreferences),
                let decoded = try? JSONDecoder().decode([String: EdgeWidgetFocusItemPreference].self, from: data) {
@@ -1035,7 +1298,10 @@ public final class EdgeDeckPreferences: ObservableObject {
         )
         let resolvedPerimeterPreset = storedPerimeterPreset ?? initialPerimeterTuning.matchedPreset
         let storedDynamicIslandEnabled = defaults.object(forKey: Keys.dynamicIslandEnabled) as? Bool ?? true
+        let storedTriEdgeSkinLinkingEnabled = defaults.object(forKey: Keys.triEdgeSkinLinkingEnabled) as? Bool ?? true
         let storedDynamicIslandAutoHide = defaults.object(forKey: Keys.dynamicIslandAutoHideOnNonNotch) as? Bool ?? false
+        let rawIslandOffset = defaults.object(forKey: Keys.dynamicIslandHorizontalOffset) as? Double ?? 0
+        let storedDynamicIslandHorizontalOffset = rawIslandOffset.isFinite ? rawIslandOffset.rounded() : 0
         let storedScreenshotFolderPath = defaults.string(forKey: Keys.screenshotAuthorizedFolderPath)
         let storedScreenshotFolderBookmark = defaults.data(forKey: Keys.screenshotAuthorizedFolderBookmark)
         let storedImportedFolderPath = defaults.string(forKey: Keys.customImportedImagesFolderPath)
@@ -1056,8 +1322,30 @@ public final class EdgeDeckPreferences: ObservableObject {
         let storedPinnedGroupedView = defaults.object(forKey: Keys.pinnedGroupedView) as? Bool ?? true
         let storedPinnedLayoutMode = defaults.string(forKey: Keys.pinnedLayoutMode)
             .flatMap(EdgePinnedLayoutMode.init(rawValue:)) ?? .list
+        let storedAutoPinClipboardPathsInFilesTab = defaults.object(forKey: Keys.autoPinClipboardPathsInFilesTab) as? Bool ?? false
         let storedProjectsLayoutMode = defaults.string(forKey: Keys.projectsLayoutMode)
             .flatMap(EdgePinnedLayoutMode.init(rawValue:)) ?? .list
+        let storedLastSelectedDockTabRaw = Self.normalizeDockTabRaw(
+            defaults.string(forKey: Keys.lastSelectedDockTabRaw) ?? "all"
+        )
+        let storedLastSelectedWidgetTabRaw = EdgeWidgetDeckTab.normalize(
+            defaults.string(forKey: Keys.lastSelectedWidgetTabRaw)
+        ).rawValue
+        let storedWidgetLayoutMode = EdgeWidgetLayoutMode.normalize(
+            defaults.string(forKey: Keys.widgetLayoutMode)
+        )
+        let storedWidgetGroupedView = defaults.object(forKey: Keys.widgetGroupedView) as? Bool ?? true
+        let storedWidgetSingleExpand = defaults.object(forKey: Keys.widgetSingleExpand) as? Bool ?? true
+        let storedDockScrollOffsets: [String: Double] = {
+            guard let data = defaults.data(forKey: Keys.dockScrollOffsets),
+                  let decoded = try? JSONDecoder().decode([String: Double].self, from: data) else {
+                return [:]
+            }
+            return Self.sanitizeDockScrollOffsets(decoded)
+        }()
+        let storedCollapsedDockGroupIDs = Self.sanitizeCollapsedDockGroupIDs(
+            Set(defaults.stringArray(forKey: Keys.collapsedDockGroupIDs) ?? [])
+        )
         let storedAIQuotaDisplayRemaining = defaults.object(forKey: Keys.aiQuotaDisplayRemaining) as? Bool ?? false
         let storedCompletedPermissionOnboarding = defaults.object(forKey: Keys.hasCompletedPermissionOnboarding) as? Bool ?? false
         let storedAutoCheckAppUpdates = defaults.object(forKey: Keys.autoCheckAppUpdates) as? Bool ?? true
@@ -1066,6 +1354,17 @@ public final class EdgeDeckPreferences: ObservableObject {
         let storedLastMarketplaceUpdateCheckAt = defaults.object(forKey: Keys.lastMarketplaceUpdateCheckAt) as? Date
         let storedMultiHomeDiscoveryEnabled = defaults.object(forKey: Keys.multiHomeAgentDiscoveryEnabled) as? Bool ?? true
         let storedMultiHomeExtraDirs = defaults.string(forKey: Keys.multiHomeExtraDirectories) ?? ""
+        let storedPinnedQuotaAccountIDs = Self.normalizePinnedQuotaAccountIDs(
+            defaults.stringArray(forKey: Keys.pinnedQuotaAccountIDs) ?? []
+        )
+        let storedAdaptiveQuotaAutoExpand = defaults.object(forKey: Keys.adaptiveQuotaAutoExpandEnabled) as? Bool ?? true
+        let storedQuotaUsageLedger: [String: EdgeAccountQuotaUsageSignal] = {
+            guard let data = defaults.data(forKey: Keys.quotaAccountUsageLedger),
+                  let decoded = try? JSONDecoder().decode([String: EdgeAccountQuotaUsageSignal].self, from: data) else {
+                return [:]
+            }
+            return Self.pruneQuotaUsageLedger(decoded)
+        }()
         let storedAutoCopyMode = defaults.string(forKey: Keys.screenshotAutoCopyMode)
             .flatMap(EdgeMediaAutoCopyMode.init(rawValue:))
         let storedAutoCopyNewScreenshot = defaults.object(forKey: Keys.autoCopyNewScreenshotToClipboard) as? Bool
@@ -1109,7 +1408,12 @@ public final class EdgeDeckPreferences: ObservableObject {
         self.pinBehaviorMode = storedPinBehaviorMode
         self.appearanceMode = storedAppearanceMode
         self.activeSkinID = storedActiveSkinID
+        self.triEdgeSkinLinkingEnabled = storedTriEdgeSkinLinkingEnabled
         self.surfaceStyleOverride = storedSurfaceStyleOverride
+        self.skinBackgroundIntensity = storedSkinBackgroundIntensity
+        self.skinPanelOpacityOverride = storedSkinPanelOpacityOverride
+        self.enabledIconPackIDs = storedEnabledIconPackIDs
+        self.hasCustomizedIconPacks = storedHasCustomizedIconPacks
         self.widgetFocusPreferences = storedWidgetFocusPreferences
         self.venomEdgeEnabled = storedVenomEdgeEnabled
         self.perimeterVenomEnabled = storedPerimeterVenomEnabled
@@ -1119,6 +1423,7 @@ public final class EdgeDeckPreferences: ObservableObject {
         self.perimeterVenomGlowIntensity = initialPerimeterTuning.glowIntensity
         self.dynamicIslandEnabled = storedDynamicIslandEnabled
         self.dynamicIslandAutoHideOnNonNotch = storedDynamicIslandAutoHide
+        self.dynamicIslandHorizontalOffset = storedDynamicIslandHorizontalOffset
         self.screenshotAuthorizedFolderPath = storedScreenshotFolderPath
         self.screenshotAuthorizedFolderBookmark = storedScreenshotFolderBookmark
         self.customImportedImagesFolderPath = storedImportedFolderPath
@@ -1131,7 +1436,15 @@ public final class EdgeDeckPreferences: ObservableObject {
         self.pinnedSortMode = storedPinnedSortMode
         self.pinnedGroupedView = storedPinnedGroupedView
         self.pinnedLayoutMode = storedPinnedLayoutMode
+        self.autoPinClipboardPathsInFilesTab = storedAutoPinClipboardPathsInFilesTab
         self.projectsLayoutMode = storedProjectsLayoutMode
+        self.lastSelectedDockTabRaw = storedLastSelectedDockTabRaw
+        self.lastSelectedWidgetTabRaw = storedLastSelectedWidgetTabRaw
+        self.widgetLayoutMode = storedWidgetLayoutMode
+        self.widgetGroupedView = storedWidgetGroupedView
+        self.widgetSingleExpand = storedWidgetSingleExpand
+        self.dockScrollOffsets = storedDockScrollOffsets
+        self.collapsedDockGroupIDs = storedCollapsedDockGroupIDs
         self.aiQuotaDisplayRemaining = storedAIQuotaDisplayRemaining
         self.hasCompletedPermissionOnboarding = storedCompletedPermissionOnboarding
         self.autoCheckAppUpdates = storedAutoCheckAppUpdates
@@ -1140,6 +1453,9 @@ public final class EdgeDeckPreferences: ObservableObject {
         self.lastMarketplaceUpdateCheckAt = storedLastMarketplaceUpdateCheckAt
         self.multiHomeAgentDiscoveryEnabled = storedMultiHomeDiscoveryEnabled
         self.multiHomeExtraDirectories = storedMultiHomeExtraDirs
+        self.pinnedQuotaAccountIDs = storedPinnedQuotaAccountIDs
+        self.adaptiveQuotaAutoExpandEnabled = storedAdaptiveQuotaAutoExpand
+        self.quotaAccountUsageLedger = storedQuotaUsageLedger
         self.autoCopyNewScreenshotToClipboard = resolvedAutoCopyBool
         self.screenshotAutoCopyMode = resolvedAutoCopyMode
         self.importedImageAutoCopyMode = storedImportedAutoCopyMode
@@ -1160,7 +1476,177 @@ public final class EdgeDeckPreferences: ObservableObject {
         self.isRestoring = false
     }
 
+    // MARK: - Dock Position, Scroll Offset & Group Collapse Memory
+
+    public func dockScrollOffset(forTab tabKey: String) -> Double {
+        let key = Self.normalizeScrollOffsetTabKey(tabKey)
+        guard !key.isEmpty else { return 0 }
+        let stored = dockScrollOffsets[key] ?? 0
+        return (stored.isFinite && stored > 0) ? stored : 0
+    }
+
+    public func setDockScrollOffset(_ offset: Double, forTab tabKey: String) {
+        let key = Self.normalizeScrollOffsetTabKey(tabKey)
+        guard !key.isEmpty else { return }
+        let cleanOffset = Self.normalizeScrollOffsetValue(offset)
+        let existing = dockScrollOffsets[key] ?? 0
+        if abs(existing - cleanOffset) < 0.5 && (dockScrollOffsets[key] != nil || cleanOffset == 0) {
+            return
+        }
+        var next = dockScrollOffsets
+        if cleanOffset <= 0 {
+            next.removeValue(forKey: key)
+        } else {
+            next[key] = cleanOffset
+        }
+        dockScrollOffsets = next
+    }
+
+    public func isDockGroupCollapsed(_ groupID: String) -> Bool {
+        let key = groupID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return false }
+        return collapsedDockGroupIDs.contains(key)
+    }
+
+    public func setDockGroupCollapsed(_ groupID: String, collapsed: Bool) {
+        let key = groupID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        if collapsed {
+            if !collapsedDockGroupIDs.contains(key) {
+                collapsedDockGroupIDs.insert(key)
+            }
+        } else if collapsedDockGroupIDs.contains(key) {
+            collapsedDockGroupIDs.remove(key)
+        }
+    }
+
+    @discardableResult
+    public func toggleDockGroupCollapsed(_ groupID: String) -> Bool {
+        let key = groupID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return false }
+        if collapsedDockGroupIDs.contains(key) {
+            collapsedDockGroupIDs.remove(key)
+            return false
+        }
+        collapsedDockGroupIDs.insert(key)
+        return true
+    }
+
+    private func persistDockScrollOffsets(_ offsets: [String: Double]) {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        if let data = try? encoder.encode(offsets) {
+            defaults.set(data, forKey: Keys.dockScrollOffsets)
+        }
+    }
+
+    nonisolated public static func normalizeDockTabRaw(_ raw: String) -> String {
+        let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if validDockTabRawValues.contains(cleaned) {
+            return cleaned
+        }
+        return "all"
+    }
+
+    nonisolated private static func normalizeScrollOffsetTabKey(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    nonisolated private static func normalizeScrollOffsetValue(_ value: Double) -> Double {
+        guard value.isFinite, value > 0.5 else { return 0 }
+        return (value * 2.0).rounded() / 2.0
+    }
+
+    nonisolated private static func sanitizeDockScrollOffsets(_ input: [String: Double]) -> [String: Double] {
+        var result: [String: Double] = [:]
+        for (rawKey, rawValue) in input {
+            let key = normalizeScrollOffsetTabKey(rawKey)
+            guard !key.isEmpty else { continue }
+            let clean = normalizeScrollOffsetValue(rawValue)
+            if clean > 0 {
+                result[key] = clean
+            }
+        }
+        return result
+    }
+
+    nonisolated private static func sanitizeCollapsedDockGroupIDs(_ input: Set<String>) -> Set<String> {
+        var result: Set<String> = []
+        for entry in input {
+            let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                result.insert(trimmed)
+            }
+        }
+        return result
+    }
+
     // MARK: - Bidirectional Persona Naming
+
+    public func isQuotaAccountPinned(_ accountID: String) -> Bool {
+        pinnedQuotaAccountIDs.contains(accountID)
+    }
+
+    @discardableResult
+    public func togglePinnedQuotaAccount(_ accountID: String) -> Bool {
+        let trimmed = accountID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if let idx = pinnedQuotaAccountIDs.firstIndex(of: trimmed) {
+            pinnedQuotaAccountIDs.remove(at: idx)
+            return false
+        }
+        pinnedQuotaAccountIDs.append(trimmed)
+        return true
+    }
+
+    public func recordQuotaAccountInteraction(
+        _ accountID: String,
+        weight: Double = 1.0,
+        at now: Date = Date()
+    ) {
+        let trimmed = accountID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var next = quotaAccountUsageLedger
+        let current = next[trimmed] ?? EdgeAccountQuotaUsageSignal()
+        next[trimmed] = current.recordingInteraction(weight: weight, at: now)
+        quotaAccountUsageLedger = Self.pruneQuotaUsageLedger(next)
+    }
+
+    private static func normalizePinnedQuotaAccountIDs(_ raw: [String]) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for entry in raw {
+            let clean = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty, seen.insert(clean).inserted else { continue }
+            result.append(clean)
+        }
+        return result
+    }
+
+    nonisolated public static func normalizeIconPackIDs(_ raw: [String]) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for entry in raw {
+            let clean = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard EdgeExtensionManifest.isSafeIdentifier(clean), seen.insert(clean).inserted else { continue }
+            result.append(clean)
+        }
+        return result
+    }
+
+    private static func pruneQuotaUsageLedger(
+        _ ledger: [String: EdgeAccountQuotaUsageSignal],
+        maxEntries: Int = 64
+    ) -> [String: EdgeAccountQuotaUsageSignal] {
+        guard ledger.count > maxEntries else { return ledger }
+        let kept = ledger.sorted { lhs, rhs in
+            if lhs.value.lastInteractedAt != rhs.value.lastInteractedAt {
+                return lhs.value.lastInteractedAt > rhs.value.lastInteractedAt
+            }
+            return lhs.key < rhs.key
+        }.prefix(maxEntries)
+        return Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+    }
 
     @discardableResult
     public func setAssistantName(_ raw: String) -> Bool {
@@ -1317,6 +1803,10 @@ public final class EdgeDeckPreferences: ObservableObject {
         widgetOrder = EdgeStarterWidgetID.defaultOrder
         hiddenWidgetIDs = []
         widgetFocusPreferences = Self.defaultWidgetFocusPreferences()
+        lastSelectedWidgetTabRaw = EdgeWidgetDeckTab.all.rawValue
+        widgetLayoutMode = .grid
+        widgetGroupedView = true
+        widgetSingleExpand = true
     }
 
     // MARK: - Focus-Mode Widget Preferences
@@ -1358,6 +1848,53 @@ public final class EdgeDeckPreferences: ObservableObject {
         widgetFocusPreferences = EdgeWidgetOrdering.setExpandPolicy(
             id: id,
             policy: policy,
+            preferences: widgetFocusPreferences
+        )
+    }
+
+    public func setWidgetExpandPolicy(
+        _ id: String,
+        policy: EdgeWidgetExpandPolicy,
+        allIDs: [String],
+        respectSingleExpand: Bool = true,
+        enforceHeroCap: Bool = false
+    ) {
+        if policy == .pinnedOpen && respectSingleExpand && widgetSingleExpand {
+            widgetFocusPreferences = EdgeWidgetOrdering.setExclusiveExpand(
+                id: id,
+                allIDs: allIDs,
+                preferences: widgetFocusPreferences
+            )
+        } else {
+            widgetFocusPreferences = EdgeWidgetOrdering.setExpandPolicy(
+                id: id,
+                policy: policy,
+                preferences: widgetFocusPreferences
+            )
+        }
+        if policy == .pinnedOpen && enforceHeroCap {
+            widgetFocusPreferences = EdgeWidgetOrdering.enforcePinnedHeroLimit(
+                orderedIDs: allIDs,
+                preferences: widgetFocusPreferences,
+                preferredKeepID: id
+            )
+        }
+    }
+
+    public func spliceReorderWidget(
+        draggedID: String,
+        beforeTargetID: String?,
+        visibleSubsetIDs: [String],
+        allGlobalIDs: [String]
+    ) {
+        let spliced = EdgeWidgetOrderSplicer.spliceReorder(
+            draggedID: draggedID,
+            beforeTargetID: beforeTargetID,
+            visibleSubsetIDs: visibleSubsetIDs,
+            globalOrderedIDs: allGlobalIDs
+        )
+        widgetFocusPreferences = EdgeWidgetOrdering.applyGlobalOrder(
+            spliced,
             preferences: widgetFocusPreferences
         )
     }
@@ -1508,6 +2045,17 @@ public final class EdgeDeckPreferences: ObservableObject {
 
     private static func clampDwell(_ value: Int) -> Int {
         min(max(value, dwellRange.lowerBound), dwellRange.upperBound)
+    }
+
+    nonisolated public static func clampSkinBackgroundIntensity(_ value: Double) -> Double {
+        let finite = value.isFinite ? value : defaultSkinBackgroundIntensity
+        return min(max(finite, skinBackgroundIntensityRange.lowerBound), skinBackgroundIntensityRange.upperBound)
+    }
+
+    nonisolated public static func clampSkinPanelOpacity(_ value: Double, fallback: Double = 0.85) -> Double {
+        let safeFallback = fallback.isFinite ? fallback : 0.85
+        let finite = value.isFinite ? value : safeFallback
+        return min(max(finite, skinPanelOpacityRange.lowerBound), skinPanelOpacityRange.upperBound)
     }
 
     private static func normalizeOrder(_ input: [EdgeStarterWidgetID]) -> [EdgeStarterWidgetID] {

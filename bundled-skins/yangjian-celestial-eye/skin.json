@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "yangjian-celestial-eye",
+  "name": "杨戬 · 清源神君",
+  "subtitle": "三尖两刃引天雷，金青天眼照云海",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#0B111A",
+    "surfaceHex": "#142030",
+    "elevatedHex": "#1D2E44",
+    "accentHex": "#38BDF8",
+    "accentSecondaryHex": "#F59E0B",
+    "primaryTextHex": "#F0F9FF",
+    "secondaryTextHex": "#A6BDD1"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#0B111A",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

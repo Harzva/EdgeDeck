@@ -242,9 +242,15 @@ public enum EdgePasteboardDropExtractor {
 
         func appendURL(_ url: URL) {
             guard isAcceptedURL(url) else { return }
-            let key = url.isFileURL ? url.standardizedFileURL.path : url.absoluteString
+            let normalized: URL
+            if url.isFileURL {
+                normalized = ((url as NSURL).filePathURL ?? url).standardizedFileURL
+            } else {
+                normalized = url
+            }
+            let key = normalized.isFileURL ? normalized.path : normalized.absoluteString
             if seenURLs.insert(key).inserted {
-                urls.append(url)
+                urls.append(normalized)
             }
         }
 
@@ -301,10 +307,15 @@ public enum EdgePasteboardDropExtractor {
             appendWebURLsWithTitles(plist)
         }
 
-        // 2. Native NSURL objects
+        // 2. Native NSURL objects + legacy NSFilenamesPboardType fallback
         if let readURLs = pasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] {
             for url in readURLs {
                 appendURL(url)
+            }
+        }
+        if let legacyPaths = pasteboard.propertyList(forType: legacyFilenamesType) as? [String] {
+            for path in legacyPaths where !path.isEmpty {
+                appendURL(URL(fileURLWithPath: path))
             }
         }
 

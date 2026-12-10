@@ -235,12 +235,79 @@ public struct EdgePinnedWebWorkbenchView: NSViewRepresentable {
         url.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL
     }
 
+    /// Returns the strictly scoped `<Staging>/<item-uuid>/` read-access directory for a staged HTML item.
+    nonisolated public static func readAccessDirectory(for stagedItem: EdgeStagingItem) -> URL {
+        canonicalFileURL(stagedItem.webPreviewAccessDirectoryURL)
+    }
+
+    /// Creates an ephemeral local-HTML `EdgePinnedItem` strictly locked to `stagedItem.webPreviewAccessDirectoryURL`
+    /// (`<Staging>/<item-uuid>/`) so `EdgePinnedWebWorkbenchView` / `EdgePinnedPopoutWindowController` can preview
+    /// staged HTML items without ever exposing sibling staged folders.
+    nonisolated public static func makeStagedPreviewItem(
+        for stagedItem: EdgeStagingItem,
+        side: EdgeDockSide = .left
+    ) -> EdgePinnedItem {
+        let lockedDir = readAccessDirectory(for: stagedItem)
+        return EdgePinnedItem(
+            id: stagedItem.id,
+            kind: .localHTML,
+            title: stagedItem.title,
+            target: stagedItem.fileURL.standardizedFileURL.path,
+            readAccessDirectory: lockedDir.path,
+            side: side,
+            preferredWidth: EdgePinnedItem.defaultPreferredWidth
+        )
+    }
+
+    /// Strict sandbox navigation gate for a staged HTML item.
+    /// Allows only `about:blank` and file URLs resolving strictly inside `<Staging>/<item-uuid>/`.
+    nonisolated public static func shouldAllowNavigation(
+        to url: URL,
+        for stagedItem: EdgeStagingItem
+    ) -> Bool {
+        let scheme = url.scheme?.lowercased() ?? ""
+        if scheme == "about" {
+            return url.absoluteString.lowercased() == "about:blank"
+        }
+        if scheme == "javascript" || scheme == "data" {
+            return false
+        }
+        guard url.isFileURL else {
+            return false
+        }
+        return EdgeStagingShelfStore.isURLWithinSandbox(url, for: stagedItem)
+    }
+
+    /// If `fileURL` lives inside `stagingDirectory` (`<Staging>/<item-uuid>/...`), returns strictly
+    /// `<Staging>/<item-uuid>/` so a staged HTML page can never widen its read access to sibling UUID folders.
+    nonisolated public static func stagedItemSandboxDirectory(
+        for fileURL: URL,
+        stagingDirectory: URL = EdgeAppPaths.shared.stagingDirectory
+    ) -> URL? {
+        let canonicalRoot = canonicalFileURL(stagingDirectory)
+        let canonicalFile = canonicalFileURL(fileURL)
+        let rootPath = canonicalRoot.path
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        guard canonicalFile.path.hasPrefix(prefix) else { return nil }
+        let relative = String(canonicalFile.path.dropFirst(prefix.count))
+        let components = relative.split(separator: "/").map(String.init)
+        guard let firstComponent = components.first, UUID(uuidString: firstComponent) != nil else {
+            return nil
+        }
+        return canonicalRoot.appendingPathComponent(firstComponent, isDirectory: true).standardizedFileURL
+    }
+
     nonisolated public static func readAccessDirectory(for item: EdgePinnedItem) -> URL? {
         guard item.kind == .localHTML else { return nil }
+        let targetURL = URL(fileURLWithPath: item.target)
+        // Hard sandbox lock: if this local HTML resides under Staging/<item-uuid>/, NEVER allow
+        // read access wider than that single <item-uuid>/ directory.
+        if let stagedSandbox = stagedItemSandboxDirectory(for: targetURL) {
+            return stagedSandbox
+        }
         if let dir = item.readAccessDirectoryURL {
             return canonicalFileURL(dir)
         }
-        let targetURL = URL(fileURLWithPath: item.target)
         return canonicalFileURL(targetURL.deletingLastPathComponent())
     }
 

@@ -357,6 +357,18 @@ def _probe_botstudio(
     }
 
 
+_CODEX_DAEMON_TOKENS = frozenset({"app-server", "exec-server", "mcp-server"})
+
+
+def _is_codex_internal_daemon(proc: ProcessEntry) -> bool:
+    if Path(proc.comm).name.lower() == "codex-code-mode-host":
+        return True
+    low = f"{proc.comm} {proc.args}".lower()
+    if "codex-code-mode-host" in low:
+        return True
+    return any(tok in _CODEX_DAEMON_TOKENS for tok in proc.args.lower().split())
+
+
 def _probe_codex(processes: Iterable[ProcessEntry], home: Path, cutoff_ts: float) -> dict[str, Any]:
     cli_count = 0
     app_running = False
@@ -364,9 +376,18 @@ def _probe_codex(processes: Iterable[ProcessEntry], home: Path, cutoff_ts: float
         low = f"{p.comm} {p.args}".lower()
         if "codex" not in low:
             continue
-        if "/applications/codex.app/" in low:
+        if "/applications/codex.app/" in low or "/applications/chatgpt.app/" in low:
             app_running = True
-        elif (Path(p.comm).name.lower() == "codex" or "codex-cli" in low) and not _is_helper_process(p):
+            continue
+        if ".app/contents/" in low:
+            if "codex.app/contents/" in low or "chatgpt.app/contents/" in low:
+                app_running = True
+            continue
+        if (
+            (Path(p.comm).name.lower() == "codex" or "codex-cli" in low)
+            and not _is_helper_process(p)
+            and not _is_codex_internal_daemon(p)
+        ):
             cli_count += 1
 
     recent = _scan_recent_files(home / ".codex" / "sessions", cutoff_ts, suffixes=(".jsonl", ".json"), max_depth=3)

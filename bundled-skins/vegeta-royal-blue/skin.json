@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "vegeta-royal-blue",
+  "name": "贝吉塔 · 深蓝皇子",
+  "subtitle": "赛亚人传说 · 右缘｜深蓝进化战气，终极闪光破星云",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#080E1C",
+    "surfaceHex": "#101B33",
+    "elevatedHex": "#18284A",
+    "accentHex": "#3B82F6",
+    "accentSecondaryHex": "#FACC15",
+    "primaryTextHex": "#EFF6FF",
+    "secondaryTextHex": "#93C5FD"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#080E1C",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

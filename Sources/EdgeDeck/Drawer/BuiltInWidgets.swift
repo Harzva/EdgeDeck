@@ -571,6 +571,8 @@ public final class QuickCaptureStore: ObservableObject {
     public static let maxItems = 24
 
     @Published public private(set) var items: [QuickCaptureItem] = []
+    /// Session-lived unsent input draft kept in the store so switching Grid/List/Focus views never loses text.
+    @Published public var draftText: String = ""
 
     private let defaults: UserDefaults
     private let storageKey: String
@@ -628,6 +630,41 @@ public final class QuickCaptureStore: ObservableObject {
     public func clearAll() {
         items.removeAll()
         persist()
+    }
+
+    public func acceptDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
+        var accepted = false
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                accepted = true
+                _ = provider.loadObject(ofClass: URL.self) { [weak self] url, _ in
+                    guard let url else { return }
+                    let resolved = (url as NSURL).filePathURL?.standardizedFileURL ?? url.standardizedFileURL
+                    Task { @MainActor [weak self] in
+                        self?.addFileURL(resolved)
+                    }
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+                accepted = true
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.url.identifier) { [weak self] data, _ in
+                    guard let data,
+                          let raw = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          let url = URL(string: raw) else { return }
+                    Task { @MainActor [weak self] in
+                        self?.addURL(url)
+                    }
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
+                accepted = true
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.plainText.identifier) { [weak self] data, _ in
+                    guard let data, let text = String(data: data, encoding: .utf8) else { return }
+                    Task { @MainActor [weak self] in
+                        self?.addText(text)
+                    }
+                }
+            }
+        }
+        return accepted
     }
 
     public func copyToPasteboard(_ item: QuickCaptureItem) {
@@ -691,7 +728,6 @@ public struct QuickCaptureWidget: View {
     public let embeddedInFocusRow: Bool
     public let isExpanded: Bool
 
-    @State private var draftText: String = ""
     @State private var isDropTargeted = false
     @State private var copiedItemID: UUID?
 
@@ -747,7 +783,7 @@ public struct QuickCaptureWidget: View {
 
             // Input row with crisp visible boundary (or sleek transparent hairline in .hairline mode)
             HStack(spacing: 6) {
-                TextField("输入便签、链接，或拖入文件/截图…", text: $draftText)
+                TextField("输入便签、链接，或拖入文件/截图…", text: $store.draftText)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .foregroundStyle(tokens.primaryText)
@@ -755,7 +791,7 @@ public struct QuickCaptureWidget: View {
                         submitDraft()
                     }
 
-                if !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if !store.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Button {
                         submitDraft()
                     } label: {
@@ -912,8 +948,8 @@ public struct QuickCaptureWidget: View {
     }
 
     private func submitDraft() {
-        if store.addText(draftText) != nil {
-            draftText = ""
+        if store.addText(store.draftText) != nil {
+            store.draftText = ""
         }
     }
 

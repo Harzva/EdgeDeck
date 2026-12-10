@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "eva-unit00-rei-azure",
+  "name": "零号机 · 绫波冰蓝",
+  "subtitle": "NERV 机甲三号阵 · 顶缘｜苍蓝巨月映零号，静谧星环守边缘",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#07101C",
+    "surfaceHex": "#0F1E33",
+    "elevatedHex": "#172D4B",
+    "accentHex": "#38BDF8",
+    "accentSecondaryHex": "#E0F2FE",
+    "primaryTextHex": "#F0F9FF",
+    "secondaryTextHex": "#BAE6FD"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#07101C",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

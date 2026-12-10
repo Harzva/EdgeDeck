@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "dsh-matrix",
+  "name": "DSH · 数字点云鲸鱼",
+  "subtitle": "3D 发光粒子鲸鱼与流体光带，极客未来感",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#060B18",
+    "surfaceHex": "#0D162E",
+    "elevatedHex": "#162447",
+    "accentHex": "#4D6BFE",
+    "accentSecondaryHex": "#22D3EE",
+    "primaryTextHex": "#F1F5FF",
+    "secondaryTextHex": "#9BB0D9"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.88,
+    "rimOpacity": 0.18,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 0.95,
+    "bulgeSpread": 0.95,
+    "glowOpacity": 0.4
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#060B18",
+    "scrimOpacity": 0.34,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

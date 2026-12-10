@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "ninja-gale-spiral",
+  "name": "木叶疾风 · 螺旋忍者",
+  "subtitle": "暮蓝屋檐与青色螺旋风球，热血疾风意境",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#101028",
+    "surfaceHex": "#1A1B3D",
+    "elevatedHex": "#262857",
+    "accentHex": "#FB923C",
+    "accentSecondaryHex": "#38BDF8",
+    "primaryTextHex": "#F7F7FF",
+    "secondaryTextHex": "#B0B4DA"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.08,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.84,
+    "blurRadius": 0.0,
+    "scrimHex": "#101028",
+    "scrimOpacity": 0.38,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

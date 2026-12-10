@@ -54,6 +54,7 @@ public enum EdgeSearchAction: Equatable, Sendable {
     case resetToDefaultSkin
     case openPluginMarketplace
     case openSkinMarketplace
+    case openLogoPackMarketplace
     case openAgentCreator
     case toggleVenomEdge
     case openScreenshotShelf
@@ -116,6 +117,7 @@ public struct EdgeQuickSearchActionHandlers {
     public var resetToDefaultSkin: @MainActor () -> Void
     public var openPluginMarketplace: @MainActor () -> Void
     public var openSkinMarketplace: @MainActor () -> Void
+    public var openLogoPackMarketplace: @MainActor () -> Void
     public var openAgentCreator: @MainActor () -> Void
     public var toggleVenomEdge: @MainActor () -> Void
     public var openScreenshotShelf: @MainActor () -> Void
@@ -142,6 +144,9 @@ public struct EdgeQuickSearchActionHandlers {
         resetToDefaultSkin: @escaping @MainActor () -> Void = {},
         openPluginMarketplace: @escaping @MainActor () -> Void = {},
         openSkinMarketplace: @escaping @MainActor () -> Void = {},
+        openLogoPackMarketplace: @escaping @MainActor () -> Void = {
+            EdgeWorkbenchWindowController.shared.show(section: .skins, skinMarketTab: .logoPacks)
+        },
         openAgentCreator: @escaping @MainActor () -> Void = {},
         toggleVenomEdge: @escaping @MainActor () -> Void = {},
         openScreenshotShelf: @escaping @MainActor () -> Void = {},
@@ -169,6 +174,7 @@ public struct EdgeQuickSearchActionHandlers {
         self.resetToDefaultSkin = resetToDefaultSkin
         self.openPluginMarketplace = openPluginMarketplace
         self.openSkinMarketplace = openSkinMarketplace
+        self.openLogoPackMarketplace = openLogoPackMarketplace
         self.openAgentCreator = openAgentCreator
         self.toggleVenomEdge = toggleVenomEdge
         self.openScreenshotShelf = openScreenshotShelf
@@ -438,14 +444,28 @@ public enum EdgeQuickSearchEngine {
         results.append(
             EdgeSearchItem(
                 id: "action.open-skin-marketplace",
-                title: "打开皮肤市场",
-                subtitle: "切换 11+ 款声明式 JSON 皮肤、实时调色工作台与毒液液态边缘设置",
+                title: "打开皮肤与图标市场",
+                subtitle: "切换主题壁纸与纯色材质皮肤、管理 Logo 图标包、实时皮肤工坊与毒液设置",
                 category: .actions,
                 symbolName: "paintpalette",
                 badge: "\(skins.count) 皮肤",
-                keywords: ["skin", "skins", "theme", "studio", "marketplace", "皮肤市场", "打开皮肤市场", "皮肤工坊", "主题", "毒液"],
+                keywords: ["skin", "skins", "theme", "studio", "marketplace", "appearance", "皮肤与图标市场", "打开皮肤与图标市场", "皮肤市场", "打开皮肤市场", "皮肤工坊", "主题", "壁纸", "毒液"],
                 priority: 103,
                 action: .openSkinMarketplace
+            )
+        )
+
+        results.append(
+            EdgeSearchItem(
+                id: "action.open-logo-pack-marketplace",
+                title: "管理 Logo 图标包",
+                subtitle: "启用或排序零网络自动匹配图标包、实时测试规则命中、导入导出 .edgelogopack",
+                category: .actions,
+                symbolName: "app.badge.checkmark",
+                badge: "图标包",
+                keywords: ["logo", "icon", "icons", "pack", "iconpack", "edgelogopack", "管理 logo 图标包", "图标包", "logo 图标包", "自动匹配图标", "工作台图标"],
+                priority: 102,
+                action: .openLogoPackMarketplace
             )
         )
 
@@ -885,6 +905,8 @@ public enum EdgeQuickSearchEngine {
             handlers.openPluginMarketplace()
         case .openSkinMarketplace:
             handlers.openSkinMarketplace()
+        case .openLogoPackMarketplace:
+            handlers.openLogoPackMarketplace()
         case .openAgentCreator:
             handlers.openAgentCreator()
         case .toggleVenomEdge:

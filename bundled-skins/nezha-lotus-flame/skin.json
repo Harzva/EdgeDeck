@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "nezha-lotus-flame",
+  "name": "哪吒 · 莲火魔童",
+  "subtitle": "混天赤绫卷风火，炽焰红莲破云霄",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#140B0C",
+    "surfaceHex": "#241315",
+    "elevatedHex": "#351C1F",
+    "accentHex": "#F97316",
+    "accentSecondaryHex": "#EF4444",
+    "primaryTextHex": "#FFF7ED",
+    "secondaryTextHex": "#D6B2A6"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#140B0C",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

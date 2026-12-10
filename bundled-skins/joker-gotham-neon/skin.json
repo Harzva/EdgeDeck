@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "joker-gotham-neon",
+  "name": "小丑 · 哥谭霓虹",
+  "subtitle": "雨夜霓虹漫台阶，紫绿流光飞扑克",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#110B17",
+    "surfaceHex": "#1E1329",
+    "elevatedHex": "#2C1C3C",
+    "accentHex": "#A855F7",
+    "accentSecondaryHex": "#22C55E",
+    "primaryTextHex": "#FAF5FF",
+    "secondaryTextHex": "#C4B0D8"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#110B17",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

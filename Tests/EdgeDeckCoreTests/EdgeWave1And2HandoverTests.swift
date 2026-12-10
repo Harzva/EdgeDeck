@@ -218,11 +218,11 @@ final class EdgeWave1And2HandoverTests: XCTestCase {
         XCTAssertEqual(pinned.handoff?.handedOffAt, fixedNow)
     }
 
-    // MARK: - U8: 16-Plugin Showcase Manual Metadata & 5-Starter Bundle Trust Flow
+    // MARK: - U8: 17-Plugin Showcase Manual Metadata & 5-Starter Bundle Trust Flow
 
     @MainActor
     func testCuratedShowcasesAndStarterBundleInstallAndTamperProtection() throws {
-        XCTAssertEqual(EdgeMarketplaceCatalog.curatedItems.count, 16)
+        XCTAssertEqual(EdgeMarketplaceCatalog.curatedItems.count, 17)
         XCTAssertEqual(EdgeMarketplaceCatalog.recommendedStarterIDs, [
             "system-controls",
             "clipboard-history",

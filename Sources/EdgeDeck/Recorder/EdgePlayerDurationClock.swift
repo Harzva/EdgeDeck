@@ -8,6 +8,11 @@ struct EdgePlayerTime: Equatable, Sendable {
     let elapsed: Int
     let total: Int
 
+    init(elapsed: Int, total: Int) {
+        self.elapsed = elapsed
+        self.total = total
+    }
+
     init?(_ text: String) {
         let parts = text.replacingOccurrences(of: "：", with: ":")
             .replacingOccurrences(of: "／", with: "/")
@@ -38,14 +43,39 @@ struct EdgePlayerTime: Equatable, Sendable {
     }
 }
 
-struct EdgePlayerClockTracker {
+public struct EdgePlayerClockTracker: Sendable {
     private var last: EdgePlayerTime?
     private var lastAt = 0.0
     private var changedAt = 0.0
     private var visible = false
     private var reachedEnd = false
-    private(set) var deadline: TimeInterval?
-    private(set) var notice = "等待读取播放器进度，暂用原时长上限"
+    private var armOnFirstReading = false
+    public private(set) var deadline: TimeInterval?
+    public private(set) var notice = "等待读取播放器进度，暂用原时长上限"
+
+    public init() {}
+
+    public mutating func seedFromSync(
+        totalSeconds: Int?,
+        at now: TimeInterval,
+        armOnFirstReading: Bool = false
+    ) {
+        reachedEnd = false
+        visible = false
+        last = nil
+        lastAt = now
+        changedAt = now
+        deadline = nil
+        if let total = totalSeconds, total > 0 {
+            self.armOnFirstReading = false
+            last = EdgePlayerTime(elapsed: 0, total: total)
+            deadline = now + Double(total) + 0.75
+            notice = "已归零开播 · 将在 " + EdgePlayerTime.format(total) + "（\(total)s）播完后自动保存"
+        } else {
+            self.armOnFirstReading = armOnFirstReading
+            notice = "等待读取播放器进度，暂用原时长上限"
+        }
+    }
 
     mutating func observe(_ time: EdgePlayerTime?, at now: TimeInterval) {
         guard !reachedEnd else { return } // A replay must not erase a confirmed ending.
@@ -64,9 +94,16 @@ struct EdgePlayerClockTracker {
         }
         guard let last, last.total == time.total, now - lastAt < 3,
               time.elapsed >= last.elapsed else {
-            deadline = nil
             changedAt = now
-            notice = "视频时长 " + totalText + "，等待播放进度"
+            if armOnFirstReading, time.elapsed < time.total {
+                armOnFirstReading = false
+                deadline = now + Double(time.total - time.elapsed) + 0.75
+                notice = "视频时长 " + totalText + "，预计按播放剩余时间停录"
+            } else {
+                armOnFirstReading = false
+                deadline = nil
+                notice = "视频时长 " + totalText + "，等待播放进度"
+            }
             return
         }
         if time.elapsed == last.elapsed {

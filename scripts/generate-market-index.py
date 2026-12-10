@@ -113,6 +113,10 @@ OFFICIAL_METADATA: dict[str, dict[str, Any]] = {
         "category": "workspace",
         "tags": ["选题工坊", "StoryPack", "公众号", "小红书", "AI会话", "脱敏"],
     },
+    "devspace-roots": {
+        "category": "workspace",
+        "tags": ["DevSpace", "授权目录", "工作区", "零TCC"],
+    },
     "hello-widget": {
         "category": "workspace",
         "tags": ["starter", "template", "python"],

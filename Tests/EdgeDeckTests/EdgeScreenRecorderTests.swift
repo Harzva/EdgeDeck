@@ -96,6 +96,146 @@ final class EdgeScreenRecorderTests: XCTestCase {
         XCTAssertFalse(EdgeScreenRecorderEngine.isFinderDesktopBackgroundWindow(appName: "Finder", bundleIdentifier: nil, windowTitle: "Docs", frame: screen[0], screenFrames: screen))
     }
 
+    func testPlayerClockTrackerSeedFromSyncResetsEndArmsDeadlineAndAvoidsFalseWrapStop() throws {
+        var tracker = EdgePlayerClockTracker()
+        tracker.observe(EdgePlayerTime("0:28 / 0:30"), at: 48)
+        tracker.observe(EdgePlayerTime("0:29 / 0:30"), at: 49)
+        tracker.observe(EdgePlayerTime("0:30 / 0:30"), at: 50)
+        XCTAssertTrue(tracker.shouldStop(at: 50.1))
+
+        tracker.seedFromSync(totalSeconds: 30, at: 100)
+        XCTAssertFalse(tracker.shouldStop(at: 100.5))
+        let deadline = try XCTUnwrap(tracker.deadline)
+        XCTAssertEqual(deadline, 130.75, accuracy: 0.001)
+
+        // Even if player HUD fades immediately, seeded deadline stops cleanly at video end.
+        tracker.observe(nil, at: 101.0)
+        XCTAssertFalse(tracker.shouldStop(at: 130.0))
+        XCTAssertTrue(tracker.shouldStop(at: 130.8))
+
+        // Near-end reading before sync must NOT trigger a false total-1 -> 0 wrap stop after sync.
+        var wrapTracker = EdgePlayerClockTracker()
+        wrapTracker.observe(EdgePlayerTime("0:28 / 0:30"), at: 98)
+        wrapTracker.observe(EdgePlayerTime("0:29 / 0:30"), at: 99)
+        wrapTracker.seedFromSync(totalSeconds: 30, at: 100)
+        wrapTracker.observe(EdgePlayerTime("0:00 / 0:30"), at: 100.8)
+        XCTAssertFalse(wrapTracker.shouldStop(at: 100.9))
+
+        // Unknown duration sync clears prior near-end state cleanly too.
+        var unknownTracker = EdgePlayerClockTracker()
+        unknownTracker.observe(EdgePlayerTime("0:28 / 0:30"), at: 98)
+        unknownTracker.observe(EdgePlayerTime("0:29 / 0:30"), at: 99)
+        unknownTracker.seedFromSync(totalSeconds: nil, at: 100)
+        XCTAssertNil(unknownTracker.deadline)
+        unknownTracker.observe(EdgePlayerTime("0:00 / 0:30"), at: 100.8)
+        XCTAssertFalse(unknownTracker.shouldStop(at: 100.9))
+
+        // Confirmed playback with unknown duration (e.g. WeChat Channels) arms immediately on first OCR reading.
+        var firstReadingTracker = EdgePlayerClockTracker()
+        firstReadingTracker.observe(EdgePlayerTime("0:28 / 0:30"), at: 98)
+        firstReadingTracker.observe(EdgePlayerTime("0:29 / 0:30"), at: 99)
+        firstReadingTracker.seedFromSync(totalSeconds: nil, at: 100, armOnFirstReading: true)
+        XCTAssertNil(firstReadingTracker.deadline)
+        firstReadingTracker.observe(EdgePlayerTime("0:01 / 0:25"), at: 101.0)
+        let firstDeadline = try XCTUnwrap(firstReadingTracker.deadline)
+        XCTAssertEqual(firstDeadline, 125.75, accuracy: 0.001)
+        firstReadingTracker.observe(nil, at: 101.5)
+        XCTAssertFalse(firstReadingTracker.shouldStop(at: 125.0))
+        XCTAssertTrue(firstReadingTracker.shouldStop(at: 125.8))
+    }
+
+    func testResolvedRecordingMaxDurationAdaptsToKnownVideoDuration() {
+        XCTAssertEqual(
+            EdgeScreenRecorderEngine.resolvedRecordingMaxDuration(fallbackMaxDuration: 15, knownVideoDurationSeconds: 42),
+            43
+        )
+        XCTAssertEqual(
+            EdgeScreenRecorderEngine.resolvedRecordingMaxDuration(fallbackMaxDuration: 60, knownVideoDurationSeconds: 12),
+            13
+        )
+        XCTAssertEqual(
+            EdgeScreenRecorderEngine.resolvedRecordingMaxDuration(fallbackMaxDuration: 0, knownVideoDurationSeconds: 30),
+            31
+        )
+        XCTAssertEqual(
+            EdgeScreenRecorderEngine.resolvedRecordingMaxDuration(fallbackMaxDuration: 30, knownVideoDurationSeconds: nil),
+            30
+        )
+        XCTAssertEqual(
+            EdgeScreenRecorderEngine.resolvedRecordingMaxDuration(fallbackMaxDuration: 60, knownVideoDurationSeconds: 7200),
+            60
+        )
+    }
+
+    func testRecordingStateIsActiveSessionCoversArmingAndRecording() {
+        XCTAssertTrue(
+            EdgeRecordingState.arming(targetName: "Safari", notice: "正在重置播放进度至 00:00…").isActiveSession
+        )
+        XCTAssertTrue(
+            EdgeRecordingState.recording(targetName: "Safari", startedAt: Date(), maxDurationSeconds: 30).isActiveSession
+        )
+        XCTAssertFalse(EdgeRecordingState.idle.isActiveSession)
+        XCTAssertFalse(EdgeRecordingState.picking.isActiveSession)
+        XCTAssertFalse(EdgeRecordingState.finishing.isActiveSession)
+        XCTAssertFalse(EdgeRecordingState.exportingGIF.isActiveSession)
+    }
+
+    func testIsWeChatWindowRecognizesWeChatAppExBundleIdentifier() {
+        let channelsWindow = EdgeRecordableWindow(
+            windowID: 42,
+            pid: 500,
+            appName: "Channels",
+            bundleIdentifier: "com.tencent.flue.WeChatAppEx",
+            windowTitle: "视频号",
+            frame: CGRect(x: 0, y: 0, width: 420, height: 760)
+        )
+        let safariWindow = EdgeRecordableWindow(
+            windowID: 43,
+            pid: 501,
+            appName: "Safari",
+            bundleIdentifier: "com.apple.Safari",
+            windowTitle: "Example",
+            frame: CGRect(x: 0, y: 0, width: 1200, height: 800)
+        )
+        XCTAssertTrue(EdgeScreenRecorderEngine.isWeChatWindow(channelsWindow))
+        XCTAssertFalse(EdgeScreenRecorderEngine.isWeChatWindow(safariWindow))
+    }
+
+    func testAssetWriterPipelineCancelAndFinishBeforeSessionStartLeaveZeroTempFiles() async throws {
+        let cancelURL = tempRoot.appendingPathComponent("armed-cancel.mp4", isDirectory: false)
+        let cancelPipeline = try EdgeSCAssetWriterPipeline(
+            outputURL: cancelURL,
+            width: 160,
+            height: 120,
+            capturesAudio: false,
+            windowCrop: nil
+        )
+        cancelPipeline.armGate(deadlineUptime: ProcessInfo.processInfo.systemUptime + 10) { _, _ in }
+        XCTAssertFalse(cancelPipeline.hasStartedSession)
+        await cancelPipeline.cancel()
+        XCTAssertFalse(cancelPipeline.hasStartedSession)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cancelURL.path))
+
+        let finishURL = tempRoot.appendingPathComponent("armed-finish.mp4", isDirectory: false)
+        let finishPipeline = try EdgeSCAssetWriterPipeline(
+            outputURL: finishURL,
+            width: 160,
+            height: 120,
+            capturesAudio: false,
+            windowCrop: nil
+        )
+        finishPipeline.armGate(deadlineUptime: ProcessInfo.processInfo.systemUptime + 10) { _, _ in }
+        XCTAssertFalse(finishPipeline.hasStartedSession)
+        do {
+            _ = try await finishPipeline.finish()
+            XCTFail("Expected finish() to throw when session never started")
+        } catch {
+            // Expected error code 103 without crashing AVAssetWriter in .unknown state.
+        }
+        XCTAssertFalse(finishPipeline.hasStartedSession)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: finishURL.path))
+    }
+
     private func makeSyntheticMP4(
         at url: URL,
         width: Int,

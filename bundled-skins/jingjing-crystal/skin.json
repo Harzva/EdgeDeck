@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "jingjing-crystal",
+  "name": "鲸鲸 · 晶透琉璃",
+  "subtitle": "冰川琉璃小鲸鱼与水母光斑，清透治愈",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#071B24",
+    "surfaceHex": "#0E2D3B",
+    "elevatedHex": "#163F52",
+    "accentHex": "#2DD4BF",
+    "accentSecondaryHex": "#7DD3FC",
+    "primaryTextHex": "#F0FDFA",
+    "secondaryTextHex": "#9AD5DD"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.84,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.05,
+    "bulgeSpread": 1.0,
+    "glowOpacity": 0.45
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.84,
+    "blurRadius": 0.0,
+    "scrimHex": "#071B24",
+    "scrimOpacity": 0.42,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

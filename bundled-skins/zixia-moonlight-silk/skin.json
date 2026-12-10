@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "zixia-moonlight-silk",
+  "name": "紫霞 · 盘丝月影",
+  "subtitle": "大圣西游三界 · 右缘｜紫青宝剑映红霞，月下银铃伴大圣",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#140B1A",
+    "surfaceHex": "#24142E",
+    "elevatedHex": "#341D42",
+    "accentHex": "#C084FC",
+    "accentSecondaryHex": "#F59E0B",
+    "primaryTextHex": "#FAF5FF",
+    "secondaryTextHex": "#E9D5FF"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#140B1A",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

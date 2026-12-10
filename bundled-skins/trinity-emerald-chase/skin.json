@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "trinity-emerald-chase",
+  "name": "崔妮蒂 · 霓虹黑曜追击",
+  "subtitle": "矩阵觉醒三部曲 · 右缘｜黑曜机车穿绿雨，子弹时间破矩阵",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#06110B",
+    "surfaceHex": "#0D2116",
+    "elevatedHex": "#143121",
+    "accentHex": "#34D399",
+    "accentSecondaryHex": "#10B981",
+    "primaryTextHex": "#ECFDF5",
+    "secondaryTextHex": "#6EE7B7"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#06110B",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

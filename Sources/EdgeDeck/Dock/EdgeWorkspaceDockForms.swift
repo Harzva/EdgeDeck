@@ -76,11 +76,11 @@ internal struct EdgeWorkspaceInlineAddView: View {
 
                 EdgeGlassCard(cornerRadius: EdgeArchitecturalMetrics.innerCardCornerRadius, padding: 13) {
                     VStack(alignment: .leading, spacing: 9) {
-                        Text("固定网页工作台")
+                        Text("固定网页或本地路径")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(tokens.primaryText)
 
-                        TextField("网址（如 http://127.0.0.1:5678 或 https://...）", text: $draftURL)
+                        TextField("网址或本地路径（如 http://127.0.0.1:5678 或 /Volumes/...）", text: $draftURL)
                             .textFieldStyle(.plain)
                             .font(.system(size: 12))
                             .padding(.horizontal, 10)
@@ -141,7 +141,7 @@ internal struct EdgeWorkspaceInlineAddView: View {
 
                         HStack {
                             Spacer()
-                            Button("固定此网页", action: submitDraftURL)
+                            Button("固定此网址 / 路径", action: submitDraftURL)
                                 .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
                         }
                     }
@@ -232,12 +232,44 @@ internal struct EdgeWorkspaceInlineAddView: View {
     private func submitDraftURL() {
         let trimmed = draftURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            addErrorMessage = "请输入网页地址（支持 http://127.0.0.1、localhost、局域网地址或 https://）。"
+            addErrorMessage = "请输入网页地址（支持 http://127.0.0.1、localhost、局域网地址或 https://）或本地路径。"
+            return
+        }
+        let titleArg = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let localPaths = EdgeLocalPathExtractor.extractExistingPaths(from: trimmed)
+        if !localPaths.isEmpty {
+            if localPaths.count == 1 {
+                do {
+                    let created = try pinnedStore.pin(
+                        fileURL: localPaths[0].url,
+                        title: titleArg.isEmpty ? nil : titleArg,
+                        side: side,
+                        preferFolderLink: false,
+                        preferredWidth: draftWidth
+                    )
+                    pinnedStore.highlightTemporarily(created.id)
+                    addErrorMessage = nil
+                    onAddedItem("已固定「\(created.title)」")
+                } catch {
+                    addErrorMessage = error.localizedDescription
+                }
+                return
+            }
+            let pinned = pinnedStore.pin(
+                droppedURLs: localPaths.map(\.url),
+                side: side,
+                destination: .files
+            )
+            addErrorMessage = nil
+            onAddedItem("已固定 \(pinned.count) 个本地路径")
+            return
+        }
+        if trimmed.hasPrefix("/") || trimmed.hasPrefix("~/") || trimmed.lowercased().hasPrefix("file://") {
+            addErrorMessage = "未找到该本地路径，请确认目录存在或外置存储已挂载。"
             return
         }
         let normalized = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
         do {
-            let titleArg = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
             let created = try pinnedStore.pin(
                 urlString: normalized,
                 title: titleArg.isEmpty ? nil : titleArg,
@@ -508,6 +540,7 @@ internal struct EdgeWorkspaceInlineSettingsView: View {
     @ObservedObject var memoryRegistry: EdgeMemoryRegistry
     @ObservedObject private var appUpdater = EdgeAppUpdateManager.shared
     let onOpenHub: (@MainActor (EdgeHubSection) -> Void)?
+    var onOpenLogoPackMarket: (@MainActor () -> Void)? = nil
     var onScreenshotFolderChanged: (@MainActor () -> Void)? = nil
     let onStatusNotice: @MainActor (String) -> Void
 
@@ -537,18 +570,28 @@ internal struct EdgeWorkspaceInlineSettingsView: View {
                             onOpenSkinStudio: openStudioAction
                         )
 
-                        if let onOpenHub {
+                        if onOpenHub != nil || onOpenLogoPackMarket != nil {
                             Divider().overlay(tokens.hairline)
                             HStack(spacing: 6) {
-                                Button("插件市场") {
-                                    onOpenHub(.marketplace)
+                                if let onOpenLogoPackMarket {
+                                    Button("Logo 图标包") {
+                                        onOpenLogoPackMarket()
+                                    }
+                                    .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
+                                    .accessibilityIdentifier("edgedeck.dock.settings.logoPacks")
                                 }
-                                .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
 
-                                Button("让 Agent 创造") {
-                                    onOpenHub(.agentStudio)
+                                if let onOpenHub {
+                                    Button("插件市场") {
+                                        onOpenHub(.marketplace)
+                                    }
+                                    .buttonStyle(EdgeTextActionButtonStyle(prominent: onOpenLogoPackMarket == nil))
+
+                                    Button("Agent 创造") {
+                                        onOpenHub(.agentStudio)
+                                    }
+                                    .buttonStyle(EdgeTextActionButtonStyle())
                                 }
-                                .buttonStyle(EdgeTextActionButtonStyle())
 
                                 Spacer()
                             }
@@ -647,6 +690,29 @@ internal struct EdgeWorkspaceInlineSettingsView: View {
                             .fixedSize(horizontal: false, vertical: true)
 
                         if preferences.multiHomeAgentDiscoveryEnabled {
+                            Divider()
+                                .overlay(tokens.effectiveHairline)
+
+                            HStack(spacing: 6) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(tokens.accent)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("智能自适应展开常用额度")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(tokens.primaryText)
+                                    Text("结合运行态、7 天频次与低余量压力自动展开最多 2 个账号；手动点亮 📌 固定后自动退让，关闭即切纯手动模式。")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(tokens.secondaryText)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer(minLength: 6)
+                                Toggle("", isOn: $preferences.adaptiveQuotaAutoExpandEnabled)
+                                    .labelsHidden()
+                                    .toggleStyle(.switch)
+                                    .controlSize(.small)
+                            }
+
                             TextField(
                                 "自定义多开扫描父目录（可选，逗号或分号分隔）",
                                 text: $preferences.multiHomeExtraDirectories
@@ -697,6 +763,8 @@ internal struct EdgeWorkspaceInlineSettingsView: View {
                                 get: { preferences.pinnedSortMode == .frequency },
                                 set: { preferences.pinnedSortMode = $0 ? .frequency : .manual }
                             ))
+
+                            settingsToggleRow("进入文件栏自动收藏剪贴板路径", tokens: tokens, isOn: $preferences.autoPinClipboardPathsInFilesTab)
                         }
 
                         Group {
@@ -730,6 +798,27 @@ internal struct EdgeWorkspaceInlineSettingsView: View {
 
                             if preferences.dynamicIslandEnabled {
                                 settingsToggleRow("无刘海屏静默折叠为 6pt 极窄条", tokens: tokens, isOn: $preferences.dynamicIslandAutoHideOnNonNotch)
+
+                                HStack(spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("顶部水平位置")
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(tokens.primaryText)
+                                        Text(
+                                            abs(preferences.dynamicIslandHorizontalOffset) < 1
+                                                ? "当前已居中 · 可直接左右拖动顶部灵动岛避开遮挡"
+                                                : "已偏移 \(Int(preferences.dynamicIslandHorizontalOffset.rounded())) pt · 双击顶部把手或点右侧一键居中"
+                                        )
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(tokens.secondaryText)
+                                    }
+                                    Spacer(minLength: 6)
+                                    Button("居中重置") {
+                                        preferences.dynamicIslandHorizontalOffset = 0
+                                    }
+                                    .buttonStyle(EdgeTextActionButtonStyle(prominent: false))
+                                    .disabled(abs(preferences.dynamicIslandHorizontalOffset) < 1)
+                                }
                             }
 
                             Divider().overlay(tokens.hairline)

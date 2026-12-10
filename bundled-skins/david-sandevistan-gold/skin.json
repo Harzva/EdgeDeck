@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "david-sandevistan-gold",
+  "name": "大卫 · 斯安威斯坦",
+  "subtitle": "夜之城 · 边缘行者 · 左缘｜电光残影撕夜幕，疾速铬金燃街头",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#0C0B06",
+    "surfaceHex": "#1A180D",
+    "elevatedHex": "#292514",
+    "accentHex": "#FACC15",
+    "accentSecondaryHex": "#22D3EE",
+    "primaryTextHex": "#FEFCE8",
+    "secondaryTextHex": "#FEF08A"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#0C0B06",
+    "scrimOpacity": 0.38,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

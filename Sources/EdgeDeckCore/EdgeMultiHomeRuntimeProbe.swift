@@ -43,6 +43,12 @@ public struct EdgeMultiHomeRuntimeSnapshot: Equatable, Sendable {
     public func appStatus(for account: EdgeMultiHomeAccountEntry, target: EdgeMultiHomeAppTarget) -> EdgeMultiHomeRunState {
         targets[.app(account.providerKey, target.id)]?.state(for: account) ?? .unknown
     }
+
+    public var allRunningAccountIDs: Set<String> {
+        targets.values.reduce(into: Set<String>()) { result, status in
+            result.formUnion(status.runningAccounts)
+        }
+    }
 }
 
 public enum EdgeMultiHomeRuntimeProbe {

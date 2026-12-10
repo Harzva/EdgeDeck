@@ -1131,6 +1131,39 @@ public enum EdgeMarketplaceCatalog {
             )
         ),
         EdgeMarketplaceItem(
+            id: "devspace-roots",
+            name: "DevSpace 授权目录",
+            subtitle: "粘贴路径到 DevSpace 的允许目录",
+            version: "1.0.0",
+            author: "EdgeDeck Official",
+            icon: "folder.badge.plus",
+            category: "workspace",
+            tags: ["DevSpace", "授权目录", "工作区", "零TCC"],
+            bundledTemplateName: "devspace-roots",
+            isOfficial: true,
+            showcase: EdgeMarketplaceShowcase(
+                badge: "工作区协同 · 目录授权",
+                headline: "粘贴项目目录，一键授权并重载本机 DevSpace。",
+                story: "无需手动修改 config.jsonc 或重启后台服务，在侧栏粘贴本机项目路径即可自动校验安全边界、写入 DevSpace 允许目录并平滑重载。",
+                highlights: [
+                    EdgeMarketplaceHighlight(
+                        title: "安全路径边界校验",
+                        detail: "自动规范化路径并拦截系统根目录、用户主目录及敏感凭据目录，防止越权授权。"
+                    ),
+                    EdgeMarketplaceHighlight(
+                        title: "原子写入 config.jsonc",
+                        detail: "通过文件锁串行调用本机 DevSpace 配置接口更新允许目录列表，避免并发写入冲突。"
+                    ),
+                    EdgeMarketplaceHighlight(
+                        title: "一键重载与健康检查",
+                        detail: "写入后自动触发 launchd 服务平滑重启并轮询 healthz 端点确认工作台就绪。"
+                    ),
+                ],
+                gradientHexes: [0x0EA5E9, 0x2563EB, 0x4F46E5],
+                previewSide: "left"
+            )
+        ),
+        EdgeMarketplaceItem(
             id: "hello-widget",
             name: "Hello Widget",
             subtitle: "40 行免编译 EdgeDeck 扩展起点，可随时让 AI 续写",

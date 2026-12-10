@@ -3,6 +3,17 @@ import Combine
 import EdgeDeckCore
 import SwiftUI
 
+private struct EdgeDropDestinationCoordinatorKey: EnvironmentKey {
+    static let defaultValue: EdgeDropDestinationCoordinator? = nil
+}
+
+public extension EnvironmentValues {
+    var edgeDropDestinationCoordinator: EdgeDropDestinationCoordinator? {
+        get { self[EdgeDropDestinationCoordinatorKey.self] }
+        set { self[EdgeDropDestinationCoordinatorKey.self] = newValue }
+    }
+}
+
 @MainActor
 public final class EdgeDrawerController: NSObject {
     public static let shared = EdgeDrawerController()
@@ -12,10 +23,63 @@ public final class EdgeDrawerController: NSObject {
     public static let didRequestPasteClipboardNotification = Notification.Name(
         "EdgeDrawerControllerDidRequestPasteClipboardNotification"
     )
+    public static let didEnterPanelNotification = Notification.Name(
+        "EdgeDrawerControllerDidEnterPanelNotification"
+    )
+
+    private final class WeakVisibleDrawerBox {
+        weak var controller: EdgeDrawerController?
+        init(_ controller: EdgeDrawerController) {
+            self.controller = controller
+        }
+    }
+
+    private static var visibleControllersBySide: [EdgeDockSide: [WeakVisibleDrawerBox]] = [:]
+
+    /// Returns true when any `EdgeDrawerController` on `side` is currently open/visible.
+    /// Used by `EdgeImageDropArcController` so the screen-edge drop arc never overlaps an open drawer.
+    public static func hasVisibleDrawer(on side: EdgeDockSide) -> Bool {
+        guard var boxes = visibleControllersBySide[side] else { return false }
+        boxes.removeAll { $0.controller == nil || $0.controller?.isVisible != true }
+        if boxes.isEmpty {
+            visibleControllersBySide.removeValue(forKey: side)
+            return false
+        }
+        visibleControllersBySide[side] = boxes
+        return true
+    }
+
+    private static func syncVisibleRegistration(for controller: EdgeDrawerController) {
+        let controllerID = ObjectIdentifier(controller)
+        for side in EdgeDockSide.allCases {
+            guard var boxes = visibleControllersBySide[side] else { continue }
+            boxes.removeAll { box in
+                guard let existing = box.controller else { return true }
+                return ObjectIdentifier(existing) == controllerID || !existing.isVisible
+            }
+            if boxes.isEmpty {
+                visibleControllersBySide.removeValue(forKey: side)
+            } else {
+                visibleControllersBySide[side] = boxes
+            }
+        }
+        guard controller.isVisible else { return }
+        visibleControllersBySide[controller.effectiveSide, default: []].append(WeakVisibleDrawerBox(controller))
+    }
 
     public let fixedSide: EdgeDockSide?
-    @Published public internal(set) var isVisible: Bool = false
-    public internal(set) var currentDockSide: EdgeDockSide
+    @Published public internal(set) var isVisible: Bool = false {
+        didSet {
+            Self.syncVisibleRegistration(for: self)
+        }
+    }
+    public internal(set) var currentDockSide: EdgeDockSide {
+        didSet {
+            if isVisible {
+                Self.syncVisibleRegistration(for: self)
+            }
+        }
+    }
     public internal(set) var currentBodyWidth: CGFloat
     public internal(set) var activeWorkbenchItemID: UUID?
     public private(set) var isDropTargeted: Bool = false
@@ -27,13 +91,17 @@ public final class EdgeDrawerController: NSObject {
     public internal(set) var pinnedStore: EdgePinnedDockStore
     public internal(set) var skinStore: EdgeSkinStore
     public internal(set) var screenshotStore: EdgeScreenshotShelfStore
+    public internal(set) var stagingStore: EdgeStagingShelfStore
+    public internal(set) var accountQuotaStore: EdgeAccountQuotaStore
     public let activeWebState = EdgePinnedWebWorkbenchState()
     public let appDropCoordinator = EdgeAppDropTargetCoordinator()
+    public let dropDestinationCoordinator = EdgeDropDestinationCoordinator()
     public let perimeterVenomController: EdgePerimeterVenomController
 
     private let snapPreviewOverlay = EdgeSnapPreviewOverlay()
     var panel: EdgeDrawerPanel?
     var trackingContainer: EdgeDrawerTrackingContainerView?
+    var dropCoordinatorView: DropCoordinatorView?
     private var hostingView: EdgeDropForwardingHostingView<AnyView>?
 
     private var preferences: EdgeDeckPreferences?
@@ -50,13 +118,22 @@ public final class EdgeDrawerController: NSObject {
     private var surfaceStyleCancellable: AnyCancellable?
     private var venomPrefsCancellable: AnyCancellable?
     private var venomTuningCancellable: AnyCancellable?
+    private var dragLifecycleCancellable: AnyCancellable?
     private var screenObserver: NSObjectProtocol?
 
     private var keyDownMonitor: Any?
     private var globalClickMonitor: Any?
     private var dragReleaseLocalMonitor: Any?
     private var dragReleaseGlobalMonitor: Any?
-    private var hoverHideTask: Task<Void, Never>?
+    private var retractEngine = EdgeContinuityRetractEngine()
+    private var retractSampleTimer: DispatchSourceTimer?
+    private var activeSamplingMode: EdgeContinuityRetractEngine.SamplingMode = .off
+    private var pasteboardSettleTask: Task<Void, Never>?
+    private var menuBeginObserver: NSObjectProtocol?
+    private var menuEndObserver: NSObjectProtocol?
+    private var workspaceActivateObserver: NSObjectProtocol?
+    private var auxiliaryRegistryToken: UUID?
+    private var childWindowFirstSeenAt: [ObjectIdentifier: TimeInterval] = [:]
     var idleHibernationTask: Task<Void, Never>?
     private let reclaimHandlerID = UUID()
     public var idleHibernationDelay: Duration = .seconds(180)
@@ -70,14 +147,18 @@ public final class EdgeDrawerController: NSObject {
     var visualCheckAppearanceMode: EdgeAppearanceMode?
     var visualCheckSkin: EdgeSkinDefinition?
     var visualCheckSurfaceStyleOverride: EdgeSurfaceStyle?
+    var visualCheckWidgetLayoutOverride: EdgeWidgetLayoutMode?
+    var visualCheckWidgetTabOverride: EdgeWidgetDeckTab?
     var visualCheckForcedRole: EdgeSideRole?
     var visualCheckInitialRailMode: EdgeWorkspaceRailInitialMode = .list
     var visualCheckPublicAIOnly: Bool = false
     public private(set) var requestedInitialRailMode: EdgeWorkspaceRailInitialMode = .list
     public private(set) var railInstanceNonce: Int = 0
     var cachedWebViewSnapshots: [EdgeDrawerCachedWebViewSnapshot] = []
+    public private(set) var lastDropDestination: EdgeDropDestination? = nil
     private var lastDropNotice: String?
     private var dropNonce: Int = 0
+    private var screenshotDropHighlightTask: Task<Void, Never>?
 
     public init(
         side: EdgeDockSide? = nil,
@@ -85,7 +166,9 @@ public final class EdgeDrawerController: NSObject {
         quickCaptureStore: QuickCaptureStore = .shared,
         pinnedStore: EdgePinnedDockStore = .shared,
         skinStore: EdgeSkinStore = .shared,
-        screenshotStore: EdgeScreenshotShelfStore = .shared
+        screenshotStore: EdgeScreenshotShelfStore = .shared,
+        stagingStore: EdgeStagingShelfStore = .shared,
+        accountQuotaStore: EdgeAccountQuotaStore = .shared
     ) {
         let initialSide = side ?? .right
         self.fixedSide = side
@@ -96,6 +179,8 @@ public final class EdgeDrawerController: NSObject {
         self.pinnedStore = pinnedStore
         self.skinStore = skinStore
         self.screenshotStore = screenshotStore
+        self.stagingStore = stagingStore
+        self.accountQuotaStore = accountQuotaStore
         self.perimeterVenomController = EdgePerimeterVenomController(
             side: initialSide,
             skin: skinStore.activeSkin,
@@ -109,6 +194,7 @@ public final class EdgeDrawerController: NSObject {
                     self.hibernateIdleWorkbench()
                 }
                 self.screenshotStore.purgeThumbnailCache()
+                self.stagingStore.purgeThumbnailCache()
                 self.releaseHiddenHostingViewIfEligible()
             }
         }
@@ -134,6 +220,9 @@ public final class EdgeDrawerController: NSObject {
         visualCheckAppearance = nil
         visualCheckAppearanceMode = nil
         visualCheckSkin = nil
+        visualCheckSurfaceStyleOverride = nil
+        visualCheckWidgetLayoutOverride = nil
+        visualCheckWidgetTabOverride = nil
         visualCheckForcedRole = nil
         visualCheckInitialRailMode = .list
         cachedWebViewSnapshots.removeAll()
@@ -151,10 +240,18 @@ public final class EdgeDrawerController: NSObject {
         if let initialRailMode {
             requestedInitialRailMode = initialRailMode
             railInstanceNonce &+= 1
+            if initialRailMode == .screenshots {
+                preferences.lastSelectedDockTabRaw = "screenshots"
+            } else if initialRailMode == .projects {
+                preferences.lastSelectedDockTabRaw = "projects"
+            }
             if (initialRailMode == .screenshots || initialRailMode == .aiCollector) && activeWorkbenchItemID != nil {
                 activeWebState.teardownForHibernation()
                 activeWorkbenchItemID = nil
             }
+        } else {
+            // Preserve railInstanceNonce and user's persisted tab/scroll memory on normal reopen.
+            requestedInitialRailMode = .list
         }
 
         bindDependencies(
@@ -185,8 +282,7 @@ public final class EdgeDrawerController: NSObject {
         trackingContainer?.appearance = targetAppearance
         updateRootView(forcedColorScheme: Self.colorScheme(for: targetAppearance), paddedSnapshotBackdrop: false)
 
-        hoverHideTask?.cancel()
-        hoverHideTask = nil
+        resetRetractEngineAndStopTimers()
         animationGeneration += 1
 
         let expectedOpenGen = animationGeneration
@@ -266,11 +362,12 @@ public final class EdgeDrawerController: NSObject {
     }
 
     public func hide() {
-        hoverHideTask?.cancel()
-        hoverHideTask = nil
+        captureCurrentScrollOffset()
+        resetRetractEngineAndStopTimers()
         perimeterVenomController.detach()
-        focusCoordinator.resetImmediately()
+        focusCoordinator.resetForDrawerHide()
         appDropCoordinator.endDragSession()
+        dropDestinationCoordinator.endDragSession()
         snapPreviewOverlay.hide()
         isDragging = false
         removeDragReleaseMonitors()
@@ -355,6 +452,7 @@ public final class EdgeDrawerController: NSObject {
 
     public func clearDragDropHighlight() {
         appDropCoordinator.endDragSession()
+        dropDestinationCoordinator.endDragSession()
         removeDragReleaseMonitors()
         guard isDropTargeted else { return }
         isDropTargeted = false
@@ -366,11 +464,11 @@ public final class EdgeDrawerController: NSObject {
     private func setDropTargeted(_ targeted: Bool, refreshView: Bool = true) {
         perimeterVenomController.setDragBoosted(targeted)
         if targeted {
-            hoverHideTask?.cancel()
-            hoverHideTask = nil
+            resetRetractEngineAndStopTimers()
             installDragReleaseMonitors()
         } else {
             appDropCoordinator.endDragSession()
+            dropDestinationCoordinator.endDragSession()
             removeDragReleaseMonitors()
         }
         guard isDropTargeted != targeted else { return }
@@ -383,23 +481,160 @@ public final class EdgeDrawerController: NSObject {
         }
     }
 
+    private static let directPinOnlyFileExtensions: Set<String> = [
+        "html",
+        "htm",
+        "webloc",
+        "app",
+    ]
+
+    /// Returns `false` when the dragged payload is an HTML workbench, `.webloc`, or `.app` bundle
+    /// meant to be pinned onto the Left Dock rather than relayed as an attachment into an AI app row.
+    public static func shouldAllowTargetedAppDrop(urls: [URL]) -> Bool {
+        for url in urls where url.isFileURL {
+            let ext = url.pathExtension.lowercased()
+            if directPinOnlyFileExtensions.contains(ext) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func shouldAllowTargetedAppDrop(for pasteboard: NSPasteboard) -> Bool {
+        let payload = EdgeAppKitDropSupport.extract(from: pasteboard)
+        return shouldAllowTargetedAppDrop(urls: payload.urls)
+    }
+
+    public func notifyExternalPin(_ item: EdgePinnedItem) {
+        pinnedStore.highlightTemporarily(item.id)
+        perimeterVenomController.triggerWelcomePulse(normalizedArcPosition: 0.5, amplitudeScale: 0.85)
+        switch item.resolvedGroup {
+        case .webWorkbenches, .mediaMaterials:
+            lastDropDestination = .workbench
+            preferences?.lastSelectedDockTabRaw = EdgeDropDestination.workbench.dockTabRawValue
+            dropDestinationCoordinator.recordCompletedDrop(destination: .workbench)
+        case .files:
+            lastDropDestination = .files
+            preferences?.lastSelectedDockTabRaw = EdgeDropDestination.files.dockTabRawValue
+            dropDestinationCoordinator.recordCompletedDrop(destination: .files)
+        case .apps, .aiAgents, .cliAgents:
+            lastDropDestination = nil
+            preferences?.lastSelectedDockTabRaw = "apps"
+        case .snippets:
+            lastDropDestination = nil
+            preferences?.lastSelectedDockTabRaw = "all"
+        }
+        if item.resolvedGroup == .mediaMaterials {
+            lastDropNotice = "已收录至「自媒体素材」：\(item.title)"
+        } else {
+            lastDropNotice = "已固定「\(item.title)」"
+        }
+        dropNonce &+= 1
+        if isVisible {
+            updateRootView(forcedColorScheme: resolvedColorScheme(), paddedSnapshotBackdrop: false)
+        }
+    }
+
     @discardableResult
-    public func handleExternalDrop(urls: [URL], strings: [String]) -> Bool {
+    public func handleExternalDrop(
+        urls: [URL],
+        strings: [String],
+        destination: EdgeDropDestination? = nil
+    ) -> Bool {
         appDropCoordinator.endDragSession()
+        dropDestinationCoordinator.endDragSession()
+        removeDragReleaseMonitors()
+        isDropTargeted = false
+
         let side = effectiveSide
         let normalizedURLs = urls.map(Self.normalizeDroppedURL)
         let normalizedStrings = strings.map(Self.normalizeDroppedString)
-        let pinned = pinnedStore.pin(droppedURLs: normalizedURLs, droppedStrings: normalizedStrings, side: side)
-        removeDragReleaseMonitors()
-        isDropTargeted = false
+
+        if destination == .staging {
+            var staged: [EdgeStagingItem] = []
+            let fileURLs = normalizedURLs.filter(\.isFileURL)
+            if !fileURLs.isEmpty {
+                let added = (try? stagingStore.stageFileURLs(fileURLs)) ?? []
+                staged.append(contentsOf: added)
+            }
+            let webURLs = normalizedURLs.filter { !$0.isFileURL }
+            for webURL in webURLs {
+                if let item = try? stagingStore.stagePlainText(webURL.absoluteString, suggestedTitle: webURL.host) {
+                    staged.append(item)
+                }
+            }
+            if staged.isEmpty {
+                for raw in normalizedStrings where !raw.isEmpty {
+                    let lower = raw.lowercased()
+                    if lower.hasPrefix("<!doctype html") || lower.hasPrefix("<html") {
+                        if let item = try? stagingStore.stageHTMLString(raw) {
+                            staged.append(item)
+                        }
+                    } else if let item = try? stagingStore.stagePlainText(raw) {
+                        staged.append(item)
+                    }
+                }
+            }
+            if !staged.isEmpty {
+                completeStagingDrop(staged: staged)
+                return true
+            }
+            return false
+        }
+
+        let effectivePinDestination: EdgeDropDestination? = (destination == .staging || destination == .aiApp) ? nil : destination
+        let pinned = pinnedStore.pin(
+            droppedURLs: normalizedURLs,
+            droppedStrings: normalizedStrings,
+            side: side,
+            destination: effectivePinDestination
+        )
         if !pinned.isEmpty {
+            if let first = pinned.first {
+                pinnedStore.highlightTemporarily(first.id)
+            }
             perimeterVenomController.triggerWelcomePulse(normalizedArcPosition: 0.5, amplitudeScale: 0.85)
+
+            let resolvedLanding: EdgeDropDestination? = {
+                if let effectivePinDestination, effectivePinDestination != .staging {
+                    if effectivePinDestination == .files && pinned.allSatisfy({ $0.kind == .application }) {
+                        return nil
+                    }
+                    return effectivePinDestination
+                }
+                guard let first = pinned.first else { return nil }
+                switch first.resolvedGroup {
+                case .webWorkbenches, .mediaMaterials:
+                    return .workbench
+                case .files:
+                    return .files
+                case .apps, .aiAgents, .cliAgents, .snippets:
+                    return nil
+                }
+            }()
+
+            lastDropDestination = resolvedLanding
+            if let resolvedLanding {
+                preferences?.lastSelectedDockTabRaw = resolvedLanding.dockTabRawValue
+                dropDestinationCoordinator.recordCompletedDrop(destination: resolvedLanding)
+            } else if pinned.allSatisfy({ $0.kind == .application || $0.kind == .cliAgent }) {
+                preferences?.lastSelectedDockTabRaw = "apps"
+            }
+
             if pinned.count == 1, let first = pinned.first {
                 if first.resolvedGroup == .mediaMaterials {
                     lastDropNotice = "已收录至「自媒体素材」：\(first.title)"
+                } else if resolvedLanding == .files {
+                    lastDropNotice = "已存入文件 · \(first.title)"
+                } else if resolvedLanding == .workbench {
+                    lastDropNotice = "已固定到工作台 · \(first.title)"
                 } else {
                     lastDropNotice = "已固定「\(first.title)」"
                 }
+            } else if resolvedLanding == .files {
+                lastDropNotice = "已存入 \(pinned.count) 项到文件"
+            } else if resolvedLanding == .workbench {
+                lastDropNotice = "已固定 \(pinned.count) 项到工作台"
             } else {
                 lastDropNotice = "已固定 \(pinned.count) 项"
             }
@@ -411,15 +646,80 @@ public final class EdgeDrawerController: NSObject {
         return !pinned.isEmpty
     }
 
-    private func performTargetedAppDrop(at dockTopLeftPoint: CGPoint, pasteboard: NSPasteboard) -> Bool {
-        guard resolvedRole(for: effectiveSide) == .workspaceDock else { return false }
-        guard let target = appDropCoordinator.target(at: dockTopLeftPoint) ?? appDropCoordinator.hoveredTarget else {
-            return false
+    private func completeStagingDrop(staged: [EdgeStagingItem]) {
+        guard let newest = staged.first else { return }
+        if stagingStore.filterMode == .imagesOnly && staged.contains(where: { !$0.isImage }) {
+            stagingStore.filterMode = .all
         }
-        appDropCoordinator.endDragSession()
-        removeDragReleaseMonitors()
-        isDropTargeted = false
+        stagingStore.highlightedItemID = newest.id
+        preferences?.lastSelectedDockTabRaw = EdgeDropDestination.staging.dockTabRawValue
+        lastDropDestination = .staging
+        dropDestinationCoordinator.recordCompletedDrop(destination: .staging)
+        perimeterVenomController.triggerWelcomePulse(normalizedArcPosition: 0.5, amplitudeScale: 0.85)
+        if staged.count == 1 {
+            lastDropNotice = newest.isImporting
+                ? "正在导入至中转架 · \(newest.filename)…"
+                : "已暂存至中转架 · \(newest.filename)"
+        } else {
+            lastDropNotice = "已暂存 \(staged.count) 项至中转架"
+        }
+        dropNonce &+= 1
+        NotificationCenter.default.post(
+            name: Self.didRevealScreenshotsNotification,
+            object: self,
+            userInfo: ["stagedItemID": newest.id.uuidString]
+        )
+        if isVisible {
+            updateRootView(forcedColorScheme: resolvedColorScheme(), paddedSnapshotBackdrop: false)
+        }
+    }
 
+    private func availableAIAgentTargets() -> [EdgeAppDropTargetDescriptor] {
+        let items = pinnedStore.items(for: effectiveSide)
+        var targets: [EdgeAppDropTargetDescriptor] = []
+        for item in items where item.kind == .application && pinnedStore.isTargetAvailable(item) {
+            if let descriptor = EdgeAppDropTargetDescriptor(pinnedItem: item) {
+                targets.append(descriptor)
+            }
+        }
+        return targets
+    }
+
+    private func hasAvailableAIAgentTarget() -> Bool {
+        !availableAIAgentTargets().isEmpty
+    }
+
+    private func bestAvailableAIAgentTarget() -> EdgeAppDropTargetDescriptor? {
+        let targets = availableAIAgentTargets()
+        guard !targets.isEmpty else { return nil }
+        let monitor = EdgeRunningAppsMonitor.shared
+        // Prefer running AI chat/agent apps first, then any AI chat/agent app, then any running app.
+        if let runningAI = targets.first(where: { target in
+            let cat = EdgeAppDropStrategyResolver.classifyApp(
+                appName: target.appName,
+                bundleIdentifier: target.bundleIdentifier,
+                appPath: target.appPath
+            )
+            return cat == .chatOrAIAgent && monitor.isRunning(appPath: target.appPath, bundleIdentifier: target.bundleIdentifier)
+        }) {
+            return runningAI
+        }
+        if let anyAI = targets.first(where: { target in
+            EdgeAppDropStrategyResolver.classifyApp(
+                appName: target.appName,
+                bundleIdentifier: target.bundleIdentifier,
+                appPath: target.appPath
+            ) == .chatOrAIAgent
+        }) {
+            return anyAI
+        }
+        if let runningAny = targets.first(where: { monitor.isRunning(appPath: $0.appPath, bundleIdentifier: $0.bundleIdentifier) }) {
+            return runningAny
+        }
+        return targets.first
+    }
+
+    private func deliverPasteboard(_ pasteboard: NSPasteboard, to target: EdgeAppDropTargetDescriptor) -> Bool {
         let accepted = EdgeAppDropPayloadExtractor.extractFromDraggingPasteboard(pasteboard) { [weak self] payload in
             guard let self else { return }
             if payload.isEmpty {
@@ -455,6 +755,142 @@ public final class EdgeDrawerController: NSObject {
             updateRootView(forcedColorScheme: resolvedColorScheme(), paddedSnapshotBackdrop: false)
         }
         return accepted
+    }
+
+    private func isInternalOrOutboundDragActive() -> Bool {
+        EdgeScreenshotInternalDragState.shared.clearIfStale()
+        EdgeOutboundDragState.shared.clearIfStale()
+        return EdgeScreenshotInternalDragState.shared.isDragging || EdgeOutboundDragState.shared.isDragging
+    }
+
+    private func handleDragEntered(at point: CGPoint, pasteboard: NSPasteboard) {
+        guard !isInternalOrOutboundDragActive() else {
+            handleDragEndedOrExited()
+            return
+        }
+        setDropTargeted(true)
+        let descriptor = EdgeDropPayloadDescriptor.fromPasteboard(
+            pasteboard,
+            hasAIAgentTargets: hasAvailableAIAgentTarget()
+        )
+        dropDestinationCoordinator.beginDrag(payload: descriptor)
+        updateDragCoordinators(at: point, pasteboard: pasteboard)
+    }
+
+    private func handleDragUpdated(at point: CGPoint, pasteboard: NSPasteboard) {
+        guard !isInternalOrOutboundDragActive() else {
+            handleDragEndedOrExited()
+            return
+        }
+        setDropTargeted(true)
+        if !dropDestinationCoordinator.isDraggingOverDock {
+            let descriptor = EdgeDropPayloadDescriptor.fromPasteboard(
+                pasteboard,
+                hasAIAgentTargets: hasAvailableAIAgentTarget()
+            )
+            dropDestinationCoordinator.beginDrag(payload: descriptor)
+        }
+        updateDragCoordinators(at: point, pasteboard: pasteboard)
+    }
+
+    private func updateDragCoordinators(at point: CGPoint, pasteboard: NSPasteboard) {
+        _ = dropDestinationCoordinator.updateDragLocation(point)
+        let allowAppDrop = !dropDestinationCoordinator.isHoveringChooserStrip
+            && dropDestinationCoordinator.selectedDestination == nil
+            && Self.shouldAllowTargetedAppDrop(for: pasteboard)
+        if allowAppDrop {
+            _ = appDropCoordinator.updateDragLocation(point)
+        } else {
+            appDropCoordinator.endDragSession()
+        }
+    }
+
+    private func handleDragEndedOrExited() {
+        dropDestinationCoordinator.endDragSession()
+        appDropCoordinator.endDragSession()
+        setDropTargeted(false)
+    }
+
+    @discardableResult
+    public func handlePerformPasteboardDrop(at point: CGPoint, pasteboard: NSPasteboard) -> Bool {
+        guard !isInternalOrOutboundDragActive() else {
+            handleDragEndedOrExited()
+            return false
+        }
+        _ = dropDestinationCoordinator.updateDragLocation(point)
+        let explicitSelection = dropDestinationCoordinator.selectedDestination
+        let hoveringChooser = dropDestinationCoordinator.isHoveringChooserStrip
+        let effective = dropDestinationCoordinator.effectiveDestination
+
+        // Direct drop onto a specific pinned AI app row when not targeting an override slot.
+        if explicitSelection == nil
+            && !hoveringChooser
+            && Self.shouldAllowTargetedAppDrop(for: pasteboard)
+            && performTargetedAppDrop(at: point, pasteboard: pasteboard) {
+            dropDestinationCoordinator.endDragSession()
+            return true
+        }
+
+        dropDestinationCoordinator.endDragSession()
+        appDropCoordinator.endDragSession()
+        removeDragReleaseMonitors()
+        isDropTargeted = false
+
+        // Explicit `[🤖 直传 AI]` override slot -> deliver to hovered or best available AI app target.
+        if effective == .aiApp {
+            if let target = appDropCoordinator.target(at: point) ?? bestAvailableAIAgentTarget() {
+                dropDestinationCoordinator.recordCompletedDrop(destination: .aiApp)
+                return deliverPasteboard(pasteboard, to: target)
+            }
+            // No available AI target -> safely fall back to Staging Shelf instead of dropping on the floor.
+        }
+
+        // Explicit `[📌 固定工作台]` or `[📁 存入文件]` override slots.
+        if effective == .workbench || effective == .files {
+            if let receivers = pasteboard.readObjects(
+                forClasses: [NSFilePromiseReceiver.self],
+                options: nil
+            ) as? [NSFilePromiseReceiver],
+               !receivers.isEmpty {
+                return EdgeAppDropPayloadExtractor.extractFromDraggingPasteboard(pasteboard) { [weak self] payload in
+                    guard let self else { return }
+                    let combinedURLs = payload.fileURLs + payload.webURLs
+                    if !combinedURLs.isEmpty || !payload.strings.isEmpty {
+                        _ = self.handleExternalDrop(
+                            urls: combinedURLs,
+                            strings: payload.strings,
+                            destination: effective
+                        )
+                    }
+                }
+            }
+            let payload = EdgeAppKitDropSupport.extract(from: pasteboard)
+            if !payload.urls.isEmpty || !payload.strings.isEmpty {
+                return handleExternalDrop(urls: payload.urls, strings: payload.strings, destination: effective)
+            }
+            // Fall through to staging for raw images / raw HTML without URLs.
+        }
+
+        // Default safe drop (80%+ main canvas): universal 3-tier Staging Shelf（「中转架」）.
+        // Invoked synchronously inside `performDragOperation(_:)` so `NSFilePromiseReceiver` succeeds reliably.
+        let staged = stagingStore.stagePasteboard(pasteboard)
+        if !staged.isEmpty {
+            completeStagingDrop(staged: staged)
+            return true
+        }
+        return false
+    }
+
+    private func performTargetedAppDrop(at dockTopLeftPoint: CGPoint, pasteboard: NSPasteboard) -> Bool {
+        guard resolvedRole(for: effectiveSide) == .workspaceDock else { return false }
+        guard Self.shouldAllowTargetedAppDrop(for: pasteboard) else { return false }
+        guard let target = appDropCoordinator.target(at: dockTopLeftPoint) else {
+            return false
+        }
+        appDropCoordinator.endDragSession()
+        removeDragReleaseMonitors()
+        isDropTargeted = false
+        return deliverPasteboard(pasteboard, to: target)
     }
 
     private func handleEmptyAreaRawImageDropHint() -> Bool {
@@ -683,10 +1119,57 @@ public final class EdgeDrawerController: NSObject {
         }
     }
 
+    /// Captures the primary vertical `NSScrollView` offset inside the workspace dock and persists it
+    /// for the active tab before hiding or releasing the offscreen hosting view.
+    public func captureCurrentScrollOffset() {
+        guard let preferences,
+              let hostingView,
+              resolvedRole(for: effectiveSide) == .workspaceDock,
+              activeWorkbenchItemID == nil else {
+            return
+        }
+        guard let primaryScrollView = Self.findPrimaryVerticalScrollView(in: hostingView) else {
+            return
+        }
+        let contentView = primaryScrollView.contentView
+        let rawY: CGFloat
+        if contentView.isFlipped {
+            rawY = contentView.bounds.origin.y
+        } else if let documentView = primaryScrollView.documentView {
+            rawY = max(0, documentView.bounds.height - contentView.bounds.height - contentView.bounds.origin.y)
+        } else {
+            rawY = contentView.bounds.origin.y
+        }
+        preferences.setDockScrollOffset(Double(max(0, rawY)), forTab: preferences.lastSelectedDockTabRaw)
+    }
+
+    private static func findPrimaryVerticalScrollView(in root: NSView) -> NSScrollView? {
+        var best: NSScrollView?
+        var bestHeight: CGFloat = 0
+
+        func traverse(_ view: NSView) {
+            if let scrollView = view as? NSScrollView,
+               let doc = scrollView.documentView {
+                let clipHeight = scrollView.contentView.bounds.height
+                if doc.bounds.height > clipHeight + 2 && clipHeight > bestHeight {
+                    best = scrollView
+                    bestHeight = clipHeight
+                }
+            }
+            for subview in view.subviews {
+                traverse(subview)
+            }
+        }
+
+        traverse(root)
+        return best
+    }
+
     /// Releases offscreen SwiftUI `NSHostingView` and CoreAnimation layer backing stores while hidden.
     /// `show()` automatically recreates `hostingView` via `updateRootView(...)` on the next reveal.
-    private func releaseHiddenHostingViewIfEligible() {
+    func releaseHiddenHostingViewIfEligible() {
         guard !isVisible, !isVisualCheckMode, activeWorkbenchItemID == nil else { return }
+        captureCurrentScrollOffset()
         cachedWebViewSnapshots.removeAll(keepingCapacity: false)
         if let host = hostingView {
             host.unregisterDraggedTypes()
@@ -725,8 +1208,7 @@ public final class EdgeDrawerController: NSObject {
     private func handleDragBegan() {
         guard fixedSide == nil else { return }
         isDragging = true
-        hoverHideTask?.cancel()
-        hoverHideTask = nil
+        resetRetractEngineAndStopTimers()
         dragOriginFrame = panel?.frame
     }
 
@@ -828,6 +1310,7 @@ public final class EdgeDrawerController: NSObject {
         surfaceStyleCancellable?.cancel()
         venomPrefsCancellable?.cancel()
         venomTuningCancellable?.cancel()
+        dragLifecycleCancellable?.cancel()
 
         appearanceCancellable = preferences.$appearanceMode
             .dropFirst()
@@ -840,9 +1323,10 @@ public final class EdgeDrawerController: NSObject {
             }
 
         skinCancellable = preferences.$activeSkinID
+            .combineLatest(preferences.$triEdgeSkinLinkingEnabled)
             .dropFirst()
-            .removeDuplicates()
-            .sink { [weak self] _ in
+            .removeDuplicates { $0 == $1 }
+            .sink { [weak self] _, _ in
                 Task { @MainActor in
                     guard let self, !self.isVisualCheckMode else { return }
                     self.applyLiveAppearance()
@@ -923,6 +1407,23 @@ public final class EdgeDrawerController: NSObject {
                     }
                 }
         }
+
+        dragLifecycleCancellable = EdgeScreenshotInternalDragState.shared.$isDragging
+            .combineLatest(EdgeOutboundDragState.shared.$isDragging)
+            .dropFirst()
+            .removeDuplicates { $0 == $1 }
+            .sink { [weak self] internalDragging, outboundDragging in
+                guard !internalDragging, !outboundDragging else { return }
+                Task { @MainActor [weak self] in
+                    guard let self,
+                          self.isVisible,
+                          !self.isMouseInside,
+                          !self.isCurrentSidePinned() else {
+                        return
+                    }
+                    self.stepRetractEngine(event: .surfaceExited(NSEvent.mouseLocation))
+                }
+            }
     }
 
     public func resolvedActiveSkin() -> EdgeSkinDefinition? {
@@ -942,8 +1443,13 @@ public final class EdgeDrawerController: NSObject {
         if preferences.appearanceMode == .system {
             return nil
         }
-        return skinStore.skin(for: preferences.activeSkinID)
-            ?? EdgeSkinPresets.preset(id: preferences.activeSkinID)
+        let sideSkinID = skinStore.resolvedSkinID(
+            for: effectiveSide,
+            baseSkinID: preferences.activeSkinID,
+            triEdgeLinkingEnabled: preferences.triEdgeSkinLinkingEnabled
+        )
+        return skinStore.skin(for: sideSkinID)
+            ?? EdgeSkinPresets.preset(id: sideSkinID)
             ?? EdgeSkinPresets.preset(forLegacyAppearance: preferences.appearanceMode)
     }
 
@@ -1127,34 +1633,33 @@ public final class EdgeDrawerController: NSObject {
         container.onMouseExited = { [weak self] in
             self?.handleMouseExited()
         }
-        container.acceptsDropProvider = { [weak self] in
+
+        let dropCoordinator = DropCoordinatorView(frame: container.bounds)
+        dropCoordinator.autoresizingMask = [.width, .height]
+        dropCoordinator.acceptsDropProvider = { [weak self] in
             guard let self else { return false }
             return self.resolvedRole(for: self.effectiveSide) == .workspaceDock
+                && !self.isInternalOrOutboundDragActive()
         }
-        container.onDragHighlightChanged = { [weak self] targeted in
-            self?.setDropTargeted(targeted)
+        dropCoordinator.onDragEntered = { [weak self] point, pasteboard in
+            self?.handleDragEntered(at: point, pasteboard: pasteboard)
         }
-        container.onDragLocationChanged = { [weak self] point in
-            guard let self else { return }
-            if let point {
-                _ = self.appDropCoordinator.updateDragLocation(point)
-            } else {
-                self.appDropCoordinator.endDragSession()
-            }
+        dropCoordinator.onDragUpdated = { [weak self] point, pasteboard in
+            self?.handleDragUpdated(at: point, pasteboard: pasteboard)
         }
-        container.onPerformTargetedAppDrop = { [weak self] point, pasteboard in
-            self?.performTargetedAppDrop(at: point, pasteboard: pasteboard) ?? false
+        dropCoordinator.onDragEndedOrExited = { [weak self] in
+            self?.handleDragEndedOrExited()
         }
-        container.onEmptyAreaRawImageDrop = { [weak self] in
-            self?.handleEmptyAreaRawImageDropHint() ?? false
+        dropCoordinator.onPerformPasteboardDrop = { [weak self] point, pasteboard in
+            self?.handlePerformPasteboardDrop(at: point, pasteboard: pasteboard) ?? false
         }
-        container.onPerformDrop = { [weak self] urls, strings in
-            self?.handleExternalDrop(urls: urls, strings: strings) ?? false
-        }
+        container.dropCoordinator = dropCoordinator
+        container.addSubview(dropCoordinator)
         created.contentView = container
 
         self.panel = created
         self.trackingContainer = container
+        self.dropCoordinatorView = dropCoordinator
         return created
     }
 
@@ -1176,8 +1681,10 @@ public final class EdgeDrawerController: NSObject {
                 pinnedStore: pinnedStore,
                 activeWebState: activeWebState,
                 screenshotStore: screenshotStore,
+                stagingStore: stagingStore,
                 skinStore: skinStore,
                 extensionManager: extensionManager,
+                accountQuotaStore: accountQuotaStore,
                 appDropCoordinator: appDropCoordinator,
                 activeItemID: activeWorkbenchItemID,
                 currentBodyWidth: currentBodyWidth,
@@ -1220,8 +1727,7 @@ public final class EdgeDrawerController: NSObject {
                 onDropTargetChanged: { [weak self] targeted in
                     guard let self else { return }
                     if targeted {
-                        self.hoverHideTask?.cancel()
-                        self.hoverHideTask = nil
+                        self.resetRetractEngineAndStopTimers()
                     } else {
                         self.clearDragDropHighlight()
                     }
@@ -1267,7 +1773,9 @@ public final class EdgeDrawerController: NSObject {
                     onDragCancelled: { [weak self] in self?.handleDragCancelled() }
                 ),
                 showsShellShadow: paddedSnapshotBackdrop,
-                side: side
+                side: side,
+                forcedLayoutMode: isVisualCheckMode ? visualCheckWidgetLayoutOverride : nil,
+                forcedDeckTab: isVisualCheckMode ? visualCheckWidgetTabOverride : nil
             )
             innerContent = AnyView(drawerView)
         }
@@ -1287,6 +1795,7 @@ public final class EdgeDrawerController: NSObject {
             .environment(\.edgeAppearanceMode, activeMode)
             .environment(\.edgeActiveSkin, activeSkin)
             .environment(\.edgeSurfaceStyle, activeSurfaceStyle)
+            .environment(\.edgeDropDestinationCoordinator, dropDestinationCoordinator)
         let root: AnyView
         if paddedSnapshotBackdrop {
             root = EdgeDrawerSnapshotRenderer.wrapWithVisualCheckBackdrop(
@@ -1305,36 +1814,21 @@ public final class EdgeDrawerController: NSObject {
 
         if let hostingView {
             hostingView.rootView = root
+            hostingView.dropCoordinator = dropCoordinatorView
             hostingView.registerForDraggedTypes(EdgeAppKitDropSupport.supportedTypes)
+            if let dropCoordinatorView, dropCoordinatorView.superview === container {
+                container.addSubview(dropCoordinatorView, positioned: .above, relativeTo: hostingView)
+            }
         } else {
             let host = EdgeDropForwardingHostingView(rootView: root)
             host.frame = container.bounds
             host.autoresizingMask = [.width, .height]
-            host.acceptsDropProvider = { [weak self] in
-                guard let self else { return false }
-                return self.resolvedRole(for: self.effectiveSide) == .workspaceDock
+            host.dropCoordinator = dropCoordinatorView
+            if let dropCoordinatorView, dropCoordinatorView.superview === container {
+                container.addSubview(host, positioned: .below, relativeTo: dropCoordinatorView)
+            } else {
+                container.addSubview(host)
             }
-            host.onDragHighlightChanged = { [weak self] targeted in
-                self?.setDropTargeted(targeted)
-            }
-            host.onDragLocationChanged = { [weak self] point in
-                guard let self else { return }
-                if let point {
-                    _ = self.appDropCoordinator.updateDragLocation(point)
-                } else {
-                    self.appDropCoordinator.endDragSession()
-                }
-            }
-            host.onPerformTargetedAppDrop = { [weak self] point, pasteboard in
-                self?.performTargetedAppDrop(at: point, pasteboard: pasteboard) ?? false
-            }
-            host.onEmptyAreaRawImageDrop = { [weak self] in
-                self?.handleEmptyAreaRawImageDropHint() ?? false
-            }
-            host.onPerformDrop = { [weak self] urls, strings in
-                self?.handleExternalDrop(urls: urls, strings: strings) ?? false
-            }
-            container.addSubview(host)
             self.hostingView = host
         }
         Self.hideLegacyScrollbars(in: container)
@@ -1367,15 +1861,35 @@ public final class EdgeDrawerController: NSObject {
         }
     }
 
-    // MARK: - Hover-Exit Grace Period & Dismiss Monitors
+    // MARK: - SMKH Zero-TCC Anti-Retraction Engine & Dismiss Monitors
+
+    private func stopRetractTimers() {
+        retractSampleTimer?.cancel()
+        retractSampleTimer = nil
+        activeSamplingMode = .off
+        pasteboardSettleTask?.cancel()
+        pasteboardSettleTask = nil
+    }
+
+    private func resetRetractEngineAndStopTimers() {
+        stopRetractTimers()
+        childWindowFirstSeenAt.removeAll()
+        retractEngine.resetForPresentation()
+    }
 
     private func handleMouseEntered() {
         if isDropTargeted && NSEvent.pressedMouseButtons == 0 {
             clearDragDropHighlight()
         }
         isMouseInside = true
-        hoverHideTask?.cancel()
-        hoverHideTask = nil
+        if resolvedRole(for: effectiveSide) == .workspaceDock {
+            NotificationCenter.default.post(
+                name: Self.didEnterPanelNotification,
+                object: self,
+                userInfo: ["side": effectiveSide.rawValue]
+            )
+        }
+        stepRetractEngine(event: .surfaceEntered(NSEvent.mouseLocation))
     }
 
     private func handleMouseExited() {
@@ -1383,33 +1897,218 @@ public final class EdgeDrawerController: NSObject {
             clearDragDropHighlight()
         }
         isMouseInside = false
-        guard isVisible, !isVisualCheckMode, !isDragging, !isDropTargeted else { return }
-        guard !isCurrentSidePinned() else { return }
+        guard !isInternalOrOutboundDragActive() else { return }
+        stepRetractEngine(event: .surfaceExited(NSEvent.mouseLocation))
+    }
 
-        hoverHideTask?.cancel()
-        hoverHideTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 320_000_000)
-            guard !Task.isCancelled, let self else { return }
-            guard self.isVisible,
-                  !self.isMouseInside,
-                  !self.isDragging,
-                  !self.isDropTargeted,
-                  !self.isCurrentSidePinned() else { return }
-            if let panel = self.panel, panel.frame.contains(NSEvent.mouseLocation) {
-                return
-            }
-            self.hide()
+    private func buildRetractTopology(now: TimeInterval) -> EdgeContinuityRetractEngine.Topology {
+        guard let panel else {
+            return EdgeContinuityRetractEngine.Topology(dockSide: effectiveSide, panelFrame: .zero)
         }
+
+        let trackedSnapshots = EdgeAuxiliarySurfaceRegistry.shared.activeSurfaces(for: panel)
+        var seenWindowIDs: Set<ObjectIdentifier> = []
+        var activeChildIDs: Set<ObjectIdentifier> = []
+        var auxiliaryFrames: [CGRect] = []
+        var hasNewborn = false
+        var supportsCopyRoundTrip = panel.isKeyWindow && (panel.firstResponder is NSTextView)
+        var isInsideTrackedAux = false
+
+        for snapshot in trackedSnapshots {
+            let winID = ObjectIdentifier(snapshot.window)
+            guard seenWindowIDs.insert(winID).inserted else { continue }
+            activeChildIDs.insert(winID)
+
+            let firstSeen = childWindowFirstSeenAt[winID] ?? snapshot.createdAt
+            childWindowFirstSeenAt[winID] = firstSeen
+            let frame = snapshot.frame
+            if (now - firstSeen) < 0.15 || frame.width < 10 || frame.height < 10 {
+                hasNewborn = true
+            }
+            if frame.width >= 10 && frame.height >= 10 {
+                auxiliaryFrames.append(frame)
+            }
+            if snapshot.supportsCopyRoundTrip || (snapshot.window.firstResponder is NSTextView) {
+                supportsCopyRoundTrip = true
+            }
+            if snapshot.isPointerInside {
+                isInsideTrackedAux = true
+            }
+        }
+
+        for child in panel.childWindows ?? [] {
+            guard child !== panel,
+                  child.isVisible,
+                  child.alphaValue > 0.01,
+                  !child.ignoresMouseEvents,
+                  child.parent === panel || child.sheetParent === panel else {
+                continue
+            }
+            let winID = ObjectIdentifier(child)
+            guard seenWindowIDs.insert(winID).inserted else { continue }
+            activeChildIDs.insert(winID)
+
+            let firstSeen: TimeInterval
+            if let existing = childWindowFirstSeenAt[winID] {
+                firstSeen = existing
+            } else {
+                firstSeen = now
+                childWindowFirstSeenAt[winID] = now
+            }
+            let frame = child.frame
+            if (now - firstSeen) < 0.15 || frame.width < 10 || frame.height < 10 {
+                hasNewborn = true
+            }
+            if frame.width >= 10 && frame.height >= 10 {
+                auxiliaryFrames.append(frame)
+            }
+            if child.firstResponder is NSTextView {
+                supportsCopyRoundTrip = true
+            }
+        }
+
+        childWindowFirstSeenAt = childWindowFirstSeenAt.filter { activeChildIDs.contains($0.key) }
+
+        let side = effectiveSide
+        let hasAdjacentScreen = hasAdjacentScreenAtDockEdge(panel: panel, side: side)
+        let hasModalSheet = panel.attachedSheet != nil || NSApp.modalWindow != nil
+
+        return EdgeContinuityRetractEngine.Topology(
+            dockSide: side,
+            panelFrame: panel.frame,
+            auxiliaryFrames: auxiliaryFrames,
+            isInsideTrackedView: isMouseInside || isInsideTrackedAux,
+            hasAdjacentScreenAtDockEdge: hasAdjacentScreen,
+            hasNewbornAuxiliarySurface: hasNewborn,
+            hasModalSheet: hasModalSheet,
+            supportsCopyRoundTrip: supportsCopyRoundTrip
+        )
+    }
+
+    private func hasAdjacentScreenAtDockEdge(panel: NSPanel, side: EdgeDockSide) -> Bool {
+        guard let hostScreen = panel.screen else { return false }
+        let hostFrame = hostScreen.frame
+        let probe: CGPoint
+        switch side {
+        case .left:
+            probe = CGPoint(x: hostFrame.minX - 1, y: panel.frame.midY)
+        case .right:
+            probe = CGPoint(x: hostFrame.maxX + 1, y: panel.frame.midY)
+        case .top:
+            probe = CGPoint(x: panel.frame.midX, y: hostFrame.maxY + 1)
+        }
+        return NSScreen.screens.contains { screen in
+            screen != hostScreen && screen.frame.contains(probe)
+        }
+    }
+
+    private func stepRetractEngine(event: EdgeContinuityRetractEngine.Event) {
+        guard isVisible,
+              !isVisualCheckMode,
+              !isDragging,
+              !isInternalOrOutboundDragActive(),
+              !isDropTargeted,
+              !isCurrentSidePinned(),
+              panel != nil else {
+            stopRetractTimers()
+            return
+        }
+
+        let now = ProcessInfo.processInfo.systemUptime
+        let topology = buildRetractTopology(now: now)
+        let input = EdgeContinuityRetractEngine.Input(
+            timestamp: now,
+            event: event,
+            topology: topology,
+            pasteboardChangeCount: NSPasteboard.general.changeCount
+        )
+        let decision = retractEngine.step(input)
+
+        if case .retractNow = decision.action {
+            stopRetractTimers()
+            self.hide()
+            return
+        }
+
+        updateRetractSamplingTimer(mode: decision.sampling)
+
+        if let settleMs = decision.schedulePasteboardCheckAfterMs {
+            pasteboardSettleTask?.cancel()
+            pasteboardSettleTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(settleMs) * 1_000_000)
+                guard !Task.isCancelled, let self else { return }
+                self.stepRetractEngine(event: .pasteboardSettleCheck)
+            }
+        }
+    }
+
+    private func updateRetractSamplingTimer(mode: EdgeContinuityRetractEngine.SamplingMode) {
+        if mode == .off {
+            retractSampleTimer?.cancel()
+            retractSampleTimer = nil
+            activeSamplingMode = .off
+            return
+        }
+        if activeSamplingMode == mode, retractSampleTimer != nil {
+            return
+        }
+
+        retractSampleTimer?.cancel()
+        activeSamplingMode = mode
+
+        let interval: DispatchTimeInterval
+        let leeway: DispatchTimeInterval
+        switch mode {
+        case .kinematic30Hz:
+            interval = .milliseconds(33)
+            leeway = .milliseconds(8)
+        case .roundTrip4Hz:
+            interval = .milliseconds(250)
+            leeway = .milliseconds(50)
+        case .off:
+            return
+        }
+
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + interval, repeating: interval, leeway: leeway)
+        timer.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.isVisible else { return }
+                self.stepRetractEngine(event: .pointerSample(NSEvent.mouseLocation))
+            }
+        }
+        retractSampleTimer = timer
+        timer.resume()
     }
 
     private func installDismissMonitors() {
         removeDismissMonitors()
+
+        if let panel {
+            auxiliaryRegistryToken = EdgeAuxiliarySurfaceRegistry.shared.registerListener(for: panel) { [weak self] event in
+                guard let self, self.isVisible else { return }
+                switch event {
+                case .entered(let point):
+                    self.stepRetractEngine(event: .surfaceEntered(point))
+                case .exited(let point):
+                    self.stepRetractEngine(event: .surfaceExited(point))
+                case .changed:
+                    if !self.isMouseInside {
+                        self.stepRetractEngine(event: .pointerSample(NSEvent.mouseLocation))
+                    }
+                }
+            }
+        }
 
         keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53 { // Escape
                 Task { @MainActor in
                     guard let self, self.isVisible else { return }
                     if self.panel?.isKeyWindow == true || self.fixedSide == nil {
+                        if self.resolvedRole(for: self.effectiveSide) == .widgetDeck,
+                           self.focusCoordinator.handleEscapeKey() {
+                            return
+                        }
                         self.hide()
                     }
                 }
@@ -1445,17 +2144,49 @@ public final class EdgeDrawerController: NSObject {
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown]
         ) { [weak self] _ in
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.stepRetractEngine(event: .externalMouseDown(NSEvent.mouseLocation))
+            }
+        }
+
+        menuBeginObserver = NotificationCenter.default.addObserver(
+            forName: NSMenu.didBeginTrackingNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isVisible, !self.isCurrentSidePinned() else { return }
+                self.stepRetractEngine(event: .menuTrackingChanged(active: true, cursor: NSEvent.mouseLocation))
+            }
+        }
+
+        menuEndObserver = NotificationCenter.default.addObserver(
+            forName: NSMenu.didEndTrackingNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isVisible else { return }
+                let cursor = NSEvent.mouseLocation
+                self.isMouseInside = self.panel?.frame.contains(cursor) ?? false
+                self.stepRetractEngine(event: .menuTrackingChanged(active: false, cursor: cursor))
+            }
+        }
+
+        workspaceActivateObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let bundleID = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
+            Task { @MainActor [weak self] in
                 guard let self,
                       self.isVisible,
-                      !self.isVisualCheckMode,
-                      !self.isDragging,
-                      !self.isDropTargeted,
-                      !self.isCurrentSidePinned(),
-                      let panel = self.panel else { return }
-                if !panel.frame.contains(NSEvent.mouseLocation) {
-                    self.hide()
+                      bundleID != Bundle.main.bundleIdentifier else {
+                    return
                 }
+                self.stepRetractEngine(event: .externalAppActivated(bundleID: bundleID))
             }
         }
     }
@@ -1490,6 +2221,11 @@ public final class EdgeDrawerController: NSObject {
 
     private func removeDismissMonitors() {
         removeDragReleaseMonitors()
+        stopRetractTimers()
+        if let auxiliaryRegistryToken {
+            EdgeAuxiliarySurfaceRegistry.shared.unregisterListener(token: auxiliaryRegistryToken)
+            self.auxiliaryRegistryToken = nil
+        }
         if let keyDownMonitor {
             NSEvent.removeMonitor(keyDownMonitor)
             self.keyDownMonitor = nil
@@ -1497,6 +2233,18 @@ public final class EdgeDrawerController: NSObject {
         if let globalClickMonitor {
             NSEvent.removeMonitor(globalClickMonitor)
             self.globalClickMonitor = nil
+        }
+        if let menuBeginObserver {
+            NotificationCenter.default.removeObserver(menuBeginObserver)
+            self.menuBeginObserver = nil
+        }
+        if let menuEndObserver {
+            NotificationCenter.default.removeObserver(menuEndObserver)
+            self.menuEndObserver = nil
+        }
+        if let workspaceActivateObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(workspaceActivateObserver)
+            self.workspaceActivateObserver = nil
         }
     }
 
@@ -1571,11 +2319,14 @@ private enum EdgeAppKitDropSupport {
 
     static var supportedTypes: [NSPasteboard.PasteboardType] {
         var types = EdgePasteboardDropExtractor.supportedTypes
-        let extras: [NSPasteboard.PasteboardType] = [
+        let promiseTypes = NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+        let extras: [NSPasteboard.PasteboardType] = promiseTypes + [
             .URL,
             .fileURL,
             .string,
             .html,
+            .png,
+            .tiff,
             legacyFilenamesType,
             NSPasteboard.PasteboardType("public.file-url"),
             NSPasteboard.PasteboardType("public.url"),
@@ -1583,6 +2334,11 @@ private enum EdgeAppKitDropSupport {
             NSPasteboard.PasteboardType("public.utf8-plain-text"),
             NSPasteboard.PasteboardType("public.plain-text"),
             NSPasteboard.PasteboardType("public.html"),
+            EdgePasteboardDropExtractor.publicJPEGType,
+            EdgePasteboardDropExtractor.publicHEICType,
+            EdgePasteboardDropExtractor.webpType,
+            EdgePasteboardDropExtractor.gifType,
+            EdgePasteboardDropExtractor.publicImageType,
             EdgePasteboardDropExtractor.webURLsWithTitlesType,
         ]
         for type in extras where !types.contains(type) {
@@ -1593,6 +2349,7 @@ private enum EdgeAppKitDropSupport {
 
     static func canAccept(_ pasteboard: NSPasteboard) -> Bool {
         EdgePasteboardDropExtractor.canAccept(pasteboard)
+            || EdgeAppDropPayloadExtractor.hasRawImageOrFilePromise(in: pasteboard)
             || pasteboard.availableType(from: supportedTypes) != nil
     }
 
@@ -1621,14 +2378,107 @@ private enum EdgeAppKitDropSupport {
     }
 }
 
+/// Single window-level AppKit `NSDraggingDestination` coordinator for the Left Dock.
+/// - Outside active drag sessions, `hitTest(_:)` returns `nil` so clicks, scrolls, text fields,
+///   context menus, and outbound `DragSourceView` drags pass through to SwiftUI completely untouched.
+/// - Handles all 3-tier inbound drags uniformly (`NSFilePromiseReceiver` -> `public.file-url` -> raw image/HTML/text).
+@MainActor
+public final class DropCoordinatorView: NSView {
+    public var acceptsDropProvider: (@MainActor () -> Bool)?
+    public var onDragEntered: (@MainActor (CGPoint, NSPasteboard) -> Void)?
+    public var onDragUpdated: (@MainActor (CGPoint, NSPasteboard) -> Void)?
+    public var onDragEndedOrExited: (@MainActor () -> Void)?
+    public var onPerformPasteboardDrop: (@MainActor (CGPoint, NSPasteboard) -> Bool)?
+
+    public private(set) var isActiveDragSession: Bool = false
+
+    public override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        registerForDraggedTypes(EdgeAppKitDropSupport.supportedTypes)
+    }
+
+    @available(*, unavailable)
+    public required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// Pass-through outside active drag sessions so SwiftUI receives 100% of normal mouse & scroll events.
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        guard isActiveDragSession else { return nil }
+        return super.hitTest(point)
+    }
+
+    private func dockTopLeftPoint(for sender: any NSDraggingInfo) -> CGPoint {
+        let local = convert(sender.draggingLocation, from: nil)
+        return isFlipped ? local : CGPoint(x: local.x, y: bounds.height - local.y)
+    }
+
+    internal func shouldInterceptDrag(pasteboard: NSPasteboard) -> Bool {
+        acceptsDropProvider?() == true && EdgeAppKitDropSupport.canAccept(pasteboard)
+    }
+
+    public override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard shouldInterceptDrag(pasteboard: sender.draggingPasteboard) else {
+            isActiveDragSession = false
+            return []
+        }
+        isActiveDragSession = true
+        onDragEntered?(dockTopLeftPoint(for: sender), sender.draggingPasteboard)
+        return .copy
+    }
+
+    public override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard shouldInterceptDrag(pasteboard: sender.draggingPasteboard) else {
+            if isActiveDragSession {
+                isActiveDragSession = false
+                onDragEndedOrExited?()
+            }
+            return []
+        }
+        isActiveDragSession = true
+        onDragUpdated?(dockTopLeftPoint(for: sender), sender.draggingPasteboard)
+        return .copy
+    }
+
+    public override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        if isActiveDragSession {
+            isActiveDragSession = false
+            onDragEndedOrExited?()
+        }
+    }
+
+    public override func draggingEnded(_ sender: any NSDraggingInfo) {
+        if isActiveDragSession {
+            isActiveDragSession = false
+            onDragEndedOrExited?()
+        }
+    }
+
+    public override func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
+        if isActiveDragSession {
+            isActiveDragSession = false
+            onDragEndedOrExited?()
+        }
+        super.concludeDragOperation(sender)
+    }
+
+    public override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        shouldInterceptDrag(pasteboard: sender.draggingPasteboard)
+    }
+
+    public override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard shouldInterceptDrag(pasteboard: sender.draggingPasteboard) else {
+            isActiveDragSession = false
+            return false
+        }
+        isActiveDragSession = false
+        return onPerformPasteboardDrop?(dockTopLeftPoint(for: sender), sender.draggingPasteboard) ?? false
+    }
+}
+
 @MainActor
 private final class EdgeDropForwardingHostingView<Content: View>: NSHostingView<Content> {
-    var acceptsDropProvider: (@MainActor () -> Bool)?
-    var onDragHighlightChanged: (@MainActor (Bool) -> Void)?
-    var onDragLocationChanged: (@MainActor (CGPoint?) -> Void)?
-    var onPerformTargetedAppDrop: (@MainActor (CGPoint, NSPasteboard) -> Bool)?
-    var onEmptyAreaRawImageDrop: (@MainActor () -> Bool)?
-    var onPerformDrop: (@MainActor ([URL], [String]) -> Bool)?
+    weak var dropCoordinator: DropCoordinatorView?
 
     required init(rootView: Content) {
         super.init(rootView: rootView)
@@ -1640,80 +2490,54 @@ private final class EdgeDropForwardingHostingView<Content: View>: NSHostingView<
         fatalError("init(coder:) has not been implemented")
     }
 
-    private func dockTopLeftPoint(for sender: any NSDraggingInfo) -> CGPoint {
-        let local = convert(sender.draggingLocation, from: nil)
-        return isFlipped ? local : CGPoint(x: local.x, y: bounds.height - local.y)
-    }
-
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        if acceptsDropProvider?() == true,
-           EdgeAppKitDropSupport.canAccept(sender.draggingPasteboard) {
-            onDragHighlightChanged?(true)
-            onDragLocationChanged?(dockTopLeftPoint(for: sender))
-            return .copy
+        if let coordinator = dropCoordinator, coordinator.shouldInterceptDrag(pasteboard: sender.draggingPasteboard) {
+            return coordinator.draggingEntered(sender)
         }
         return super.draggingEntered(sender)
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        if acceptsDropProvider?() == true,
-           EdgeAppKitDropSupport.canAccept(sender.draggingPasteboard) {
-            onDragHighlightChanged?(true)
-            onDragLocationChanged?(dockTopLeftPoint(for: sender))
-            return .copy
+        if let coordinator = dropCoordinator, coordinator.shouldInterceptDrag(pasteboard: sender.draggingPasteboard) {
+            return coordinator.draggingUpdated(sender)
         }
         return super.draggingUpdated(sender)
     }
 
     override func draggingExited(_ sender: (any NSDraggingInfo)?) {
-        if acceptsDropProvider?() == true {
-            onDragLocationChanged?(nil)
-            onDragHighlightChanged?(false)
+        if let coordinator = dropCoordinator, coordinator.isActiveDragSession {
+            coordinator.draggingExited(sender)
+            return
         }
         super.draggingExited(sender)
     }
 
     override func draggingEnded(_ sender: any NSDraggingInfo) {
-        if acceptsDropProvider?() == true {
-            onDragLocationChanged?(nil)
-            onDragHighlightChanged?(false)
+        if let coordinator = dropCoordinator, coordinator.isActiveDragSession {
+            coordinator.draggingEnded(sender)
+            return
         }
         super.draggingEnded(sender)
     }
 
     override func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
-        if acceptsDropProvider?() == true {
-            onDragLocationChanged?(nil)
-            onDragHighlightChanged?(false)
+        if let coordinator = dropCoordinator, coordinator.isActiveDragSession {
+            coordinator.concludeDragOperation(sender)
+            return
         }
         super.concludeDragOperation(sender)
     }
 
     override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        if acceptsDropProvider?() == true,
-           EdgeAppKitDropSupport.canAccept(sender.draggingPasteboard) {
-            return true
+        if let coordinator = dropCoordinator, coordinator.shouldInterceptDrag(pasteboard: sender.draggingPasteboard) {
+            return coordinator.prepareForDragOperation(sender)
         }
         return super.prepareForDragOperation(sender)
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        if acceptsDropProvider?() == true,
-           EdgeAppKitDropSupport.canAccept(sender.draggingPasteboard) {
-            let pt = dockTopLeftPoint(for: sender)
-            if onPerformTargetedAppDrop?(pt, sender.draggingPasteboard) == true {
-                return true
-            }
-            onDragLocationChanged?(nil)
-            onDragHighlightChanged?(false)
-            let payload = EdgeAppKitDropSupport.extract(from: sender.draggingPasteboard)
-            if !payload.urls.isEmpty || !payload.strings.isEmpty {
-                return onPerformDrop?(payload.urls, payload.strings) ?? false
-            }
-            if EdgeAppDropPayloadExtractor.hasRawImageOrFilePromise(in: sender.draggingPasteboard) {
-                return onEmptyAreaRawImageDrop?() ?? false
-            }
-            return false
+        if let coordinator = dropCoordinator, coordinator.shouldInterceptDrag(pasteboard: sender.draggingPasteboard) {
+            return coordinator.performDragOperation(sender)
         }
         return super.performDragOperation(sender)
     }
@@ -1723,12 +2547,7 @@ private final class EdgeDropForwardingHostingView<Content: View>: NSHostingView<
 final class EdgeDrawerTrackingContainerView: NSView {
     var onMouseEntered: (@MainActor () -> Void)?
     var onMouseExited: (@MainActor () -> Void)?
-    var acceptsDropProvider: (@MainActor () -> Bool)?
-    var onDragHighlightChanged: (@MainActor (Bool) -> Void)?
-    var onDragLocationChanged: (@MainActor (CGPoint?) -> Void)?
-    var onPerformTargetedAppDrop: (@MainActor (CGPoint, NSPasteboard) -> Bool)?
-    var onEmptyAreaRawImageDrop: (@MainActor () -> Bool)?
-    var onPerformDrop: (@MainActor ([URL], [String]) -> Bool)?
+    weak var dropCoordinator: DropCoordinatorView?
     private var trackingArea: NSTrackingArea?
 
     override init(frame frameRect: NSRect) {
@@ -1739,11 +2558,6 @@ final class EdgeDrawerTrackingContainerView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
-    }
-
-    private func dockTopLeftPoint(for sender: any NSDraggingInfo) -> CGPoint {
-        let local = convert(sender.draggingLocation, from: nil)
-        return isFlipped ? local : CGPoint(x: local.x, y: bounds.height - local.y)
     }
 
     override func updateTrackingAreas() {
@@ -1770,59 +2584,31 @@ final class EdgeDrawerTrackingContainerView: NSView {
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        guard acceptsDropProvider?() == true,
-              EdgeAppKitDropSupport.canAccept(sender.draggingPasteboard) else {
-            return []
-        }
-        onDragHighlightChanged?(true)
-        onDragLocationChanged?(dockTopLeftPoint(for: sender))
-        return .copy
+        dropCoordinator?.draggingEntered(sender) ?? []
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        guard acceptsDropProvider?() == true,
-              EdgeAppKitDropSupport.canAccept(sender.draggingPasteboard) else {
-            return []
-        }
-        onDragHighlightChanged?(true)
-        onDragLocationChanged?(dockTopLeftPoint(for: sender))
-        return .copy
+        dropCoordinator?.draggingUpdated(sender) ?? []
     }
 
     override func draggingExited(_ sender: (any NSDraggingInfo)?) {
-        onDragLocationChanged?(nil)
-        onDragHighlightChanged?(false)
+        dropCoordinator?.draggingExited(sender)
     }
 
     override func draggingEnded(_ sender: any NSDraggingInfo) {
-        onDragLocationChanged?(nil)
-        onDragHighlightChanged?(false)
+        dropCoordinator?.draggingEnded(sender)
     }
 
     override func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
-        onDragLocationChanged?(nil)
-        onDragHighlightChanged?(false)
+        dropCoordinator?.concludeDragOperation(sender)
         super.concludeDragOperation(sender)
     }
 
     override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        acceptsDropProvider?() == true && EdgeAppKitDropSupport.canAccept(sender.draggingPasteboard)
+        dropCoordinator?.prepareForDragOperation(sender) ?? false
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        let pt = dockTopLeftPoint(for: sender)
-        if onPerformTargetedAppDrop?(pt, sender.draggingPasteboard) == true {
-            return true
-        }
-        onDragLocationChanged?(nil)
-        onDragHighlightChanged?(false)
-        let payload = EdgeAppKitDropSupport.extract(from: sender.draggingPasteboard)
-        if !payload.urls.isEmpty || !payload.strings.isEmpty {
-            return onPerformDrop?(payload.urls, payload.strings) ?? false
-        }
-        if EdgeAppDropPayloadExtractor.hasRawImageOrFilePromise(in: sender.draggingPasteboard) {
-            return onEmptyAreaRawImageDrop?() ?? false
-        }
-        return false
+        dropCoordinator?.performDragOperation(sender) ?? false
     }
 }

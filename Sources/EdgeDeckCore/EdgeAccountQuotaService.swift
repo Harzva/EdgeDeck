@@ -61,7 +61,7 @@ public enum EdgeAccountQuotaState: String, Codable, Equatable, Sendable {
     case failed
 }
 
-public struct EdgeAccountQuotaSnapshot: Equatable, Sendable {
+public struct EdgeAccountQuotaSnapshot: Codable, Equatable, Sendable {
     public let accountID: String
     public let providerKey: String
     public let state: EdgeAccountQuotaState
@@ -120,8 +120,147 @@ public struct EdgeAccountQuotaSnapshot: Equatable, Sendable {
         )
     }
 
+    public func markedAsFreshlyHydrated() -> EdgeAccountQuotaSnapshot {
+        EdgeAccountQuotaSnapshot(
+            accountID: accountID,
+            providerKey: providerKey,
+            state: state,
+            windows: windows,
+            balanceText: balanceText,
+            planLabel: planLabel,
+            statusMessage: statusMessage,
+            updatedAt: updatedAt,
+            updatedAtText: updatedAtText,
+            isCached: false,
+            sourceLabel: sourceLabel,
+            footnoteText: footnoteText
+        )
+    }
+
     public var hasDisplayableData: Bool {
         state == .loaded || state == .balanceOnly
+    }
+}
+
+public enum EdgeAccountQuotaDiskCache {
+    public static var defaultFileURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Caches/EdgeDeck/account-quotas-v1.json", isDirectory: false)
+    }
+
+    public static let maxDiskCacheBytes = 2_097_152
+    public static let maxEntryAgeSeconds: TimeInterval = 7 * 86_400
+
+    private struct PersistedEnvelope: Codable {
+        let schemaVersion: Int
+        let savedAt: Date
+        let snapshots: [String: EdgeAccountQuotaSnapshot]
+    }
+
+    private static let ioQueue = DispatchQueue(
+        label: "com.edgedeck.account-quota-cache.io",
+        qos: .utility
+    )
+
+    public static func load(from url: URL, now: Date = Date()) -> [String: EdgeAccountQuotaSnapshot] {
+        ioQueue.sync {
+            loadLocked(from: url, now: now)
+        }
+    }
+
+    private static func loadLocked(from url: URL, now: Date) -> [String: EdgeAccountQuotaSnapshot] {
+        guard let values = try? url.resourceValues(
+            forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey]
+        ) else {
+            return [:]
+        }
+        guard values.isSymbolicLink != true,
+              values.isRegularFile == true,
+              let size = values.fileSize,
+              size > 0,
+              size <= maxDiskCacheBytes else {
+            return [:]
+        }
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              (attrs[.ownerAccountID] as? NSNumber)?.uint32Value == getuid() else {
+            return [:]
+        }
+        guard let data = try? Data(contentsOf: url) else {
+            return [:]
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let envelope = try? decoder.decode(PersistedEnvelope.self, from: data),
+              envelope.schemaVersion == 1 else {
+            return [:]
+        }
+        var result: [String: EdgeAccountQuotaSnapshot] = [:]
+        for (id, snap) in envelope.snapshots {
+            guard snap.hasDisplayableData else { continue }
+            if let updatedAt = snap.updatedAt {
+                let age = now.timeIntervalSince(updatedAt)
+                if age > maxEntryAgeSeconds || age < -300 {
+                    continue
+                }
+            }
+            result[id] = snap.markedAsFreshlyHydrated()
+        }
+        return result
+    }
+
+    public static func save(
+        _ snapshots: [String: EdgeAccountQuotaSnapshot],
+        to url: URL,
+        now: Date = Date()
+    ) {
+        ioQueue.sync {
+            saveLocked(snapshots, to: url, now: now)
+        }
+    }
+
+    private static func saveLocked(
+        _ snapshots: [String: EdgeAccountQuotaSnapshot],
+        to url: URL,
+        now: Date
+    ) {
+        var filtered: [String: EdgeAccountQuotaSnapshot] = [:]
+        for (id, snap) in snapshots where snap.hasDisplayableData {
+            filtered[id] = snap.markedAsFreshlyHydrated()
+        }
+        let envelope = PersistedEnvelope(
+            schemaVersion: 1,
+            savedAt: now,
+            snapshots: filtered
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(envelope) else {
+            return
+        }
+        let fm = FileManager.default
+        let dirURL = url.deletingLastPathComponent()
+        do {
+            try fm.createDirectory(
+                at: dirURL,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            try data.write(to: url, options: .atomic)
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        } catch {
+            return
+        }
+    }
+
+    public static func saveAsync(
+        _ snapshots: [String: EdgeAccountQuotaSnapshot],
+        to url: URL,
+        now: Date = Date()
+    ) {
+        let immutable = snapshots
+        ioQueue.async {
+            saveLocked(immutable, to: url, now: now)
+        }
     }
 }
 
@@ -170,6 +309,24 @@ public enum EdgeAccountQuotaParser {
         formatter.locale = Locale(identifier: "zh_CN")
         formatter.dateFormat = "HH:mm"
         return formatter.string(from: date)
+    }
+
+    public static func formatRelativeUpdatedAt(_ date: Date?, now: Date = Date()) -> String? {
+        guard let date else { return nil }
+        let diff = Int(now.timeIntervalSince(date))
+        if diff < -5 {
+            return formatUpdatedAt(date)
+        }
+        if diff < 60 {
+            return "刚刚"
+        }
+        if diff < 3600 {
+            return "\(diff / 60)m 前"
+        }
+        if diff < 86_400 {
+            return "\(diff / 3600)h 前"
+        }
+        return formatUpdatedAt(date)
     }
 
     private static func formatLocalMonthDayTime(_ date: Date) -> String {
@@ -397,12 +554,180 @@ public enum EdgeAccountQuotaParser {
         }
     }
 
+    // MARK: Codex Direct HTTP (`https://chatgpt.com/backend-api/wham/usage`)
+
+    public static func parseCodexWhamUsage(
+        data: Data,
+        account: EdgeMultiHomeAccountEntry,
+        now: Date = Date(),
+        sourceLabel: String = "Codex HTTP"
+    ) -> EdgeAccountQuotaSnapshot? {
+        enum LossyBalanceString: Decodable {
+            case value(String)
+
+            var raw: String {
+                switch self {
+                case let .value(str): return str
+                }
+            }
+
+            init(from decoder: Decoder) throws {
+                let container = try decoder.singleValueContainer()
+                if let str = try? container.decode(String.self) {
+                    self = .value(str)
+                } else if let intVal = try? container.decode(Int64.self) {
+                    self = .value(String(intVal))
+                } else if let dblVal = try? container.decode(Double.self), dblVal.isFinite {
+                    self = .value(String(dblVal))
+                } else {
+                    throw DecodingError.typeMismatch(
+                        String.self,
+                        DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Expected balance string or number")
+                    )
+                }
+            }
+        }
+
+        struct WhamWindow: Decodable {
+            let used_percent: Double
+            let limit_window_seconds: Int64?
+            let reset_after_seconds: Double?
+            let reset_at: Double?
+        }
+
+        struct WhamRateLimit: Decodable {
+            let primary_window: WhamWindow?
+            let secondary_window: WhamWindow?
+        }
+
+        struct WhamAdditionalLimit: Decodable {
+            let limit_name: String?
+            let metered_feature: String?
+            let rate_limit: WhamRateLimit?
+        }
+
+        struct WhamCredits: Decodable {
+            let has_credits: Bool?
+            let unlimited: Bool?
+            let balance: LossyBalanceString?
+        }
+
+        struct WhamEnvelope: Decodable {
+            let plan_type: String?
+            let rate_limit: WhamRateLimit?
+            let additional_rate_limits: [WhamAdditionalLimit]?
+            let credits: WhamCredits?
+        }
+
+        guard let envelope = try? JSONDecoder().decode(WhamEnvelope.self, from: data) else {
+            return nil
+        }
+
+        let extraLimits = envelope.additional_rate_limits ?? []
+        guard envelope.rate_limit != nil || !extraLimits.isEmpty || envelope.credits != nil else {
+            return nil
+        }
+
+        var buckets: [(limitID: String, limitName: String?, rateLimit: WhamRateLimit)] = []
+        if let primaryRateLimit = envelope.rate_limit {
+            buckets.append((limitID: "codex", limitName: nil, rateLimit: primaryRateLimit))
+        }
+        for (idx, extra) in extraLimits.enumerated() {
+            if let rl = extra.rate_limit {
+                let id = extra.metered_feature?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let resolvedID = (id?.isEmpty == false) ? id! : "extra-\(idx)"
+                buckets.append((limitID: resolvedID, limitName: extra.limit_name, rateLimit: rl))
+            }
+        }
+
+        let planLabel = normalizedPlanLabel(envelope.plan_type)
+        var windows: [EdgeAccountQuotaWindow] = []
+
+        for bucket in buckets {
+            let bucketTitle: String? = {
+                if let explicit = bucket.limitName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !explicit.isEmpty {
+                    return explicit
+                }
+                if buckets.count > 1 {
+                    return bucket.limitID == "codex" ? "Codex" : bucket.limitID
+                }
+                return nil
+            }()
+
+            for (slot, win) in [("primary", bucket.rateLimit.primary_window), ("secondary", bucket.rateLimit.secondary_window)] {
+                guard let win, win.used_percent.isFinite else { continue }
+                let durationMins = win.limit_window_seconds.map { max(1, $0 / 60) }
+                let durationLabel = codexDurationLabel(minutes: durationMins)
+                let shortLabel = bucketTitle.map { "\($0) · \(durationLabel)" } ?? durationLabel
+                let fullTitle = bucketTitle.map { "\($0) · \(durationLabel)" } ?? "Codex \(durationLabel)"
+                let used = min(max(win.used_percent, 0.0), 100.0)
+                let rem = max(0.0, min(100.0, 100.0 - used))
+                let resetsAt: Date? = {
+                    if let ts = win.reset_at, ts.isFinite, ts > 0 {
+                        return Date(timeIntervalSince1970: ts)
+                    }
+                    if let after = win.reset_after_seconds, after.isFinite, after > 0 {
+                        return now.addingTimeInterval(after)
+                    }
+                    return nil
+                }()
+                windows.append(
+                    EdgeAccountQuotaWindow(
+                        id: "\(bucket.limitID):\(slot)",
+                        shortLabel: shortLabel,
+                        fullTitle: fullTitle,
+                        remainingPercent: rem,
+                        usedPercent: used,
+                        resetsAt: resetsAt,
+                        resetSummaryText: formatResetSummary(resetsAt: resetsAt, now: now)
+                    )
+                )
+            }
+        }
+
+        let fallbackBalance: String? = {
+            guard envelope.credits?.has_credits == true else { return nil }
+            return formatNumericBalance(envelope.credits?.balance?.raw)
+        }()
+
+        if windows.isEmpty, let fallbackBalance {
+            return makeBalanceOnlySnapshot(
+                account: account,
+                balanceText: fallbackBalance,
+                planLabel: planLabel,
+                updatedAt: now,
+                isCached: false,
+                sourceLabel: sourceLabel
+            )
+        }
+
+        guard !windows.isEmpty else {
+            return nil
+        }
+
+        let footnote = fallbackBalance.map { "附加积分余额：\($0)" }
+        return EdgeAccountQuotaSnapshot(
+            accountID: account.id,
+            providerKey: account.providerKey,
+            state: .loaded,
+            windows: windows,
+            balanceText: fallbackBalance,
+            planLabel: planLabel,
+            updatedAt: now,
+            isCached: false,
+            sourceLabel: sourceLabel,
+            footnoteText: footnote
+        )
+    }
+
     // MARK: Google / Antigravity (`agy -p /usage --output-format json`)
 
     public static func parseGoogleAGYUsage(
         data: Data,
         account: EdgeMultiHomeAccountEntry,
-        now: Date = Date()
+        now: Date = Date(),
+        sourceLabel: String = "AGY CLI"
     ) -> EdgeAccountQuotaSnapshot {
         struct Bucket: Decodable {
             let id: String?
@@ -442,7 +767,7 @@ public enum EdgeAccountQuotaParser {
                 state: .failed,
                 statusMessage: "当前 AGY CLI 未返回可识别的额度数据",
                 updatedAt: now,
-                sourceLabel: "AGY CLI"
+                sourceLabel: sourceLabel
             )
         }
 
@@ -528,7 +853,7 @@ public enum EdgeAccountQuotaParser {
                 balanceText: firstAmount,
                 updatedAt: now,
                 isCached: false,
-                sourceLabel: "AGY CLI"
+                sourceLabel: sourceLabel
             )
         }
 
@@ -539,7 +864,7 @@ public enum EdgeAccountQuotaParser {
                 state: .unavailable,
                 statusMessage: "暂缺 Google 额度分组数据",
                 updatedAt: now,
-                sourceLabel: "AGY CLI"
+                sourceLabel: sourceLabel
             )
         }
 
@@ -550,7 +875,7 @@ public enum EdgeAccountQuotaParser {
             windows: windows,
             updatedAt: now,
             isCached: false,
-            sourceLabel: "AGY CLI"
+            sourceLabel: sourceLabel
         )
     }
 
@@ -888,12 +1213,170 @@ public enum EdgeAccountQuotaFetcher {
         return candidates.first { fm.isExecutableFile(atPath: $0) }
     }
 
+    public static let codexWhamUsageURL = URL(string: "https://chatgpt.com/backend-api/wham/usage")!
+
+    private static let codexHTTPPool: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpMaximumConnectionsPerHost = 6
+        config.timeoutIntervalForRequest = 8
+        config.timeoutIntervalForResource = 10
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCache = nil
+        config.httpCookieAcceptPolicy = .never
+        config.httpShouldSetCookies = false
+        return URLSession(configuration: config)
+    }()
+
+    public enum DirectCodexHTTPOutcome: Equatable, Sendable {
+        case snapshot(EdgeAccountQuotaSnapshot)
+        case authRejected(Int)
+        case fallbackToHarvis
+    }
+
+    private static func readCodexAuthCredentials(
+        codexHomePath: String
+    ) -> (accessToken: String, accountID: String?)? {
+        let authURL = URL(fileURLWithPath: codexHomePath, isDirectory: true)
+            .appendingPathComponent("auth.json", isDirectory: false)
+        guard let values = try? authURL.resourceValues(
+            forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey]
+        ) else {
+            return nil
+        }
+        guard values.isSymbolicLink != true,
+              values.isRegularFile == true,
+              let size = values.fileSize,
+              size > 0,
+              size <= 1_048_576 else {
+            return nil
+        }
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: authURL.path),
+              (attrs[.ownerAccountID] as? NSNumber)?.uint32Value == getuid() else {
+            return nil
+        }
+        guard var data = try? Data(contentsOf: authURL) else {
+            return nil
+        }
+        defer { data.resetBytes(in: data.startIndex..<data.endIndex) }
+
+        struct AuthTokens: Decodable {
+            let access_token: String?
+            let account_id: String?
+        }
+        struct AuthFile: Decodable {
+            let tokens: AuthTokens?
+        }
+
+        guard let decoded = try? JSONDecoder().decode(AuthFile.self, from: data),
+              let rawToken = decoded.tokens?.access_token else {
+            return nil
+        }
+        let accessToken = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !accessToken.isEmpty,
+              !accessToken.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            return nil
+        }
+        let accountID: String? = {
+            guard let rawAcct = decoded.tokens?.account_id else { return nil }
+            let clean = rawAcct.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty,
+                  !clean.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+                return nil
+            }
+            return clean
+        }()
+        return (accessToken, accountID)
+    }
+
+    public static func fetchCodexQuotaDirectHTTP(
+        account: EdgeMultiHomeAccountEntry,
+        endpointURL: URL = codexWhamUsageURL,
+        session: URLSession? = nil,
+        timeoutSeconds: TimeInterval = 8
+    ) async -> DirectCodexHTTPOutcome {
+        let codexHome = resolveCodexHomePath(for: account)
+        guard let creds = readCodexAuthCredentials(codexHomePath: codexHome) else {
+            return .fallbackToHarvis
+        }
+
+        var request = URLRequest(
+            url: endpointURL,
+            cachePolicy: .reloadIgnoringLocalCacheData,
+            timeoutInterval: min(max(timeoutSeconds, 2), 10)
+        )
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(creds.accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("codex-cli", forHTTPHeaderField: "User-Agent")
+        if let accountID = creds.accountID {
+            request.setValue(accountID, forHTTPHeaderField: "ChatGPT-Account-Id")
+        }
+
+        let targetSession = session ?? codexHTTPPool
+        do {
+            let (data, response) = try await targetSession.data(for: request)
+            guard let httpResp = response as? HTTPURLResponse else {
+                return .fallbackToHarvis
+            }
+            if httpResp.statusCode == 200 {
+                if let parsed = EdgeAccountQuotaParser.parseCodexWhamUsage(data: data, account: account) {
+                    return .snapshot(parsed)
+                }
+                return .fallbackToHarvis
+            }
+            if httpResp.statusCode == 401 || httpResp.statusCode == 403 {
+                return .authRejected(httpResp.statusCode)
+            }
+            return .fallbackToHarvis
+        } catch {
+            return .fallbackToHarvis
+        }
+    }
+
     public static func fetchCodexQuota(
         account: EdgeMultiHomeAccountEntry,
         harvisPath: String? = nil,
-        timeoutSeconds: TimeInterval = 12
+        timeoutSeconds: TimeInterval = 12,
+        useDirectHTTP: Bool = true,
+        httpSession: URLSession? = nil,
+        whamEndpointURL: URL = codexWhamUsageURL
     ) async -> EdgeAccountQuotaSnapshot {
-        guard let bin = harvisPath ?? resolveHarvisBinaryPath() else {
+        var directAuthRejected = false
+        if useDirectHTTP {
+            let outcome = await fetchCodexQuotaDirectHTTP(
+                account: account,
+                endpointURL: whamEndpointURL,
+                session: httpSession,
+                timeoutSeconds: min(timeoutSeconds, 8)
+            )
+            switch outcome {
+            case let .snapshot(snap):
+                return snap
+            case .authRejected:
+                directAuthRejected = true
+            case .fallbackToHarvis:
+                break
+            }
+        }
+
+        let resolvedBin: String? = {
+            if let harvisPath {
+                return FileManager.default.isExecutableFile(atPath: harvisPath) ? harvisPath : nil
+            }
+            return resolveHarvisBinaryPath()
+        }()
+
+        guard let bin = resolvedBin else {
+            if directAuthRejected {
+                return EdgeAccountQuotaSnapshot(
+                    accountID: account.id,
+                    providerKey: account.providerKey,
+                    state: .needsLogin,
+                    statusMessage: "登录已失效，需重新登录",
+                    updatedAt: Date(),
+                    sourceLabel: "Codex HTTP"
+                )
+            }
             return EdgeAccountQuotaSnapshot(
                 accountID: account.id,
                 providerKey: account.providerKey,
@@ -942,17 +1425,18 @@ public enum EdgeAccountQuotaFetcher {
         agyExecutablePath: String? = nil,
         timeoutSeconds: TimeInterval = 15
     ) async -> EdgeAccountQuotaSnapshot {
-        let acctURL = URL(fileURLWithPath: account.accountPath, isDirectory: true)
-        let hasValidTokenFile = hasValidConsumerOAuthToken(homeURL: acctURL)
+        let cliHomeURL = URL(fileURLWithPath: account.effectiveCLIHomePath, isDirectory: true)
+        let sourceLabel = account.isHarvisLinked ? "HarvisBar · AGY" : "AGY CLI"
+        let hasValidTokenFile = hasValidConsumerOAuthToken(homeURL: cliHomeURL)
 
-        if !account.isDefault && !hasValidTokenFile && !hasInitializedGoogleCLIOrKeychain(homeURL: acctURL) {
+        if !account.isDefault && !hasValidTokenFile && !hasIsolatedGoogleKeychain(homeURL: cliHomeURL) {
             return EdgeAccountQuotaSnapshot(
                 accountID: account.id,
                 providerKey: account.providerKey,
                 state: .needsLogin,
                 statusMessage: "此 Google 隔离目录尚未登录",
                 updatedAt: Date(),
-                sourceLabel: "AGY CLI"
+                sourceLabel: sourceLabel
             )
         }
 
@@ -966,8 +1450,8 @@ public enum EdgeAccountQuotaFetcher {
             )
         }
 
-        var env = baseEnvironmentWithProxy(homePath: acctURL.path)
-        env["CFFIXED_USER_HOME"] = acctURL.path
+        var env = baseEnvironmentWithProxy(homePath: cliHomeURL.path)
+        env["CFFIXED_USER_HOME"] = cliHomeURL.path
         env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
         env["BROWSER"] = "/usr/bin/false"
         if hasValidTokenFile {
@@ -976,20 +1460,71 @@ public enum EdgeAccountQuotaFetcher {
             env.removeValue(forKey: "SSH_CONNECTION")
         }
 
-        let workDir = acctURL.appendingPathComponent("Library/Caches/EdgeDeck/agy-quota", isDirectory: true)
+        let workDir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Caches/EdgeDeck/agy-quota", isDirectory: true)
         try? FileManager.default.createDirectory(
             at: workDir,
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
 
+        let authAbortMarkers = [
+            "Authentication required",
+            "Please visit the URL to log in",
+            "Waiting for authentication",
+        ]
+
+        // Prefer lightweight native `agy usage --json` subcommand (avoids full session spin-up).
+        let fastResult = await runBoundedProcess(
+            executableURL: URL(fileURLWithPath: bin),
+            arguments: ["usage", "--json"],
+            environment: env,
+            currentDirectoryURL: workDir,
+            timeoutSeconds: timeoutSeconds,
+            abortMarkers: authAbortMarkers
+        )
+
+        if fastResult.abortedOnAuthPrompt {
+            return EdgeAccountQuotaSnapshot(
+                accountID: account.id,
+                providerKey: account.providerKey,
+                state: .needsLogin,
+                statusMessage: "需要重新登录此 Google 账号",
+                updatedAt: Date(),
+                sourceLabel: sourceLabel
+            )
+        }
+
+        if fastResult.timedOut {
+            return EdgeAccountQuotaSnapshot(
+                accountID: account.id,
+                providerKey: account.providerKey,
+                state: .failed,
+                statusMessage: "读取 Google 额度超时",
+                updatedAt: Date(),
+                sourceLabel: sourceLabel
+            )
+        }
+
+        if fastResult.terminationStatus == 0 {
+            let parsed = EdgeAccountQuotaParser.parseGoogleAGYUsage(
+                data: fastResult.stdout,
+                account: account,
+                sourceLabel: sourceLabel
+            )
+            if parsed.state != .failed {
+                return parsed
+            }
+        }
+
+        // Fallback for older agy versions that only support `-p /usage`.
         let result = await runBoundedProcess(
             executableURL: URL(fileURLWithPath: bin),
             arguments: ["-p", "/usage", "--output-format", "json", "--print-timeout", "12s", "--log-file", "/dev/null"],
             environment: env,
             currentDirectoryURL: workDir,
             timeoutSeconds: timeoutSeconds,
-            abortMarkers: ["Authentication required", "Please visit the URL to log in"]
+            abortMarkers: authAbortMarkers
         )
 
         if result.abortedOnAuthPrompt {
@@ -999,7 +1534,7 @@ public enum EdgeAccountQuotaFetcher {
                 state: .needsLogin,
                 statusMessage: "需要重新登录此 Google 账号",
                 updatedAt: Date(),
-                sourceLabel: "AGY CLI"
+                sourceLabel: sourceLabel
             )
         }
 
@@ -1010,7 +1545,7 @@ public enum EdgeAccountQuotaFetcher {
                 state: .failed,
                 statusMessage: "读取 Google 额度超时",
                 updatedAt: Date(),
-                sourceLabel: "AGY CLI"
+                sourceLabel: sourceLabel
             )
         }
 
@@ -1021,11 +1556,15 @@ public enum EdgeAccountQuotaFetcher {
                 state: .failed,
                 statusMessage: "AGY CLI 额度读取失败（退出码 \(result.terminationStatus)）",
                 updatedAt: Date(),
-                sourceLabel: "AGY CLI"
+                sourceLabel: sourceLabel
             )
         }
 
-        return EdgeAccountQuotaParser.parseGoogleAGYUsage(data: result.stdout, account: account)
+        return EdgeAccountQuotaParser.parseGoogleAGYUsage(
+            data: result.stdout,
+            account: account,
+            sourceLabel: sourceLabel
+        )
     }
 
     public static func readCachedAgentQuotasData(
@@ -1084,16 +1623,20 @@ public enum EdgeAccountQuotaFetcher {
         return true
     }
 
-    private static func hasInitializedGoogleCLIOrKeychain(homeURL: URL) -> Bool {
-        let fm = FileManager.default
-        let cliRoot = homeURL.appendingPathComponent(".gemini/antigravity-cli", isDirectory: true)
-        if fm.fileExists(atPath: cliRoot.path) {
-            return true
+    private static func hasIsolatedGoogleKeychain(homeURL: URL) -> Bool {
+        let keychainURL = homeURL.appendingPathComponent("Library/Keychains/login.keychain-db")
+        guard let values = try? keychainURL.resourceValues(
+            forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey]
+        ) else {
+            return false
         }
-        if fm.fileExists(atPath: homeURL.appendingPathComponent("Library/Keychains/login.keychain-db").path) {
-            return true
+        guard values.isSymbolicLink != true,
+              values.isRegularFile == true,
+              let size = values.fileSize,
+              size > 0 else {
+            return false
         }
-        return false
+        return true
     }
 
     private static func baseEnvironmentWithProxy(homePath: String) -> [String: String] {
@@ -1249,9 +1792,15 @@ public enum EdgeAccountQuotaFetcher {
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
 
+        let exitSemaphore = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in
+            exitSemaphore.signal()
+        }
+
         do {
             try process.run()
         } catch {
+            process.terminationHandler = nil
             stdoutPipe.fileHandleForWriting.closeFile()
             stderrPipe.fileHandleForWriting.closeFile()
             return BoundedProcessOutput(
@@ -1307,7 +1856,7 @@ public enum EdgeAccountQuotaFetcher {
                 process.terminate()
                 break
             }
-            Thread.sleep(forTimeInterval: 0.05)
+            _ = exitSemaphore.wait(timeout: .now() + 0.05)
         }
 
         if process.isRunning {
@@ -1334,24 +1883,36 @@ public enum EdgeAccountQuotaFetcher {
 
 @MainActor
 public final class EdgeAccountQuotaStore: ObservableObject {
+    public static let shared = EdgeAccountQuotaStore(
+        cacheURL: EdgeAccountQuotaDiskCache.defaultFileURL
+    )
+
     public typealias AccountFetcher = @Sendable (EdgeMultiHomeAccountEntry, String?) async -> EdgeAccountQuotaSnapshot
     public typealias CachedSnapshotReader = @Sendable () -> Data?
     public typealias AgentQuotasLiveFetcher = @MainActor (_ force: Bool) async -> Data?
 
     @Published public private(set) var snapshots: [String: EdgeAccountQuotaSnapshot]
     @Published public private(set) var loadingAccountIDs: Set<String> = []
+    @Published public var expandedAccountIDs: Set<String>
+    @Published public private(set) var sessionExpandedAccountIDs: Set<String>
+    @Published public private(set) var sessionCollapsedAccountIDs: Set<String> = []
+    @Published public private(set) var autoExpandedAccountIDs: Set<String> = []
+    @Published public private(set) var lastAttentionScores: [String: EdgeAccountQuotaAttentionScoreBreakdown] = [:]
 
     public let freshTTL: TimeInterval
+    public let googleFreshTTL: TimeInterval
 
     private let codexFetcher: AccountFetcher
     private let googleFetcher: AccountFetcher
     private let cachedAgentQuotasReader: CachedSnapshotReader
+    private let cacheURL: URL?
     private var inFlightTasks: [String: Task<EdgeAccountQuotaSnapshot, Never>] = [:]
     private var inFlightAgentQuotasTask: Task<Data?, Never>?
     private var lastFetchedDates: [String: Date] = [:]
 
     public init(
         freshTTL: TimeInterval = 60,
+        googleFreshTTL: TimeInterval = 600,
         codexFetcher: @escaping AccountFetcher = { account, _ in
             await EdgeAccountQuotaFetcher.fetchCodexQuota(account: account)
         },
@@ -1361,17 +1922,42 @@ public final class EdgeAccountQuotaStore: ObservableObject {
         cachedAgentQuotasReader: @escaping CachedSnapshotReader = {
             EdgeAccountQuotaFetcher.readCachedAgentQuotasData()
         },
-        initialSnapshots: [String: EdgeAccountQuotaSnapshot] = [:]
+        initialSnapshots: [String: EdgeAccountQuotaSnapshot] = [:],
+        initialExpandedAccountIDs: Set<String> = [],
+        cacheURL: URL? = nil
     ) {
         self.freshTTL = freshTTL
+        self.googleFreshTTL = googleFreshTTL
         self.codexFetcher = codexFetcher
         self.googleFetcher = googleFetcher
         self.cachedAgentQuotasReader = cachedAgentQuotasReader
-        self.snapshots = initialSnapshots
+        self.cacheURL = cacheURL
+        var hydrated = cacheURL.map { EdgeAccountQuotaDiskCache.load(from: $0) } ?? [:]
         for (id, snap) in initialSnapshots {
+            hydrated[id] = snap
+        }
+        self.snapshots = hydrated
+        self.expandedAccountIDs = initialExpandedAccountIDs
+        self.sessionExpandedAccountIDs = initialExpandedAccountIDs
+        for (id, snap) in hydrated {
             if let ts = snap.updatedAt {
                 self.lastFetchedDates[id] = ts
             }
+        }
+    }
+
+    public func freshTTL(for providerKey: String) -> TimeInterval {
+        providerKey == "google" ? googleFreshTTL : freshTTL
+    }
+
+    public static func defaultConcurrencyLimit(for providerKey: String) -> Int {
+        switch providerKey {
+        case "codex":
+            return 6
+        case "google":
+            return 2
+        default:
+            return 2
         }
     }
 
@@ -1381,6 +1967,202 @@ public final class EdgeAccountQuotaStore: ObservableObject {
 
     public func isLoading(_ accountID: String) -> Bool {
         loadingAccountIDs.contains(accountID)
+    }
+
+    public func isAutoExpanded(_ accountID: String) -> Bool {
+        autoExpandedAccountIDs.contains(accountID)
+    }
+
+    /// Recomputes deterministic 4-level expansion visibility using `EdgeAccountQuotaAttentionEngine`.
+    /// Updates `@Published` sets only on actual diffs to avoid redundant SwiftUI redraws.
+    @discardableResult
+    public func recomputeAttention(
+        accountIDs: [String],
+        pinnedAccountIDs: Set<String>,
+        runningAccountIDs: Set<String>,
+        usageLedger: [String: EdgeAccountQuotaUsageSignal],
+        adaptiveEnabled: Bool,
+        config: EdgeAccountQuotaAttentionConfig = .default,
+        now: Date = Date()
+    ) -> EdgeAccountQuotaAttentionPlan {
+        let plan = EdgeAccountQuotaAttentionEngine.computePlan(
+            accountIDs: accountIDs,
+            pinnedAccountIDs: pinnedAccountIDs,
+            sessionExpandedIDs: sessionExpandedAccountIDs,
+            sessionCollapsedIDs: sessionCollapsedAccountIDs,
+            runningAccountIDs: runningAccountIDs,
+            snapshots: snapshots,
+            usageLedger: usageLedger,
+            adaptiveEnabled: adaptiveEnabled,
+            previousAutoExpandedIDs: autoExpandedAccountIDs,
+            config: config,
+            now: now
+        )
+        if autoExpandedAccountIDs != plan.autoExpandedAccountIDs {
+            autoExpandedAccountIDs = plan.autoExpandedAccountIDs
+        }
+        if lastAttentionScores != plan.scores {
+            lastAttentionScores = plan.scores
+        }
+        // Preserve any non-visible session-expanded IDs (e.g. when a search filter is active)
+        let visibleSet = Set(accountIDs)
+        let preservedHidden = expandedAccountIDs.subtracting(visibleSet)
+        let nextExpanded = preservedHidden.union(plan.effectiveExpandedAccountIDs)
+        if expandedAccountIDs != nextExpanded {
+            expandedAccountIDs = nextExpanded
+        }
+        return plan
+    }
+
+    /// Toggles an individual account's expansion state with explicit session override semantics.
+    /// Returns `true` if the account is now expanded.
+    @discardableResult
+    public func toggleAccountExpansion(_ accountID: String) -> Bool {
+        if expandedAccountIDs.contains(accountID) {
+            sessionExpandedAccountIDs.remove(accountID)
+            sessionCollapsedAccountIDs.insert(accountID)
+            expandedAccountIDs.remove(accountID)
+            return false
+        }
+        sessionCollapsedAccountIDs.remove(accountID)
+        sessionExpandedAccountIDs.insert(accountID)
+        expandedAccountIDs.insert(accountID)
+        return true
+    }
+
+    /// Synchronizes session state when the user toggles an account's permanent pin button.
+    /// - Pinning clears any session collapse and expands immediately.
+    /// - Unpinning keeps the drawer open in the current session so it does not slam shut under the pointer.
+    public func applyPinnedState(_ accountID: String, isPinned: Bool) {
+        if isPinned {
+            sessionCollapsedAccountIDs.remove(accountID)
+            expandedAccountIDs.insert(accountID)
+        } else {
+            sessionCollapsedAccountIDs.remove(accountID)
+            sessionExpandedAccountIDs.insert(accountID)
+            expandedAccountIDs.insert(accountID)
+        }
+    }
+
+    /// Smart 2-stage bulk expand/collapse:
+    /// - When not all accounts are expanded: expands all.
+    /// - When collapsing with pinned accounts present and unpinned accounts open:
+    ///   collapses unpinned accounts first while preserving pinned accounts.
+    /// - When only pinned accounts remain open (or none are pinned): collapses all.
+    @discardableResult
+    public func toggleBulkAccounts(
+        _ accountIDs: [String],
+        pinnedAccountIDs: Set<String>
+    ) -> (expandedIDsToLoad: [String], keptPinnedCount: Int) {
+        guard !accountIDs.isEmpty else { return ([], 0) }
+        let allExpanded = accountIDs.allSatisfy { expandedAccountIDs.contains($0) }
+        if !allExpanded {
+            for id in accountIDs {
+                sessionCollapsedAccountIDs.remove(id)
+                sessionExpandedAccountIDs.insert(id)
+                expandedAccountIDs.insert(id)
+            }
+            return (accountIDs, 0)
+        }
+
+        let unpinnedExpanded = accountIDs.filter { !pinnedAccountIDs.contains($0) && expandedAccountIDs.contains($0) }
+        let pinnedVisible = accountIDs.filter { pinnedAccountIDs.contains($0) }
+        if !unpinnedExpanded.isEmpty && !pinnedVisible.isEmpty {
+            for id in unpinnedExpanded {
+                sessionExpandedAccountIDs.remove(id)
+                sessionCollapsedAccountIDs.insert(id)
+                expandedAccountIDs.remove(id)
+            }
+            return ([], pinnedVisible.count)
+        }
+
+        for id in accountIDs {
+            sessionExpandedAccountIDs.remove(id)
+            sessionCollapsedAccountIDs.insert(id)
+            expandedAccountIDs.remove(id)
+        }
+        return ([], 0)
+    }
+
+    /// Refreshes visible expanded accounts partitioned into independent per-provider lanes
+    /// (e.g. Codex fast HTTP lane at concurrency 6 vs. Google heavy CLI lane at concurrency 2)
+    /// so fast accounts never queue behind slow CLI subprocesses.
+    public func refreshExpandedAccountsBounded(
+        pairs: [(provider: EdgeMultiHomeProviderGroup, account: EdgeMultiHomeAccountEntry)],
+        force: Bool = false,
+        maxConcurrency: Int? = nil,
+        agentQuotasFetcher: AgentQuotasLiveFetcher? = nil
+    ) async {
+        let targets = pairs.filter { expandedAccountIDs.contains($0.account.id) }
+        guard !targets.isEmpty else { return }
+
+        var buckets: [String: [(provider: EdgeMultiHomeProviderGroup, account: EdgeMultiHomeAccountEntry)]] = [:]
+        var bucketOrder: [String] = []
+        for pair in targets {
+            let key = pair.account.providerKey
+            if buckets[key] == nil {
+                bucketOrder.append(key)
+            }
+            buckets[key, default: []].append(pair)
+        }
+
+        await withTaskGroup(of: Void.self) { outerGroup in
+            for providerKey in bucketOrder {
+                guard let bucketTargets = buckets[providerKey], !bucketTargets.isEmpty else { continue }
+                let limit = max(1, maxConcurrency ?? Self.defaultConcurrencyLimit(for: providerKey))
+                outerGroup.addTask {
+                    await self.refreshBucketBounded(
+                        targets: bucketTargets,
+                        force: force,
+                        maxConcurrency: limit,
+                        agentQuotasFetcher: agentQuotasFetcher
+                    )
+                }
+            }
+        }
+    }
+
+    private func refreshBucketBounded(
+        targets: [(provider: EdgeMultiHomeProviderGroup, account: EdgeMultiHomeAccountEntry)],
+        force: Bool,
+        maxConcurrency: Int,
+        agentQuotasFetcher: AgentQuotasLiveFetcher?
+    ) async {
+        guard !targets.isEmpty else { return }
+        let limit = max(1, maxConcurrency)
+        var cursor = 0
+
+        await withTaskGroup(of: Void.self) { group in
+            let initialCount = min(limit, targets.count)
+            for _ in 0..<initialCount {
+                let account = targets[cursor].account
+                let provider = targets[cursor].provider
+                cursor += 1
+                group.addTask {
+                    _ = await self.loadIfNeeded(
+                        for: account,
+                        provider: provider,
+                        force: force,
+                        agentQuotasFetcher: agentQuotasFetcher
+                    )
+                }
+            }
+
+            while await group.next() != nil {
+                guard !Task.isCancelled, cursor < targets.count else { continue }
+                let account = targets[cursor].account
+                let provider = targets[cursor].provider
+                cursor += 1
+                group.addTask {
+                    _ = await self.loadIfNeeded(
+                        for: account,
+                        provider: provider,
+                        force: force,
+                        agentQuotasFetcher: agentQuotasFetcher
+                    )
+                }
+            }
+        }
     }
 
     @discardableResult
@@ -1396,7 +2178,7 @@ public final class EdgeAccountQuotaStore: ObservableObject {
            let existing = snapshots[accountID],
            existing.hasDisplayableData,
            let lastAt = lastFetchedDates[accountID],
-           Date().timeIntervalSince(lastAt) < freshTTL {
+           Date().timeIntervalSince(lastAt) < freshTTL(for: account.providerKey) {
             return existing
         }
 
@@ -1437,6 +2219,9 @@ public final class EdgeAccountQuotaStore: ObservableObject {
             self.snapshots[accountID] = finalSnapshot
             self.loadingAccountIDs.remove(accountID)
             self.inFlightTasks.removeValue(forKey: accountID)
+            if finalSnapshot.hasDisplayableData, !finalSnapshot.isCached, let cacheURL = self.cacheURL {
+                EdgeAccountQuotaDiskCache.saveAsync(self.snapshots, to: cacheURL)
+            }
             return finalSnapshot
         }
 

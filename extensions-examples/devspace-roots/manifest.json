@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 2,
+  "id": "devspace-roots",
+  "name": "DevSpace 授权目录",
+  "subtitle": "粘贴路径到 DevSpace 的允许目录",
+  "version": "1.0.0",
+  "icon": "folder.badge.plus",
+  "entry": "workbench/index.html",
+  "pinTo": ["drawer"],
+  "hasWorkbench": true,
+  "actions": [
+    {
+      "id": "status",
+      "title": "读取 DevSpace 授权目录",
+      "path": "actions/roots.py",
+      "args": ["status"],
+      "readOnly": true,
+      "timeoutSeconds": 10
+    },
+    {
+      "id": "add-roots",
+      "title": "添加所填写的目录并重载 DevSpace",
+      "path": "actions/roots.py",
+      "args": ["add-roots"],
+      "timeoutSeconds": 30
+    },
+    {
+      "id": "reload",
+      "title": "重载本机 DevSpace 服务",
+      "path": "actions/roots.py",
+      "args": ["reload"],
+      "timeoutSeconds": 20
+    }
+  ]
+}

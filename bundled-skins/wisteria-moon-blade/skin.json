@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "wisteria-moon-blade",
+  "name": "紫藤月夜 · 水波剑影",
+  "subtitle": "残月紫藤花雨与浮世绘青蓝水波斩",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#100B26",
+    "surfaceHex": "#1B143D",
+    "elevatedHex": "#291F57",
+    "accentHex": "#A855F7",
+    "accentSecondaryHex": "#38BDF8",
+    "primaryTextHex": "#F8F4FF",
+    "secondaryTextHex": "#B8AEDB"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.05,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.84,
+    "blurRadius": 0.0,
+    "scrimHex": "#100B26",
+    "scrimOpacity": 0.38,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

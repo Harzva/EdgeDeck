@@ -16,9 +16,92 @@ public enum EdgeWorkspaceRailInitialMode: String, Sendable {
     case workbenchCollector
 }
 
+// MARK: - Left Dock Filter Tab & Persistence Key Mapping
+
+internal enum EdgeWorkspaceDockTab: Equatable, Hashable, Sendable {
+    case pinned(EdgePinnedFilter)
+    case projects
+    case screenshots
+
+    var title: String {
+        switch self {
+        case let .pinned(filter): return filter.displayName
+        case .projects: return "工程"
+        case .screenshots: return "中转架"
+        }
+    }
+
+    var rawKey: String {
+        switch self {
+        case let .pinned(filter): return filter.rawValue
+        case .projects: return "projects"
+        case .screenshots: return "screenshots"
+        }
+    }
+
+    init(rawKey: String) {
+        switch rawKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "web":
+            self = .pinned(.web)
+        case "apps":
+            self = .pinned(.apps)
+        case "files":
+            self = .pinned(.files)
+        case "projects":
+            self = .projects
+        case "screenshots":
+            self = .screenshots
+        default:
+            self = .pinned(.all)
+        }
+    }
+
+    init(dropDestination: EdgeDropDestination) {
+        self.init(rawKey: dropDestination.dockTabRawValue)
+    }
+
+    static func resolveInitialTab(
+        initialRailMode: EdgeWorkspaceRailInitialMode,
+        savedTabRaw: String
+    ) -> EdgeWorkspaceDockTab {
+        switch initialRailMode {
+        case .screenshots:
+            return .screenshots
+        case .projects:
+            return .projects
+        default:
+            return EdgeWorkspaceDockTab(rawKey: savedTabRaw)
+        }
+    }
+
+    static func preferredPinnedTab(for item: EdgePinnedItem) -> EdgeWorkspaceDockTab {
+        switch item.resolvedGroup {
+        case .webWorkbenches, .mediaMaterials:
+            return .pinned(.web)
+        case .files:
+            return .pinned(.files)
+        case .apps, .aiAgents, .cliAgents:
+            return .pinned(.apps)
+        case .snippets:
+            return .pinned(.all)
+        }
+    }
+
+    func displays(_ item: EdgePinnedItem) -> Bool {
+        switch self {
+        case let .pinned(filter):
+            return filter.matches(item)
+        case .projects, .screenshots:
+            return false
+        }
+    }
+}
+
 // MARK: - Left Workspace & Dock Deck Orchestrator View
 
 public struct EdgeWorkspaceDockView: View {
+    private typealias DockFilterTab = EdgeWorkspaceDockTab
+
     private enum RailPanelMode: Equatable {
         case list
         case add
@@ -34,20 +117,6 @@ public struct EdgeWorkspaceDockView: View {
             case .settings: self = .settings
             case .aiCollector: self = .aiCollector
             case .workbenchCollector: self = .workbenchCollector
-            }
-        }
-    }
-
-    private enum DockFilterTab: Equatable, Hashable {
-        case pinned(EdgePinnedFilter)
-        case projects
-        case screenshots
-
-        var title: String {
-            switch self {
-            case let .pinned(filter): return filter.displayName
-            case .projects: return "工程"
-            case .screenshots: return "截图"
             }
         }
     }
@@ -73,12 +142,15 @@ public struct EdgeWorkspaceDockView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.edgeAppearanceMode) private var appearanceMode
     @Environment(\.edgeActiveSkin) private var activeSkin
+    @Environment(\.edgeDropDestinationCoordinator) private var envDropDestinationCoordinator
+    @StateObject private var fallbackDropDestinationCoordinator = EdgeDropDestinationCoordinator()
 
     public let side: EdgeDockSide
     @ObservedObject public var preferences: EdgeDeckPreferences
     @ObservedObject public var pinnedStore: EdgePinnedDockStore
     @ObservedObject public var activeWebState: EdgePinnedWebWorkbenchState
     @ObservedObject public var screenshotStore: EdgeScreenshotShelfStore
+    @ObservedObject public var stagingStore: EdgeStagingShelfStore
     @ObservedObject public var skinStore: EdgeSkinStore
     @ObservedObject public var extensionManager: EdgeExtensionManager
     @ObservedObject public var appDropCoordinator: EdgeAppDropTargetCoordinator
@@ -89,6 +161,8 @@ public struct EdgeWorkspaceDockView: View {
     @ObservedObject private var recorder = EdgeScreenRecorderEngine.shared
     @ObservedObject private var appUpdater = EdgeAppUpdateManager.shared
     @ObservedObject private var marketplaceUpdates = EdgeMarketplaceUpdateCoordinator.shared
+    @ObservedObject private var screenshotInternalDragState = EdgeScreenshotInternalDragState.shared
+    @ObservedObject private var outboundDragState = EdgeOutboundDragState.shared
 
     public let activeItemID: UUID?
     public let currentBodyWidth: CGFloat
@@ -108,6 +182,7 @@ public struct EdgeWorkspaceDockView: View {
     public let onDropPayload: @MainActor @Sendable ([URL], [String]) -> Bool
     public let onDropTargetChanged: @MainActor (Bool) -> Void
     public let onOpenHub: (@MainActor (EdgeHubSection) -> Void)?
+    public let onOpenLogoPackMarket: (@MainActor () -> Void)?
     public let onScreenshotFolderChanged: (@MainActor () -> Void)?
     public let onClose: @MainActor () -> Void
 
@@ -116,7 +191,8 @@ public struct EdgeWorkspaceDockView: View {
     @State private var selectedTab: DockFilterTab
     @State private var reloadNonce: Int = 0
     @State private var statusBanner: String?
-    @State private var isLocalSwiftUIDropTargeted: Bool = false
+    @State private var isDragChooserActive: Bool = false
+    @State private var scrollRestoreNonce: Int = 0
     @State private var isPanelVisible: Bool
 
     @State private var dockApps: [EdgeDiscoveredDockApp] = []
@@ -126,8 +202,14 @@ public struct EdgeWorkspaceDockView: View {
     @State private var hasAutoScannedServices: Bool = false
     @State private var multiHomeProviders: [EdgeMultiHomeProviderGroup] = []
     @State private var multiHomeRuntime = EdgeMultiHomeRuntimeSnapshot()
-    @StateObject private var accountQuotaStore = EdgeAccountQuotaStore()
-    @State private var expandedAccountIDs: Set<String> = []
+    @ObservedObject public var accountQuotaStore: EdgeAccountQuotaStore
+
+    @State private var detectedClipboardPaths: [EdgeDetectedLocalPath] = []
+    @State private var detectedClipboardChangeCount: Int = -1
+    @State private var dismissedClipboardChangeCount: Int? = nil
+    @State private var lastAutoPinnedClipboardChangeCount: Int? = nil
+    @State private var lastSelfCopiedChangeCount: Int? = nil
+    @State private var searchDetectedPaths: [EdgeDetectedLocalPath] = []
 
     public init(
         side: EdgeDockSide,
@@ -135,8 +217,10 @@ public struct EdgeWorkspaceDockView: View {
         pinnedStore: EdgePinnedDockStore,
         activeWebState: EdgePinnedWebWorkbenchState,
         screenshotStore: EdgeScreenshotShelfStore = .shared,
+        stagingStore: EdgeStagingShelfStore = .shared,
         skinStore: EdgeSkinStore = .shared,
         extensionManager: EdgeExtensionManager = .shared,
+        accountQuotaStore: EdgeAccountQuotaStore = .shared,
         appDropCoordinator: EdgeAppDropTargetCoordinator = EdgeAppDropTargetCoordinator(),
         activeItemID: UUID?,
         currentBodyWidth: CGFloat,
@@ -155,6 +239,7 @@ public struct EdgeWorkspaceDockView: View {
         onDropPayload: @escaping @MainActor @Sendable ([URL], [String]) -> Bool,
         onDropTargetChanged: @escaping @MainActor (Bool) -> Void = { _ in },
         onOpenHub: (@MainActor (EdgeHubSection) -> Void)? = nil,
+        onOpenLogoPackMarket: (@MainActor () -> Void)? = nil,
         onScreenshotFolderChanged: (@MainActor () -> Void)? = nil,
         onClose: @escaping @MainActor () -> Void
     ) {
@@ -163,8 +248,10 @@ public struct EdgeWorkspaceDockView: View {
         self.pinnedStore = pinnedStore
         self.activeWebState = activeWebState
         self.screenshotStore = screenshotStore
+        self.stagingStore = stagingStore
         self.skinStore = skinStore
         self.extensionManager = extensionManager
+        self.accountQuotaStore = accountQuotaStore
         self.appDropCoordinator = appDropCoordinator
         self.activeItemID = activeItemID
         self.currentBodyWidth = currentBodyWidth
@@ -177,13 +264,10 @@ public struct EdgeWorkspaceDockView: View {
         self.visibilityUpdates = visibilityUpdates
         self._isPanelVisible = State(initialValue: visibilityUpdates == nil)
         self._railMode = State(initialValue: RailPanelMode(initial: initialRailMode))
-        let resolvedInitialTab: DockFilterTab = {
-            switch initialRailMode {
-            case .screenshots: return .screenshots
-            case .projects: return .projects
-            default: return .pinned(.all)
-            }
-        }()
+        let resolvedInitialTab = EdgeWorkspaceDockTab.resolveInitialTab(
+            initialRailMode: initialRailMode,
+            savedTabRaw: preferences.lastSelectedDockTabRaw
+        )
         self._selectedTab = State(initialValue: resolvedInitialTab)
         self.onSelectWorkbench = onSelectWorkbench
         self.onCollapseWorkbench = onCollapseWorkbench
@@ -193,6 +277,7 @@ public struct EdgeWorkspaceDockView: View {
         self.onDropPayload = onDropPayload
         self.onDropTargetChanged = onDropTargetChanged
         self.onOpenHub = onOpenHub
+        self.onOpenLogoPackMarket = onOpenLogoPackMarket
         self.onScreenshotFolderChanged = onScreenshotFolderChanged
         self.onClose = onClose
     }
@@ -226,7 +311,7 @@ public struct EdgeWorkspaceDockView: View {
     }
 
     private var filteredFlatItems: [EdgePinnedItem] {
-        let base = sortedSideItems.filter { selectedFilter.matches($0.kind) }
+        let base = sortedSideItems.filter { selectedFilter.matches($0) }
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !query.isEmpty else { return base }
         return base.filter { item in
@@ -245,8 +330,35 @@ public struct EdgeWorkspaceDockView: View {
         return sortedSideItems.first(where: { $0.id == activeItemID && $0.kind.isEmbeddedWorkbench })
     }
 
+    private var activeDropDestinationCoordinator: EdgeDropDestinationCoordinator {
+        envDropDestinationCoordinator ?? fallbackDropDestinationCoordinator
+    }
+
+    private var allowsExternalDockDropOverlays: Bool {
+        !screenshotInternalDragState.isDragging && !outboundDragState.isDragging
+    }
+
     private var isDropActive: Bool {
-        isDropTargeted || isLocalSwiftUIDropTargeted
+        allowsExternalDockDropOverlays && isDropTargeted
+    }
+
+    private var unpinnedClipboardPaths: [EdgeDetectedLocalPath] {
+        detectedClipboardPaths.filter { candidate in
+            candidate.isFolderOrRegularFile
+                && pinnedStore.existingPinnedFileOrFolder(matchingPath: candidate.canonicalPath, on: side) == nil
+        }
+    }
+
+    private var showsClipboardPathCard: Bool {
+        selectedTab == .pinned(.files)
+            && dismissedClipboardChangeCount != detectedClipboardChangeCount
+            && !unpinnedClipboardPaths.isEmpty
+    }
+
+    private var showsFilesTabClipboardDot: Bool {
+        selectedTab != .pinned(.files)
+            && dismissedClipboardChangeCount != detectedClipboardChangeCount
+            && !unpinnedClipboardPaths.isEmpty
     }
 
     public var body: some View {
@@ -260,38 +372,50 @@ public struct EdgeWorkspaceDockView: View {
             ZStack {
                 ZStack {
                     if let activeItem = activeWorkbenchItem, railMode == .list {
-                        EdgeWorkspaceExpandedWorkbenchView(
-                            side: side,
-                            activeItem: activeItem,
-                            sortedSideItems: sortedSideItems,
-                            currentBodyWidth: currentBodyWidth,
-                            widthPresets: Self.widthPresets,
-                            isSidePinned: sideConfig.pinned,
-                            pinnedStore: pinnedStore,
-                            activeWebState: activeWebState,
-                            runningAppsMonitor: runningAppsMonitor,
-                            appDropCoordinator: appDropCoordinator,
-                            reloadNonce: $reloadNonce,
-                            onActivateItem: { activate(item: $0) },
-                            onCollapseWorkbench: onCollapseWorkbench,
-                            onOpenAddFlow: beginAddFlow,
-                            onOpenSettings: { railMode = .settings },
-                            onTogglePinned: {
-                                preferences.setSidePinned(side, pinned: !sideConfig.pinned)
-                            },
-                            onLiveResizeWidth: onLiveResizeWidth,
-                            onCommitResizeWidth: onCommitResizeWidth,
-                            onPopoutWorkbench: onPopoutWorkbench,
-                            onOpenExternallyOrReveal: { openExternallyOrReveal($0) },
-                            onCopyAddress: { address in
-                                copyText(address, notice: "已复制地址")
-                                _ = pinnedStore.recordCopy(id: activeItem.id)
-                            },
-                            onEditItem: { beginEditFlow(for: $0) },
-                            serviceHealth: serviceHealthMonitor.status(for: activeItem),
-                            onLaunchService: { launchOrConfigureService($0) },
-                            contextMenuForItem: itemContextMenu(for:)
-                        )
+                        ZStack(alignment: .top) {
+                            EdgeWorkspaceExpandedWorkbenchView(
+                                side: side,
+                                activeItem: activeItem,
+                                sortedSideItems: sortedSideItems,
+                                currentBodyWidth: currentBodyWidth,
+                                widthPresets: Self.widthPresets,
+                                isSidePinned: sideConfig.pinned,
+                                pinnedStore: pinnedStore,
+                                activeWebState: activeWebState,
+                                runningAppsMonitor: runningAppsMonitor,
+                                appDropCoordinator: appDropCoordinator,
+                                reloadNonce: $reloadNonce,
+                                onActivateItem: { activate(item: $0) },
+                                onCollapseWorkbench: onCollapseWorkbench,
+                                onOpenAddFlow: beginAddFlow,
+                                onOpenSettings: { railMode = .settings },
+                                onTogglePinned: {
+                                    preferences.setSidePinned(side, pinned: !sideConfig.pinned)
+                                },
+                                onLiveResizeWidth: onLiveResizeWidth,
+                                onCommitResizeWidth: onCommitResizeWidth,
+                                onPopoutWorkbench: onPopoutWorkbench,
+                                onOpenExternallyOrReveal: { openExternallyOrReveal($0) },
+                                onCopyAddress: { address in
+                                    copyText(address, notice: "已复制地址")
+                                    _ = pinnedStore.recordCopy(id: activeItem.id)
+                                },
+                                onEditItem: { beginEditFlow(for: $0) },
+                                serviceHealth: serviceHealthMonitor.status(for: activeItem),
+                                onLaunchService: { launchOrConfigureService($0) },
+                                contextMenuForItem: itemContextMenu(for:)
+                            )
+
+                            if allowsExternalDockDropOverlays && isDragChooserActive && appDropCoordinator.hoveredTarget == nil {
+                                EdgeDropDestinationChooserOverlay(
+                                    coordinator: activeDropDestinationCoordinator
+                                )
+                                .frame(maxWidth: 328)
+                                .padding(.horizontal, 12)
+                                .padding(.top, 10)
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                            }
+                        }
                     } else {
                         collapsedRailBody
                     }
@@ -318,7 +442,7 @@ public struct EdgeWorkspaceDockView: View {
                 .padding(.vertical, side.isHorizontal ? 0 : flare)
                 .padding(.horizontal, side.isHorizontal ? flare : 0)
 
-                if isDropActive && appDropCoordinator.hoveredTarget == nil {
+                if allowsExternalDockDropOverlays && isDropActive && !isDragChooserActive && appDropCoordinator.hoveredTarget == nil {
                     EdgeDropHighlightOverlay(side: side)
                         .transition(.opacity)
                 }
@@ -332,23 +456,54 @@ public struct EdgeWorkspaceDockView: View {
         .onPreferenceChange(EdgeAppDropViewportPreferenceKey.self) { viewport in
             appDropCoordinator.updateScrollViewport(viewport)
         }
-        .onDrop(
-            of: [UTType.fileURL, UTType.url, UTType.utf8PlainText, UTType.plainText, UTType.html],
-            isTargeted: $isLocalSwiftUIDropTargeted
-        ) { providers in
-            isLocalSwiftUIDropTargeted = false
-            onDropTargetChanged(false)
-            return EdgePinnedDropHelper.handleDrop(providers: providers, onDropPayload: onDropPayload)
+        .onPreferenceChange(EdgeDropDestinationFramesPreferenceKey.self) { frames in
+            activeDropDestinationCoordinator.syncDestinationFrames(frames)
         }
-        .onChange(of: isLocalSwiftUIDropTargeted) { targeted in
-            onDropTargetChanged(targeted)
+        .onReceive(activeDropDestinationCoordinator.$isDraggingOverDock) { dragging in
+            let effectiveDragging = dragging && allowsExternalDockDropOverlays
+            // 0ms instant drop overlay appearance (no spring delay on entry).
+            isDragChooserActive = effectiveDragging
+            if effectiveDragging && railMode != .list {
+                railMode = .list
+            }
+            if !effectiveDragging {
+                activeDropDestinationCoordinator.syncDestinationFrames([:])
+            }
+        }
+        .onChange(of: screenshotInternalDragState.isDragging) { internalDragging in
+            if internalDragging {
+                isDragChooserActive = false
+                activeDropDestinationCoordinator.syncDestinationFrames([:])
+                onDropTargetChanged(false)
+            }
+        }
+        .onChange(of: outboundDragState.isDragging) { outboundDragging in
+            if outboundDragging {
+                isDragChooserActive = false
+                activeDropDestinationCoordinator.syncDestinationFrames([:])
+                onDropTargetChanged(false)
+            }
+        }
+        .onReceive(activeDropDestinationCoordinator.$selectedDestination) { destination in
+            guard allowsExternalDockDropOverlays else { return }
+            guard destination == .aiApp else { return }
+            switchToDropDestinationTab(.aiApp)
+        }
+        .onReceive(activeDropDestinationCoordinator.$lastCompletedDropNonce.dropFirst()) { _ in
+            guard allowsExternalDockDropOverlays else { return }
+            guard let destination = activeDropDestinationCoordinator.lastCompletedDropDestination else {
+                return
+            }
+            switchToDropDestinationTab(destination)
         }
         .onChange(of: dropNonce) { _ in
             if let notice = dropNotice, !notice.isEmpty {
                 if railMode == .add || railMode == .settings || railMode == .aiCollector || railMode == .workbenchCollector {
                     railMode = .list
                 }
-                if selectedTab == .screenshots || selectedTab == .projects {
+                if let highlightedID = pinnedStore.highlightedItemID {
+                    revealHighlightedPinnedItemIfNeeded(highlightedID)
+                } else if selectedTab == .projects {
                     withAnimation(.spring(response: 0.24, dampingFraction: 1.0)) {
                         selectedTab = .pinned(.all)
                     }
@@ -357,6 +512,7 @@ public struct EdgeWorkspaceDockView: View {
             }
         }
         .onAppear {
+            isDragChooserActive = activeDropDestinationCoordinator.isDraggingOverDock
             if railMode == .add || (railMode == .list && sortedSideItems.isEmpty) {
                 triggerDiscoveryIfNeeded()
             } else if railMode == .settings {
@@ -367,6 +523,10 @@ public struct EdgeWorkspaceDockView: View {
                 refreshProjectsCardIfNeeded()
             }
             serviceHealthMonitor.refresh(items: sortedSideItems)
+            refreshClipboardPathSuggestion(allowAutoPin: selectedTab == .pinned(.files))
+            if let highlightedID = pinnedStore.highlightedItemID {
+                revealHighlightedPinnedItemIfNeeded(highlightedID)
+            }
         }
         .onChange(of: railMode) { mode in
             if mode == .add || (mode == .list && sortedSideItems.isEmpty) {
@@ -376,11 +536,36 @@ public struct EdgeWorkspaceDockView: View {
             }
         }
         .onChange(of: selectedTab) { nextTab in
+            if preferences.lastSelectedDockTabRaw != nextTab.rawKey {
+                preferences.lastSelectedDockTabRaw = nextTab.rawKey
+            }
             if nextTab == .pinned(.all) || nextTab == .pinned(.web) {
                 serviceHealthMonitor.refresh(items: sortedSideItems)
                 refreshWeChatWindowsIfPermitted()
             } else if nextTab == .projects {
                 refreshProjectsCardIfNeeded()
+            }
+            if nextTab == .pinned(.files) {
+                refreshClipboardPathSuggestion(allowAutoPin: true)
+            } else if nextTab == .pinned(.all) {
+                refreshClipboardPathSuggestion(allowAutoPin: false)
+            }
+        }
+        .onChange(of: searchText) { nextQuery in
+            if EdgeLocalPathExtractor.mightContainLocalPath(nextQuery) {
+                searchDetectedPaths = EdgeLocalPathExtractor.extractExistingPaths(from: nextQuery, maxResults: 8)
+            } else if !searchDetectedPaths.isEmpty {
+                searchDetectedPaths = []
+            }
+        }
+        .onChange(of: preferences.autoPinClipboardPathsInFilesTab) { enabled in
+            if enabled && selectedTab == .pinned(.files) {
+                refreshClipboardPathSuggestion(allowAutoPin: true)
+            }
+        }
+        .onChange(of: pinnedStore.highlightedItemID) { highlightedID in
+            if let highlightedID {
+                revealHighlightedPinnedItemIfNeeded(highlightedID)
             }
         }
         .onChange(of: sortedSideItems.count) { _ in
@@ -398,8 +583,20 @@ public struct EdgeWorkspaceDockView: View {
             refreshMultiHomeCardIfNeeded()
         }
         .onReceive(visibilityUpdates ?? Empty().eraseToAnyPublisher()) { visible in
+            let wasVisible = isPanelVisible
             isPanelVisible = visible
-            if !visible {
+            if visible && !wasVisible {
+                if let highlightedID = pinnedStore.highlightedItemID {
+                    revealHighlightedPinnedItemIfNeeded(highlightedID)
+                } else {
+                    let persistedTab = EdgeWorkspaceDockTab(rawKey: preferences.lastSelectedDockTabRaw)
+                    if selectedTab != persistedTab {
+                        selectedTab = persistedTab
+                    }
+                    scrollRestoreNonce &+= 1
+                }
+                refreshClipboardPathSuggestion(allowAutoPin: selectedTab == .pinned(.files))
+            } else if !visible {
                 multiHomeRuntime = EdgeMultiHomeRuntimeSnapshot()
             }
         }
@@ -425,6 +622,19 @@ public struct EdgeWorkspaceDockView: View {
                 pasteFromClipboard()
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: EdgeDrawerController.didEnterPanelNotification)) { notification in
+            if let rawSide = notification.userInfo?["side"] as? String, rawSide != side.rawValue {
+                return
+            }
+            if railMode == .list {
+                refreshClipboardPathSuggestion(allowAutoPin: selectedTab == .pinned(.files))
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if isPanelVisible && railMode == .list {
+                refreshClipboardPathSuggestion(allowAutoPin: selectedTab == .pinned(.files))
+            }
+        }
     }
 
     // MARK: - Collapsed Rail Mode (328pt)
@@ -433,39 +643,53 @@ public struct EdgeWorkspaceDockView: View {
         VStack(spacing: 0) {
             railHeaderBar
 
-            switch railMode {
-            case .list:
-                if selectedTab != .screenshots {
-                    swivoraSearchPill
-                        .padding(.horizontal, 14)
-                        .padding(.top, 2)
-                }
+            VStack(spacing: 0) {
+                switch railMode {
+                case .list:
+                    if selectedTab != .screenshots {
+                        swivoraSearchPill
+                            .padding(.horizontal, 14)
+                            .padding(.top, 2)
 
-                swivoraFilterPills
-                    .padding(.horizontal, 14)
-                    .padding(.top, selectedTab == .screenshots ? 2 : 9)
-                    .padding(.bottom, selectedTab == .screenshots ? 8 : 6)
-
-                if selectedTab == .screenshots {
-                    EdgeScreenshotShelfView(
-                        store: screenshotStore,
-                        preferences: preferences,
-                        onAuthorizedFolderChanged: onScreenshotFolderChanged,
-                        onDropCompleted: {
-                            isLocalSwiftUIDropTargeted = false
-                            onDropTargetChanged(false)
-                        },
-                        onRouteNonImageDrop: { urls in
-                            handleNonImageDropFromScreenshotShelf(urls)
-                        },
-                        onRouteDroppedPayload: { urls, strings in
-                            handleDroppedPayloadFromScreenshotShelf(urls: urls, strings: strings)
+                        if !searchDetectedPaths.isEmpty {
+                            EdgeSearchBarPathQuickPinBar(
+                                paths: searchDetectedPaths,
+                                onPin: { submitSearchTextPathsIfPresent() }
+                            )
+                            .padding(.horizontal, 14)
+                            .padding(.top, 6)
+                            .transition(.move(edge: .top).combined(with: .opacity))
                         }
-                    )
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
-                } else if selectedTab == .projects {
-                    EdgeWorkspaceDockProjectsSection(
+                    }
+
+                    swivoraFilterPills
+                        .padding(.horizontal, 14)
+                        .padding(.top, selectedTab == .screenshots ? 2 : 9)
+                        .padding(.bottom, selectedTab == .screenshots ? 8 : 6)
+
+                    if selectedTab == .screenshots {
+                        EdgeScreenshotShelfView(
+                            store: screenshotStore,
+                            stagingStore: stagingStore,
+                            preferences: preferences,
+                            onAuthorizedFolderChanged: onScreenshotFolderChanged,
+                            onDropCompleted: {
+                                onDropTargetChanged(false)
+                            },
+                            onPinStagedToWorkbench: { item in
+                                promoteStagedItemToWorkbench(item)
+                            },
+                            onMoveStagedToFiles: { item in
+                                moveStagedItemToFiles(item)
+                            },
+                            onPreviewStagedHTML: { item in
+                                previewStagedHTMLItem(item)
+                            }
+                        )
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 8)
+                    } else if selectedTab == .projects {
+                        EdgeWorkspaceDockProjectsSection(
                         preferences: preferences,
                         extensionManager: extensionManager,
                         pinnedStore: pinnedStore,
@@ -540,6 +764,28 @@ public struct EdgeWorkspaceDockView: View {
                     compactActionStrip
                         .padding(.horizontal, 14)
                         .padding(.bottom, 7)
+
+                    if showsClipboardPathCard {
+                        EdgeClipboardPathDetectionCard(
+                            paths: unpinnedClipboardPaths,
+                            autoPinEnabled: $preferences.autoPinClipboardPathsInFilesTab,
+                            onPinAll: {
+                                pinDetectedPaths(
+                                    unpinnedClipboardPaths,
+                                    forceFilesTab: true,
+                                    sourceDescription: "已收藏到文件夹"
+                                )
+                            },
+                            onDismiss: {
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    dismissedClipboardChangeCount = detectedClipboardChangeCount
+                                }
+                            }
+                        )
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 7)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                    }
 
                     pinnedListScrollView
                 }
@@ -625,9 +871,19 @@ public struct EdgeWorkspaceDockView: View {
                     skinStore: skinStore,
                     memoryRegistry: memoryRegistry,
                     onOpenHub: onOpenHub,
+                    onOpenLogoPackMarket: { openLogoPackMarket() },
                     onScreenshotFolderChanged: onScreenshotFolderChanged,
                     onStatusNotice: { notice in flashStatus(notice) }
                 )
+            }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
+                if allowsExternalDockDropOverlays && isDragChooserActive && appDropCoordinator.hoveredTarget == nil {
+                    EdgeDropMainCanvasOverlay(
+                        coordinator: activeDropDestinationCoordinator
+                    )
+                }
             }
 
             Divider()
@@ -697,7 +953,16 @@ public struct EdgeWorkspaceDockView: View {
                     Text(Image(systemName: "paintpalette"))
                 }
                 .buttonStyle(EdgeIconButtonStyle(size: 24))
-                .help("打开皮肤市场与毒液设置")
+                .help("打开皮肤与图标市场")
+
+                Button {
+                    openLogoPackMarket()
+                } label: {
+                    Text(Image(systemName: "app.badge.checkmark"))
+                }
+                .buttonStyle(EdgeIconButtonStyle(size: 24))
+                .help("管理 Logo 图标包（自动匹配工作台图标）")
+                .accessibilityIdentifier("edgedeck.dock.openLogoPacks")
             }
 
             Button {
@@ -750,10 +1015,18 @@ public struct EdgeWorkspaceDockView: View {
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(tokens.tertiaryText)
 
-            TextField("搜索网页、应用、工程或文件...", text: $searchText)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
-                .foregroundStyle(tokens.primaryText)
+            TextField(
+                selectedTab == .pinned(.files)
+                    ? "搜索文件，或粘贴路径按回车收藏..."
+                    : "搜索工作台、应用、工程或粘贴路径...",
+                text: $searchText
+            )
+            .textFieldStyle(.plain)
+            .font(.system(size: 12.5))
+            .foregroundStyle(tokens.primaryText)
+            .onSubmit {
+                submitSearchTextPathsIfPresent()
+            }
 
             if !searchText.isEmpty {
                 Button {
@@ -921,6 +1194,42 @@ public struct EdgeWorkspaceDockView: View {
                     NSWorkspace.shared.open(screenshotStore.paths.screenshotsStagingDirectory)
                 }
             }
+        } else if tab == .pinned(.files) {
+            pillButton
+                .overlay(alignment: .topTrailing) {
+                    if showsFilesTabClipboardDot {
+                        Circle()
+                            .fill(tokens.accent)
+                            .frame(width: 5.5, height: 5.5)
+                            .offset(x: -1, y: 1)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .help(
+                    showsFilesTabClipboardDot
+                        ? "检测到剪贴板路径，点击进入「文件」栏一键收藏"
+                        : "文件与文件夹软链"
+                )
+                .contextMenu {
+                    Button("从剪贴板收藏路径 (⌘V)") {
+                        pasteFromClipboard()
+                    }
+                    Toggle(
+                        "进入文件栏自动收藏剪贴板路径",
+                        isOn: $preferences.autoPinClipboardPathsInFilesTab
+                    )
+                    Divider()
+                    Button("选择文件或文件夹…") {
+                        pickFileOrFolderIntoFilesTab()
+                    }
+                    Button("在访达打开受管软链目录") {
+                        try? FileManager.default.createDirectory(
+                            at: pinnedStore.linksDirectoryURL,
+                            withIntermediateDirectories: true
+                        )
+                        NSWorkspace.shared.open(pinnedStore.linksDirectoryURL)
+                    }
+                }
         } else {
             pillButton
         }
@@ -938,61 +1247,146 @@ public struct EdgeWorkspaceDockView: View {
         let isGridMode = preferences.pinnedLayoutMode == .grid
 
         return HStack(spacing: 3) {
-            Button(action: openAICollector) {
-                HStack(spacing: 2.5) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 9, weight: .semibold))
-                    Text("AI收拢")
-                        .font(.system(size: 10, weight: .semibold))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                .foregroundStyle(tokens.accent)
-                .padding(.horizontal, 6)
-                .frame(height: 24)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(tokens.accent.opacity(tokens.isDark ? 0.16 : 0.11))
-                )
-            }
-            .buttonStyle(.plain)
-            .help("一键发现并收拢本机 AI / 智能体与终端 CLI 到\(side.displayName)甲板")
-            .accessibilityIdentifier("edgedeck.dock.action.aiCollector")
-
-            Button(action: openWorkbenchCollector) {
-                HStack(spacing: 2.5) {
-                    Image(systemName: "globe")
-                        .font(.system(size: 9, weight: .semibold))
-                    Text("收拢工作台")
-                        .font(.system(size: 10, weight: .semibold))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                .foregroundStyle(tokens.primaryText.opacity(0.90))
-                .padding(.horizontal, 6)
-                .frame(height: 24)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(tokens.subtleSurface)
-                )
-            }
-            .buttonStyle(.plain)
-            .help("按自定义关键字发现工程 HTML 工作台与本地服务并一键收拢")
-            .accessibilityIdentifier("edgedeck.dock.action.workbenchCollector")
-
-            Button(action: pasteFromClipboard) {
-                Image(systemName: "doc.on.clipboard")
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(tokens.primaryText.opacity(0.88))
-                    .frame(width: 24, height: 24)
+            if selectedTab == .pinned(.files) {
+                let hasClipboardPaths = !unpinnedClipboardPaths.isEmpty
+                Button(action: pasteFromClipboard) {
+                    HStack(spacing: 2.5) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.system(size: 9, weight: .semibold))
+                        Text(hasClipboardPaths ? "收藏路径" : "粘路径")
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .foregroundStyle(hasClipboardPaths ? tokens.activePillText : tokens.accent)
+                    .padding(.horizontal, 7)
+                    .frame(height: 24)
                     .background(
-                        Circle()
+                        Capsule(style: .continuous)
+                            .fill(
+                                hasClipboardPaths
+                                    ? tokens.activePillFill
+                                    : tokens.accent.opacity(tokens.isDark ? 0.16 : 0.11)
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("识别并收藏剪贴板中的本地文件/文件夹路径（快捷键 ⌘V）")
+                .accessibilityIdentifier("edgedeck.dock.action.pastePath")
+
+                let isAutoPin = preferences.autoPinClipboardPathsInFilesTab
+                Button {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.92)) {
+                        preferences.autoPinClipboardPathsInFilesTab.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 2.5) {
+                        Image(systemName: isAutoPin ? "bolt.fill" : "bolt")
+                            .font(.system(size: 8.5, weight: .semibold))
+                        Text("自动收")
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .foregroundStyle(isAutoPin ? tokens.accent : tokens.primaryText.opacity(0.86))
+                    .padding(.horizontal, 6.5)
+                    .frame(height: 24)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(
+                                isAutoPin
+                                    ? tokens.accent.opacity(tokens.isDark ? 0.18 : 0.11)
+                                    : tokens.subtleSurface
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+                .help(
+                    isAutoPin
+                        ? "已开启：进入「文件」栏自动收藏剪贴板中的本地路径（点击关闭）"
+                        : "点击开启：进入「文件」栏时自动把剪贴板本地路径收藏到文件夹"
+                )
+                .accessibilityIdentifier("edgedeck.dock.toggle.autoPinClipboardPaths")
+            } else {
+                if selectedTab == .pinned(.web) {
+                    Button(action: openLogoPackMarket) {
+                        HStack(spacing: 2.5) {
+                            Image(systemName: "app.badge.checkmark")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text("图标包")
+                                .font(.system(size: 10, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .foregroundStyle(tokens.accent)
+                        .padding(.horizontal, 6.5)
+                        .frame(height: 24)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(tokens.accent.opacity(tokens.isDark ? 0.16 : 0.11))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help("管理 Logo 图标包，自动匹配工作台与本地服务图标")
+                    .accessibilityIdentifier("edgedeck.dock.action.logoPacks")
+                } else {
+                    Button(action: openAICollector) {
+                        HStack(spacing: 2.5) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text("AI收拢")
+                                .font(.system(size: 10, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .foregroundStyle(tokens.accent)
+                        .padding(.horizontal, 6)
+                        .frame(height: 24)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(tokens.accent.opacity(tokens.isDark ? 0.16 : 0.11))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help("一键发现并收拢本机 AI / 智能体与终端 CLI 到\(side.displayName)甲板")
+                    .accessibilityIdentifier("edgedeck.dock.action.aiCollector")
+                }
+
+                Button(action: openWorkbenchCollector) {
+                    HStack(spacing: 2.5) {
+                        Image(systemName: "globe")
+                            .font(.system(size: 9, weight: .semibold))
+                        Text("收拢工作台")
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .foregroundStyle(tokens.primaryText.opacity(0.90))
+                    .padding(.horizontal, 6)
+                    .frame(height: 24)
+                    .background(
+                        Capsule(style: .continuous)
                             .fill(tokens.subtleSurface)
                     )
+                }
+                .buttonStyle(.plain)
+                .help("按自定义关键字发现工程 HTML 工作台与本地服务并一键收拢")
+                .accessibilityIdentifier("edgedeck.dock.action.workbenchCollector")
+
+                Button(action: pasteFromClipboard) {
+                    Image(systemName: "doc.on.clipboard")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(tokens.primaryText.opacity(0.88))
+                        .frame(width: 24, height: 24)
+                        .background(
+                            Circle()
+                                .fill(tokens.subtleSurface)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("从剪贴板收藏 B 站 / 微信链接、网页、文件或文本（快捷键 ⌘V）")
+                .accessibilityIdentifier("edgedeck.dock.action.pasteClipboard")
             }
-            .buttonStyle(.plain)
-            .help("从剪贴板收藏 B 站 / 微信链接、网页、文件或文本（快捷键 ⌘V）")
-            .accessibilityIdentifier("edgedeck.dock.action.pasteClipboard")
 
             Spacer(minLength: 2)
 
@@ -1132,29 +1526,59 @@ public struct EdgeWorkspaceDockView: View {
         )
     }
 
-    @ViewBuilder
-    private var fusedMultiHomeProviderCardsView: some View {
-        let accountIDs = multiHomeProviders.filter(\.isMultiAccount).flatMap { $0.accounts.map(\.id) }
-        let accountHues = EdgeAccountColorBar.hues(for: accountIDs)
-        let monitoredProviders = isPanelVisible ? multiHomeProviders : []
-        VStack(alignment: .leading, spacing: 5) {
-            ForEach(filteredMultiHomeProviders) { provider in
-                EdgeFusedAIAgentProviderCard(
-                    provider: provider,
-                    accountHues: accountHues,
-                    runtimeStatus: multiHomeRuntime,
-                    side: side,
-                    runningAppsMonitor: runningAppsMonitor,
-                    extensionManager: extensionManager,
-                    appDropCoordinator: appDropCoordinator,
-                    expandedAccountIDs: $expandedAccountIDs,
-                    quotaStore: accountQuotaStore,
-                    onStatusNotice: { notice in
-                        flashStatus(notice)
-                    }
+    private var allVisibleMultiHomeAccounts: [(provider: EdgeMultiHomeProviderGroup, account: EdgeMultiHomeAccountEntry)] {
+        filteredMultiHomeProviders.flatMap { provider in
+            provider.accounts.map { (provider: provider, account: $0) }
+        }
+    }
+
+    private var areAllVisibleAccountQuotasExpanded: Bool {
+        let all = allVisibleMultiHomeAccounts
+        return !all.isEmpty && all.allSatisfy { accountQuotaStore.expandedAccountIDs.contains($0.account.id) }
+    }
+
+    private func toggleAllVisibleAccountQuotas() {
+        let pairs = allVisibleMultiHomeAccounts
+        guard !pairs.isEmpty else { return }
+        var outcome: (expandedIDsToLoad: [String], keptPinnedCount: Int) = ([], 0)
+        withAnimation(.easeOut(duration: 0.16)) {
+            outcome = accountQuotaStore.toggleBulkAccounts(
+                pairs.map(\.account.id),
+                pinnedAccountIDs: Set(preferences.pinnedQuotaAccountIDs)
+            )
+        }
+        if outcome.keptPinnedCount > 0 {
+            flashStatus("已收起临时额度，保留 \(outcome.keptPinnedCount) 个固定额度")
+        }
+        if !outcome.expandedIDsToLoad.isEmpty {
+            Task { @MainActor in
+                await accountQuotaStore.refreshExpandedAccountsBounded(
+                    pairs: pairs,
+                    force: false,
+                    agentQuotasFetcher: EdgeAgentQuotasExtensionBridge.makeFetcher(extensionManager: extensionManager)
                 )
             }
         }
+    }
+
+    @ViewBuilder
+    private var fusedMultiHomeProviderCardsView: some View {
+        let monitoredProviders = isPanelVisible ? multiHomeProviders : []
+        EdgeFusedAIAgentProviderListView(
+            allProviders: multiHomeProviders,
+            filteredProviders: filteredMultiHomeProviders,
+            runtimeStatus: multiHomeRuntime,
+            isPanelVisible: isPanelVisible,
+            side: side,
+            preferences: preferences,
+            runningAppsMonitor: runningAppsMonitor,
+            extensionManager: extensionManager,
+            appDropCoordinator: appDropCoordinator,
+            quotaStore: accountQuotaStore,
+            onStatusNotice: { notice in
+                flashStatus(notice)
+            }
+        )
         .task(id: monitoredProviders) {
             await trackMultiHomeRuntime(monitoredProviders)
         }
@@ -1170,6 +1594,20 @@ public struct EdgeWorkspaceDockView: View {
                 multiHomeRuntime = snapshot
             }
             try? await Task.sleep(for: .seconds(3))
+        }
+    }
+
+    private func openLogoPackMarket() {
+        if let onOpenLogoPackMarket {
+            onOpenLogoPackMarket()
+        } else {
+            EdgeWorkbenchWindowController.shared.show(
+                extensionManager: extensionManager,
+                preferences: preferences,
+                skinStore: skinStore,
+                section: .skins,
+                skinMarketTab: .logoPacks
+            )
         }
     }
 
@@ -1249,107 +1687,221 @@ public struct EdgeWorkspaceDockView: View {
         }
     }
 
+    @ViewBuilder
+    private func filesSplitSectionsView(
+        items: [EdgePinnedItem],
+        isGridMode: Bool,
+        isGrouped: Bool
+    ) -> some View {
+        let folderItems = items.filter { $0.kind == .folderLink }
+        let fileItems = items.filter { $0.kind != .folderLink }
+
+        if !folderItems.isEmpty {
+            VStack(alignment: .leading, spacing: isGridMode ? 6 : 3) {
+                EdgePinnedGroupHeader(
+                    group: .files,
+                    count: folderItems.count,
+                    titleOverride: "文件夹",
+                    symbolOverride: "folder.fill"
+                )
+                if isGridMode {
+                    LazyVGrid(columns: Self.gridColumns, spacing: 7) {
+                        ForEach(folderItems) { item in
+                            pinnedGridTileView(for: item)
+                        }
+                    }
+                } else {
+                    ForEach(folderItems) { item in
+                        pinnedRowView(for: item, isGrouped: isGrouped)
+                    }
+                }
+            }
+            .accessibilityIdentifier("edgedeck.dock.section.folders")
+        }
+
+        if !fileItems.isEmpty {
+            VStack(alignment: .leading, spacing: isGridMode ? 6 : 3) {
+                EdgePinnedGroupHeader(
+                    group: .files,
+                    count: fileItems.count,
+                    titleOverride: "文件",
+                    symbolOverride: "doc.on.doc"
+                )
+                if isGridMode {
+                    LazyVGrid(columns: Self.gridColumns, spacing: 7) {
+                        ForEach(fileItems) { item in
+                            pinnedGridTileView(for: item)
+                        }
+                    }
+                } else {
+                    ForEach(fileItems) { item in
+                        pinnedRowView(for: item, isGrouped: isGrouped)
+                    }
+                }
+            }
+            .accessibilityIdentifier("edgedeck.dock.section.files")
+        }
+    }
+
     private var pinnedListScrollView: some View {
         let isGridMode = preferences.pinnedLayoutMode == .grid
-        return ScrollView(.vertical, showsIndicators: false) {
-            if preferences.pinnedGroupedView {
-                let sections = deduplicatedGroupedSections
-                if sections.isEmpty {
-                    emptyRailState
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 16)
-                } else {
-                    LazyVStack(alignment: .leading, spacing: isGridMode ? 12 : 10) {
-                        ForEach(sections, id: \.group) { section in
-                            let fusedCount = (section.group == .aiAgents && showsFusedMultiHomeInCurrentTab)
-                                ? filteredMultiHomeProviders.count
-                                : 0
-                            VStack(alignment: .leading, spacing: isGridMode ? 6 : 3) {
-                                EdgePinnedGroupHeader(
-                                    group: section.group,
-                                    count: section.items.count + fusedCount,
-                                    multiHomeDiscoveryEnabled: section.group == .aiAgents
-                                        ? $preferences.multiHomeAgentDiscoveryEnabled
-                                        : nil
-                                )
-
-                                if section.group == .aiAgents && showsFusedMultiHomeInCurrentTab {
-                                    fusedMultiHomeProviderCardsView
-                                }
-
-                                if !section.items.isEmpty {
-                                    if isGridMode {
-                                        LazyVGrid(columns: Self.gridColumns, spacing: 7) {
-                                            ForEach(section.items) { item in
-                                                pinnedGridTileView(for: item)
-                                            }
-                                        }
+        return ScrollViewReader { scrollProxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    if preferences.pinnedGroupedView {
+                        let sections = deduplicatedGroupedSections
+                        if sections.isEmpty {
+                            emptyRailState
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 16)
+                        } else {
+                            LazyVStack(alignment: .leading, spacing: isGridMode ? 12 : 10) {
+                                ForEach(sections, id: \.group) { section in
+                                    if section.group == .files {
+                                        filesSplitSectionsView(
+                                            items: section.items,
+                                            isGridMode: isGridMode,
+                                            isGrouped: true
+                                        )
                                     } else {
-                                        ForEach(section.items) { item in
-                                            pinnedRowView(for: item, isGrouped: true)
+                                        let fusedCount = (section.group == .aiAgents && showsFusedMultiHomeInCurrentTab)
+                                            ? filteredMultiHomeProviders.count
+                                            : 0
+                                        VStack(alignment: .leading, spacing: isGridMode ? 6 : 3) {
+                                            EdgePinnedGroupHeader(
+                                                group: section.group,
+                                                count: section.items.count + fusedCount,
+                                                multiHomeDiscoveryEnabled: section.group == .aiAgents
+                                                    ? $preferences.multiHomeAgentDiscoveryEnabled
+                                                    : nil,
+                                                adaptiveQuotaAutoExpandEnabled: (section.group == .aiAgents && showsFusedMultiHomeInCurrentTab)
+                                                    ? $preferences.adaptiveQuotaAutoExpandEnabled
+                                                    : nil,
+                                                allAccountQuotasExpanded: section.group == .aiAgents ? areAllVisibleAccountQuotasExpanded : false,
+                                                onToggleAllAccountQuotas: (section.group == .aiAgents && showsFusedMultiHomeInCurrentTab && !allVisibleMultiHomeAccounts.isEmpty)
+                                                    ? toggleAllVisibleAccountQuotas
+                                                    : nil
+                                            )
+
+                                            if section.group == .aiAgents && showsFusedMultiHomeInCurrentTab {
+                                                fusedMultiHomeProviderCardsView
+                                            }
+
+                                            if !section.items.isEmpty {
+                                                if isGridMode {
+                                                    LazyVGrid(columns: Self.gridColumns, spacing: 7) {
+                                                        ForEach(section.items) { item in
+                                                            pinnedGridTileView(for: item)
+                                                        }
+                                                    }
+                                                } else {
+                                                    ForEach(section.items) { item in
+                                                        pinnedRowView(for: item, isGrouped: true)
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
+                            .padding(.horizontal, 10)
+                            .padding(.top, 2)
+                            .padding(.bottom, 22)
                         }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.top, 2)
-                    .padding(.bottom, 22)
-                }
-            } else {
-                let flatItems = deduplicatedFlatItems
-                if flatItems.isEmpty && !showsFusedMultiHomeInCurrentTab {
-                    emptyRailState
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 16)
-                } else if isGridMode {
-                    VStack(alignment: .leading, spacing: 10) {
-                        if showsFusedMultiHomeInCurrentTab {
-                            fusedMultiHomeProviderCardsView
-                        }
-                        if !flatItems.isEmpty {
-                            LazyVGrid(columns: Self.gridColumns, spacing: 7) {
-                                ForEach(flatItems) { item in
-                                    pinnedGridTileView(for: item)
+                    } else {
+                        let flatItems = deduplicatedFlatItems
+                        if flatItems.isEmpty && !showsFusedMultiHomeInCurrentTab {
+                            emptyRailState
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 16)
+                        } else if selectedTab == .pinned(.files) {
+                            LazyVStack(alignment: .leading, spacing: isGridMode ? 12 : 10) {
+                                filesSplitSectionsView(
+                                    items: flatItems,
+                                    isGridMode: isGridMode,
+                                    isGrouped: false
+                                )
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.top, 2)
+                            .padding(.bottom, 22)
+                        } else if isGridMode {
+                            VStack(alignment: .leading, spacing: 10) {
+                                if showsFusedMultiHomeInCurrentTab {
+                                    fusedMultiHomeProviderCardsView
+                                }
+                                if !flatItems.isEmpty {
+                                    LazyVGrid(columns: Self.gridColumns, spacing: 7) {
+                                        ForEach(flatItems) { item in
+                                            pinnedGridTileView(for: item)
+                                        }
+                                    }
                                 }
                             }
+                            .padding(.horizontal, 10)
+                            .padding(.top, 2)
+                            .padding(.bottom, 22)
+                        } else {
+                            LazyVStack(alignment: .leading, spacing: 3) {
+                                if showsFusedMultiHomeInCurrentTab {
+                                    fusedMultiHomeProviderCardsView
+                                        .padding(.bottom, flatItems.isEmpty ? 0 : 2)
+                                }
+                                ForEach(flatItems) { item in
+                                    pinnedRowView(for: item, isGrouped: false)
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.top, 2)
+                            .padding(.bottom, 22)
                         }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.top, 2)
-                    .padding(.bottom, 22)
-                } else {
-                    LazyVStack(alignment: .leading, spacing: 3) {
-                        if showsFusedMultiHomeInCurrentTab {
-                            fusedMultiHomeProviderCardsView
-                                .padding(.bottom, flatItems.isEmpty ? 0 : 2)
+                }
+                .background(
+                    EdgeScrollMemoryAccessor(
+                        tabKey: selectedTab.rawKey,
+                        savedOffset: preferences.dockScrollOffset(forTab: selectedTab.rawKey),
+                        restoreNonce: scrollRestoreNonce,
+                        suppressRestore: pinnedStore.highlightedItemID != nil || isDragChooserActive,
+                        onSaveOffset: { tabKey, offset in
+                            preferences.setDockScrollOffset(offset, forTab: tabKey)
                         }
-                        ForEach(flatItems) { item in
-                            pinnedRowView(for: item, isGrouped: false)
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.top, 2)
-                    .padding(.bottom, 22)
+                    )
+                    .frame(width: 0, height: 0)
+                )
+            }
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: EdgeAppDropViewportPreferenceKey.self,
+                        value: proxy.frame(in: .named(EdgeAppDropTargetCoordinator.coordinateSpaceName))
+                    )
+                }
+            )
+            .scrollIndicators(.hidden)
+            .edgeScrollBottomFade(height: 18)
+            .onAppear {
+                if let highlightedID = pinnedStore.highlightedItemID {
+                    scrollToHighlightedItem(highlightedID, using: scrollProxy)
+                }
+            }
+            .onChange(of: pinnedStore.highlightedItemID) { highlightedID in
+                if let highlightedID {
+                    scrollToHighlightedItem(highlightedID, using: scrollProxy)
+                }
+            }
+            .onChange(of: selectedTab) { _ in
+                if let highlightedID = pinnedStore.highlightedItemID {
+                    scrollToHighlightedItem(highlightedID, using: scrollProxy)
                 }
             }
         }
-        .background(
-            GeometryReader { proxy in
-                Color.clear.preference(
-                    key: EdgeAppDropViewportPreferenceKey.self,
-                    value: proxy.frame(in: .named(EdgeAppDropTargetCoordinator.coordinateSpaceName))
-                )
-            }
-        )
-        .scrollIndicators(.hidden)
-        .edgeScrollBottomFade(height: 18)
     }
 
     private func pinnedRowView(for item: EdgePinnedItem, isGrouped: Bool) -> some View {
         let isAvailable = pinnedStore.isTargetAvailable(item)
         let isRunning = item.kind == .application && runningAppsMonitor.isRunning(path: item.target)
+        let isHighlighted = pinnedStore.highlightedItemID == item.id
         let sessionBadge = extensionManager.activeSessionBadge(for: item)
         let serviceHealth = serviceHealthMonitor.status(for: item)
         let dropTarget = isAvailable ? EdgeAppDropTargetDescriptor(pinnedItem: item) : nil
@@ -1359,12 +1911,14 @@ public struct EdgeWorkspaceDockView: View {
             isAvailable: isAvailable,
             isActive: activeItemID == item.id,
             isRunning: isRunning,
+            isHighlighted: isHighlighted,
             isGroupedView: isGrouped,
             openWebExternally: preferences.openWebInExternalBrowserByDefault,
             sessionBadge: sessionBadge,
             serviceHealth: serviceHealth,
             onPrimaryAction: { activate(item: item) },
             onQuickCopy: { quickCopy(item: item) },
+            onRevealInFinder: { revealItemInFinder(item) },
             onInlinePreview: item.kind.isEmbeddedWorkbench ? { openInlineWorkbench(item) } : nil,
             onPopout: item.kind.isEmbeddedWorkbench ? { onPopoutWorkbench(item) } : nil,
             onLaunchService: item.kind == .webURL ? { launchOrConfigureService(item) } : nil,
@@ -1384,6 +1938,7 @@ public struct EdgeWorkspaceDockView: View {
                 Task { await recorder.startRecording(target: .window(win), preferences: preferences, store: .shared) }
             } : nil
         )
+        .id(item.id)
         .edgeAppDropTarget(
             dropTarget,
             coordinator: appDropCoordinator,
@@ -1398,6 +1953,7 @@ public struct EdgeWorkspaceDockView: View {
     private func pinnedGridTileView(for item: EdgePinnedItem) -> some View {
         let isAvailable = pinnedStore.isTargetAvailable(item)
         let isRunning = item.kind == .application && runningAppsMonitor.isRunning(path: item.target)
+        let isHighlighted = pinnedStore.highlightedItemID == item.id
         let sessionBadge = extensionManager.activeSessionBadge(for: item)
         let serviceHealth = serviceHealthMonitor.status(for: item)
         let dropTarget = isAvailable ? EdgeAppDropTargetDescriptor(pinnedItem: item) : nil
@@ -1407,11 +1963,14 @@ public struct EdgeWorkspaceDockView: View {
             isAvailable: isAvailable,
             isActive: activeItemID == item.id,
             isRunning: isRunning,
+            isHighlighted: isHighlighted,
             sessionBadge: sessionBadge,
             serviceHealth: serviceHealth,
             onPrimaryAction: { activate(item: item) },
-            onQuickCopy: { quickCopy(item: item) }
+            onQuickCopy: { quickCopy(item: item) },
+            onRevealInFinder: { revealItemInFinder(item) }
         )
+        .id(item.id)
         .edgeAppDropTarget(
             dropTarget,
             coordinator: appDropCoordinator,
@@ -1425,27 +1984,46 @@ public struct EdgeWorkspaceDockView: View {
 
     private var emptyRailState: some View {
         let isUnfilteredEmpty = searchText.isEmpty && selectedFilter == .all
+        let isEmptyFilesTab = searchText.isEmpty && selectedTab == .pinned(.files)
         return VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 8) {
-                    Image(systemName: isUnfilteredEmpty ? "tray.and.arrow.down" : "magnifyingglass")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(tokens.accent)
-                    Text(isUnfilteredEmpty ? "拖拽网页、AI 软件或文件到这里" : "未找到匹配的固定项")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(tokens.primaryText)
+                    Image(
+                        systemName: isEmptyFilesTab
+                            ? "folder.badge.plus"
+                            : (isUnfilteredEmpty ? "tray.and.arrow.down" : "magnifyingglass")
+                    )
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(tokens.accent)
+                    Text(
+                        isEmptyFilesTab
+                            ? "拖拽或粘贴文件 / 文件夹路径到这里"
+                            : (isUnfilteredEmpty ? "拖拽工作台、AI 软件或文件到这里" : "未找到匹配的固定项")
+                    )
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(tokens.primaryText)
                 }
 
                 Text(
-                    isUnfilteredEmpty
-                        ? "支持拖拽或粘贴 B 站 / 微信视频号与公众号链接、一键收拢 AI 软件、固定网页工作台与零拷贝文件软链。"
-                        : "尝试更换搜索关键词或切换到「全部」分类查看。"
+                    isEmptyFilesTab
+                        ? "自动识别剪贴板路径，或直接拖入路径文本 / 文件夹、按 ⌘V 粘贴，零拷贝软链收藏。"
+                        : (isUnfilteredEmpty
+                            ? "支持拖拽或粘贴 B 站 / 微信视频号与公众号链接、一键收拢 AI 软件、固定网页工作台与零拷贝文件软链。"
+                            : "尝试更换搜索关键词或切换到「全部」分类查看。")
                 )
                 .font(.system(size: 11.5))
                 .foregroundStyle(tokens.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
 
-                if isUnfilteredEmpty {
+                if isEmptyFilesTab {
+                    HStack(spacing: 8) {
+                        Button("从剪贴板收藏路径", action: pasteFromClipboard)
+                            .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
+
+                        Button("选择文件夹…", action: pickFileOrFolderIntoFilesTab)
+                            .buttonStyle(EdgeTextActionButtonStyle())
+                    }
+                } else if isUnfilteredEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 8) {
                             Button("一键收拢 AI 软件", action: openAICollector)
@@ -1887,6 +2465,120 @@ public struct EdgeWorkspaceDockView: View {
         }
     }
 
+    private func refreshClipboardPathSuggestion(allowAutoPin: Bool) {
+        let currentChangeCount = NSPasteboard.general.changeCount
+        if currentChangeCount == lastSelfCopiedChangeCount {
+            if !detectedClipboardPaths.isEmpty {
+                detectedClipboardPaths = []
+            }
+            return
+        }
+
+        if currentChangeCount != detectedClipboardChangeCount {
+            let scan = EdgeLocalPathExtractor.scanPasteboard(.general)
+            detectedClipboardChangeCount = scan.changeCount
+            detectedClipboardPaths = scan.isConcealed ? [] : scan.paths
+        }
+
+        guard allowAutoPin,
+              railMode == .list,
+              selectedTab == .pinned(.files),
+              preferences.autoPinClipboardPathsInFilesTab,
+              lastAutoPinnedClipboardChangeCount != currentChangeCount,
+              dismissedClipboardChangeCount != currentChangeCount,
+              !unpinnedClipboardPaths.isEmpty else {
+            return
+        }
+
+        lastAutoPinnedClipboardChangeCount = currentChangeCount
+        pinDetectedPaths(
+            unpinnedClipboardPaths,
+            forceFilesTab: true,
+            sourceDescription: "已自动收藏剪贴板路径"
+        )
+    }
+
+    private func submitSearchTextPathsIfPresent() {
+        guard !searchDetectedPaths.isEmpty else { return }
+        let paths = searchDetectedPaths
+        searchText = ""
+        searchDetectedPaths = []
+        pinDetectedPaths(
+            paths,
+            forceFilesTab: selectedTab == .pinned(.files) || paths.allSatisfy(\.isFolderOrRegularFile),
+            sourceDescription: "已收藏到文件夹"
+        )
+    }
+
+    private func pinDetectedPaths(
+        _ paths: [EdgeDetectedLocalPath],
+        forceFilesTab: Bool,
+        sourceDescription: String
+    ) {
+        guard !paths.isEmpty else { return }
+        let existingCount = paths.filter {
+            pinnedStore.existingPinnedFileOrFolder(matchingPath: $0.canonicalPath, on: side) != nil
+        }.count
+        let destination: EdgeDropDestination? = forceFilesTab ? .files : nil
+        let pinned = pinnedStore.pin(
+            droppedURLs: paths.map(\.url),
+            droppedStrings: [],
+            side: side,
+            destination: destination
+        )
+        guard let first = pinned.first else {
+            flashStatus("未能收藏该本地路径，请确认路径存在")
+            return
+        }
+
+        pinnedStore.highlightTemporarily(first.id)
+        revealHighlightedPinnedItemIfNeeded(first.id)
+
+        if existingCount == pinned.count {
+            flashStatus(
+                pinned.count == 1
+                    ? "「\(first.title)」已在文件夹中"
+                    : "这 \(pinned.count) 个路径已在文件栏中"
+            )
+        } else if pinned.count == 1 {
+            flashStatus("\(sourceDescription) · \(first.title)")
+        } else {
+            flashStatus("\(sourceDescription) \(pinned.count) 项")
+        }
+    }
+
+    private func pickFileOrFolderIntoFilesTab() {
+        let panel = NSOpenPanel()
+        panel.prompt = "收藏到文件栏"
+        panel.message = "选择文件或文件夹（零拷贝受管软链，取消固定不删原件）"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.canCreateDirectories = false
+        panel.level = .modalPanel
+
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+
+        let pinned = pinnedStore.pin(
+            droppedURLs: panel.urls,
+            droppedStrings: [],
+            side: side,
+            destination: .files
+        )
+        guard let first = pinned.first else {
+            flashStatus("未能收藏所选路径")
+            return
+        }
+        pinnedStore.highlightTemporarily(first.id)
+        revealHighlightedPinnedItemIfNeeded(first.id)
+        if pinned.count == 1 {
+            flashStatus("已收藏到文件夹 · \(first.title)")
+        } else {
+            flashStatus("已收藏 \(pinned.count) 项到文件栏")
+        }
+    }
+
     private func pasteFromClipboard() {
         let pasteboard = NSPasteboard.general
         let boardTypes = Set((pasteboard.types ?? []).map(\.rawValue))
@@ -1900,18 +2592,46 @@ public struct EdgeWorkspaceDockView: View {
             return
         }
 
+        let scan = EdgeLocalPathExtractor.scanPasteboard(pasteboard)
         let extracted = EdgePasteboardDropExtractor.extract(from: pasteboard)
+        let webURLs = extracted.urls.filter { url in
+            guard !url.isFileURL else { return false }
+            let scheme = url.scheme?.lowercased() ?? ""
+            return scheme == "https" || scheme == "http"
+        }
+
+        if !scan.paths.isEmpty && webURLs.isEmpty {
+            let forceFiles = (selectedTab == .pinned(.files))
+            pinDetectedPaths(
+                scan.paths,
+                forceFilesTab: forceFiles,
+                sourceDescription: forceFiles ? "已收藏到文件夹" : "已固定"
+            )
+            return
+        }
+
         let supportedURLs = extracted.urls.filter { url in
             if url.isFileURL { return true }
             let scheme = url.scheme?.lowercased() ?? ""
             return scheme == "https" || scheme == "http"
         }
+        let pasteDestination: EdgeDropDestination? = (selectedTab == .pinned(.files)) ? .files : nil
 
         let pinned: [EdgePinnedItem]
         if !supportedURLs.isEmpty {
-            pinned = pinnedStore.pin(droppedURLs: supportedURLs, droppedStrings: extracted.strings, side: side)
+            pinned = pinnedStore.pin(
+                droppedURLs: supportedURLs,
+                droppedStrings: extracted.strings,
+                side: side,
+                destination: pasteDestination
+            )
         } else if !extracted.strings.isEmpty {
-            pinned = pinnedStore.pinAutoClassified(urls: [], strings: extracted.strings, side: side)
+            pinned = pinnedStore.pinAutoClassified(
+                urls: [],
+                strings: extracted.strings,
+                side: side,
+                destination: pasteDestination
+            )
         } else {
             flashStatus("剪贴板暂无可固定的网址、文件或文本")
             return
@@ -1920,6 +2640,8 @@ public struct EdgeWorkspaceDockView: View {
         if pinned.isEmpty {
             flashStatus("剪贴板内容不符合安全固定规则，已跳过")
         } else if pinned.count == 1, let first = pinned.first {
+            pinnedStore.highlightTemporarily(first.id)
+            revealHighlightedPinnedItemIfNeeded(first.id)
             if first.resolvedGroup == .mediaMaterials {
                 if selectedTab != .pinned(.all) && selectedTab != .pinned(.web) {
                     withAnimation(.spring(response: 0.24, dampingFraction: 1.0)) {
@@ -1931,15 +2653,21 @@ public struct EdgeWorkspaceDockView: View {
                 flashStatus("已固定为\(first.kind.displayName)「\(first.title)」")
             }
         } else {
+            if let first = pinned.first {
+                pinnedStore.highlightTemporarily(first.id)
+                revealHighlightedPinnedItemIfNeeded(first.id)
+            }
             flashStatus("已从剪贴板自动固定 \(pinned.count) 项")
         }
     }
 
     private func quickCopy(item: EdgePinnedItem) {
+        clearHighlightIfMatching(item.id)
         let payload = item.copyPayload
         guard !payload.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(payload, forType: .string)
+        lastSelfCopiedChangeCount = NSPasteboard.general.changeCount
         withAnimation(.spring(response: 0.28, dampingFraction: 0.92)) {
             _ = pinnedStore.recordCopy(id: item.id)
         }
@@ -1976,6 +2704,7 @@ public struct EdgeWorkspaceDockView: View {
     }
 
     private func activate(item: EdgePinnedItem) {
+        clearHighlightIfMatching(item.id)
         switch item.kind {
         case .webURL, .localHTML:
             if preferences.openWebInExternalBrowserByDefault {
@@ -2013,7 +2742,7 @@ public struct EdgeWorkspaceDockView: View {
         case .fileLink, .folderLink:
             let targetURL = URL(fileURLWithPath: item.target)
             guard FileManager.default.fileExists(atPath: targetURL.path) else {
-                flashStatus("原文件不存在或已移动")
+                flashStatus(item.kind == .folderLink ? "原文件夹不存在或已移动" : "原文件不存在或已移动")
                 return
             }
             let openURL: URL
@@ -2031,6 +2760,11 @@ public struct EdgeWorkspaceDockView: View {
         }
     }
 
+    private func revealItemInFinder(_ item: EdgePinnedItem) {
+        clearHighlightIfMatching(item.id)
+        openExternallyOrReveal(item)
+    }
+
     private func openExternallyOrReveal(_ item: EdgePinnedItem) {
         switch item.kind {
         case .webURL:
@@ -2044,7 +2778,7 @@ public struct EdgeWorkspaceDockView: View {
             if FileManager.default.fileExists(atPath: url.path) {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             } else {
-                flashStatus("原文件不存在或已移动")
+                flashStatus(item.kind == .folderLink ? "原文件夹不存在或已移动" : "原文件不存在或已移动")
             }
         case .textSnippet:
             quickCopy(item: item)
@@ -2157,7 +2891,114 @@ public struct EdgeWorkspaceDockView: View {
         guard !text.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+        lastSelfCopiedChangeCount = NSPasteboard.general.changeCount
         flashStatus(notice)
+    }
+
+    private func promoteStagedItemToWorkbench(_ item: EdgeStagingItem) {
+        guard item.isReady else { return }
+        if item.kind == .textSnippet {
+            let text = (try? String(contentsOf: item.fileURL, encoding: .utf8)) ?? item.textPreview ?? item.title
+            let pinned = pinnedStore.pin(droppedURLs: [], droppedStrings: [text], side: side, destination: .workbench)
+            if let first = pinned.first {
+                pinnedStore.highlightTemporarily(first.id)
+                stagingStore.setPinned(true, id: item.id)
+                flashStatus("已固定到工作台 · \(first.title)")
+            }
+            return
+        }
+        let pinned = pinnedStore.pin(droppedURLs: [item.fileURL], droppedStrings: [], side: side, destination: .workbench)
+        if let first = pinned.first {
+            pinnedStore.highlightTemporarily(first.id)
+            stagingStore.setPinned(true, id: item.id)
+            flashStatus("已固定到工作台 · \(first.title)")
+        } else {
+            flashStatus("未能固定「\(item.filename)」到工作台")
+        }
+    }
+
+    private func moveStagedItemToFiles(_ item: EdgeStagingItem) {
+        guard item.isReady else { return }
+        let pinned = pinnedStore.pin(droppedURLs: [item.fileURL], droppedStrings: [], side: side, destination: .files)
+        if let first = pinned.first {
+            pinnedStore.highlightTemporarily(first.id)
+            stagingStore.setPinned(true, id: item.id)
+            flashStatus("已移入文件 · \(first.title)")
+        } else {
+            flashStatus("未能移入文件：\(item.filename)")
+        }
+    }
+
+    private func previewStagedHTMLItem(_ item: EdgeStagingItem) {
+        guard item.isReady else { return }
+        let previewItem = EdgePinnedWebWorkbenchView.makeStagedPreviewItem(for: item, side: side)
+        EdgePinnedPopoutWindowController.shared.open(
+            item: previewItem,
+            pinnedStore: pinnedStore
+        )
+    }
+
+    private func switchToDropDestinationTab(_ destination: EdgeDropDestination) {
+        let targetTab = EdgeWorkspaceDockTab(dropDestination: destination)
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(
+            reduceMotion
+                ? .easeOut(duration: 0.12)
+                : .spring(response: 0.24, dampingFraction: 0.92)
+        ) {
+            if railMode != .list {
+                railMode = .list
+            }
+            if selectedTab != targetTab {
+                selectedTab = targetTab
+            }
+        }
+    }
+
+    private func revealHighlightedPinnedItemIfNeeded(_ highlightedID: UUID) {
+        guard let item = pinnedStore.items(for: side).first(where: { $0.id == highlightedID }) else {
+            return
+        }
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(
+            reduceMotion
+                ? .easeOut(duration: 0.12)
+                : .spring(response: 0.24, dampingFraction: 0.92)
+        ) {
+            if railMode != .list {
+                railMode = .list
+            }
+            if !searchText.isEmpty {
+                searchText = ""
+            }
+            if !selectedTab.displays(item) {
+                selectedTab = EdgeWorkspaceDockTab.preferredPinnedTab(for: item)
+            }
+        }
+    }
+
+    private func scrollToHighlightedItem(_ highlightedID: UUID, using proxy: ScrollViewProxy) {
+        guard sortedSideItems.contains(where: { $0.id == highlightedID }) else {
+            return
+        }
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            guard pinnedStore.highlightedItemID == highlightedID else { return }
+            if reduceMotion {
+                proxy.scrollTo(highlightedID, anchor: .center)
+            } else {
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+                    proxy.scrollTo(highlightedID, anchor: .center)
+                }
+            }
+        }
+    }
+
+    private func clearHighlightIfMatching(_ itemID: UUID) {
+        guard pinnedStore.highlightedItemID == itemID else { return }
+        withAnimation(.easeOut(duration: 0.18)) {
+            pinnedStore.clearHighlight()
+        }
     }
 
     private func flashStatus(_ text: String) {

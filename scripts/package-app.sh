@@ -263,6 +263,20 @@ if [ -d "$REPO_ROOT/skills" ]; then
     "$REPO_ROOT/skills/" "$APP_RESOURCES/skills/"
 fi
 
+if [ -d "$REPO_ROOT/bundled-skins" ]; then
+  rsync -a \
+    --exclude '._*' \
+    --exclude '.DS_Store' \
+    "$REPO_ROOT/bundled-skins/" "$APP_RESOURCES/bundled-skins/"
+fi
+
+if [ -d "$REPO_ROOT/bundled-icon-packs" ]; then
+  rsync -a \
+    --exclude '._*' \
+    --exclude '.DS_Store' \
+    "$REPO_ROOT/bundled-icon-packs/" "$APP_RESOURCES/bundled-icon-packs/"
+fi
+
 # Render Info.plist safely with XML escaping.
 python3 -B - "$INFO_PLIST_TEMPLATE" "$APP_CONTENTS/Info.plist" "$VERSION" "$BUILD_NUMBER" "$SU_FEED_URL" "$SU_PUBLIC_ED_KEY" <<'PYEOF'
 import sys

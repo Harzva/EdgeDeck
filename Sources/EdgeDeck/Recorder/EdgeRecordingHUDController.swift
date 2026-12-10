@@ -17,7 +17,7 @@ public final class EdgeRecordingHUDController {
         onCancel: @escaping @MainActor () -> Void
     ) {
         switch engine.state {
-        case .recording, .finishing, .exportingGIF:
+        case .arming, .recording, .finishing, .exportingGIF:
             show(engine: engine, onStop: onStop, onCancel: onCancel)
         case .idle, .picking:
             hide()
@@ -72,6 +72,9 @@ private struct EdgeRecordingHUDView: View {
 
     private var titleText: String {
         switch engine.state {
+        case let .arming(targetName, notice):
+            let trimmed = notice.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "准备从头播放… \(targetName)" : trimmed
         case let .recording(targetName, _, _):
             return targetName
         case .finishing:
@@ -84,6 +87,9 @@ private struct EdgeRecordingHUDView: View {
     }
 
     private var timerText: String {
+        if case .arming = engine.state {
+            return "准备中"
+        }
         let current = formatTime(engine.elapsedSeconds)
         if case let .recording(_, _, maxLimit) = engine.state, maxLimit > 0 {
             return "\(current)/\(formatTime(maxLimit))"
@@ -91,17 +97,28 @@ private struct EdgeRecordingHUDView: View {
         return current
     }
 
+    private var isArming: Bool {
+        if case .arming = engine.state { return true }
+        return false
+    }
+
     private var isRecording: Bool {
         if case .recording = engine.state { return true }
         return false
     }
 
+    private var dotColor: Color {
+        isArming
+            ? Color(red: 0.96, green: 0.68, blue: 0.22)
+            : Color(red: 0.94, green: 0.27, blue: 0.27)
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             Circle()
-                .fill(Color(red: 0.94, green: 0.27, blue: 0.27))
+                .fill(dotColor)
                 .frame(width: 8, height: 8)
-                .opacity(isRecording ? (dotPulse ? 1.0 : 0.35) : 0.9)
+                .opacity((isRecording || isArming) ? (dotPulse ? 1.0 : 0.35) : 0.9)
                 .onAppear {
                     withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true)) {
                         dotPulse = true
@@ -149,6 +166,26 @@ private struct EdgeRecordingHUDView: View {
                 }
                 .buttonStyle(.plain)
                 .help("取消并丢弃当前录制")
+            } else if isArming {
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(.white)
+
+                Button {
+                    onCancel()
+                } label: {
+                    Text("取消")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(Color.white.opacity(0.16))
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("取消准备并停止本次录制")
             } else {
                 ProgressView()
                     .controlSize(.mini)

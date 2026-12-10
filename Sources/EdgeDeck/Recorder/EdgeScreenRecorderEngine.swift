@@ -93,9 +93,19 @@ public enum EdgeRecordingTarget: Equatable, Sendable {
 public enum EdgeRecordingState: Equatable, Sendable {
     case idle
     case picking
+    case arming(targetName: String, notice: String)
     case recording(targetName: String, startedAt: Date, maxDurationSeconds: Int)
     case finishing
     case exportingGIF
+
+    public var isActiveSession: Bool {
+        switch self {
+        case .arming, .recording:
+            return true
+        case .idle, .picking, .finishing, .exportingGIF:
+            return false
+        }
+    }
 }
 
 public enum EdgeAgentRecordingCompletion: Equatable, Sendable {
@@ -174,8 +184,31 @@ private struct EdgeSendableBox<Value>: @unchecked Sendable {
     let value: Value
 }
 
-private final class EdgeSCAssetWriterPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+private final class EdgePreRollDurationBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var latest: EdgePlayerTime?
+
+    func record(_ reading: EdgePlayerTime?) {
+        guard let reading, reading.total > 0 else { return }
+        lock.withLock { latest = reading }
+    }
+
+    var restartedTotalSeconds: Int? {
+        lock.withLock {
+            guard let latest, latest.total > 0, latest.elapsed <= 1 else { return nil }
+            return latest.total
+        }
+    }
+}
+
+final class EdgeSCAssetWriterPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    private enum WriteGateState {
+        case open
+        case armed(deadlineUptime: TimeInterval, onFrame: @Sendable (CVPixelBuffer, CMTime) -> Void)
+    }
+
     private let queue = DispatchQueue(label: "io.edgedeck.recorder.assetwriter")
+    private let stateLock = NSLock()
     private let outputURL: URL
     private let capturesAudio: Bool
     private let videoWidth: Int
@@ -187,14 +220,21 @@ private final class EdgeSCAssetWriterPipeline: NSObject, SCStreamOutput, SCStrea
     private var cropOutput: AVAssetWriterInputPixelBufferAdaptor?
     private var audioInput: AVAssetWriterInput?
     private var sessionStarted = false
+    private var _hasStartedSession = false
     private var firstPTS: CMTime?
     private var lastPTS: CMTime?
     private var finishedWriting = false
     private var writeError: Error?
     private var droppedFrameCount = 0
+    private var writeGate: WriteGateState = .open
+    private var latestGatedSample: CMSampleBuffer?
 
     var onUnexpectedStop: (@Sendable (Error?) -> Void)?
     var playerClockSampler: EdgePlayerClockSampler?
+
+    var hasStartedSession: Bool {
+        stateLock.withLock { _hasStartedSession }
+    }
 
     init(outputURL: URL, width: Int, height: Int, capturesAudio: Bool, windowCrop: EdgeAgentWindowCrop?) throws {
         self.outputURL = outputURL
@@ -316,11 +356,80 @@ private final class EdgeSCAssetWriterPipeline: NSObject, SCStreamOutput, SCStrea
         onUnexpectedStop?(error)
     }
 
+    func armGate(
+        deadlineUptime: TimeInterval,
+        onFrame: @escaping @Sendable (CVPixelBuffer, CMTime) -> Void
+    ) {
+        queue.sync {
+            guard !finishedWriting, !sessionStarted else { return }
+            writeGate = .armed(deadlineUptime: deadlineUptime, onFrame: onFrame)
+            latestGatedSample = nil
+        }
+    }
+
+    func openGate() {
+        queue.async { [weak self] in
+            guard let self, !self.finishedWriting else { return }
+            if case .armed = self.writeGate {
+                self.writeGate = .open
+            }
+            guard !self.sessionStarted, self.latestGatedSample != nil else { return }
+            self.queue.asyncAfter(deadline: .now() + .milliseconds(100)) { [weak self] in
+                guard let self,
+                      !self.finishedWriting,
+                      self.writeError == nil,
+                      !self.sessionStarted,
+                      let cached = self.latestGatedSample else {
+                    return
+                }
+                self.latestGatedSample = nil
+                let nowPTS = CMClockGetTime(CMClockGetHostTimeClock())
+                if let retimed = Self.retimeSampleBuffer(cached, to: nowPTS) {
+                    self.appendVideoSample(retimed, pts: nowPTS)
+                } else {
+                    let fallbackPTS = CMSampleBufferGetPresentationTimeStamp(cached)
+                    self.appendVideoSample(cached, pts: fallbackPTS)
+                }
+            }
+        }
+    }
+
+    private static func retimeSampleBuffer(_ sampleBuffer: CMSampleBuffer, to newPTS: CMTime) -> CMSampleBuffer? {
+        var timing = CMSampleTimingInfo(
+            duration: CMSampleBufferGetDuration(sampleBuffer),
+            presentationTimeStamp: newPTS,
+            decodeTimeStamp: .invalid
+        )
+        var copy: CMSampleBuffer?
+        let status = CMSampleBufferCreateCopyWithNewTiming(
+            allocator: kCFAllocatorDefault,
+            sampleBuffer: sampleBuffer,
+            sampleTimingEntryCount: 1,
+            sampleTimingArray: &timing,
+            sampleBufferOut: &copy
+        )
+        guard status == noErr else { return nil }
+        return copy
+    }
+
     private func appendVideoSample(_ sampleBuffer: CMSampleBuffer, pts: CMTime) {
         guard !finishedWriting, writeError == nil,
               let writer = assetWriter,
               let videoInput else {
             return
+        }
+
+        if case let .armed(deadlineUptime, onFrame) = writeGate {
+            latestGatedSample = sampleBuffer
+            if let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) {
+                onFrame(pixelBuffer, pts)
+            }
+            if ProcessInfo.processInfo.systemUptime >= deadlineUptime {
+                writeGate = .open
+                latestGatedSample = nil
+            } else {
+                return
+            }
         }
 
         if !sessionStarted {
@@ -334,6 +443,8 @@ private final class EdgeSCAssetWriterPipeline: NSObject, SCStreamOutput, SCStrea
             }
             writer.startSession(atSourceTime: pts)
             sessionStarted = true
+            stateLock.withLock { _hasStartedSession = true }
+            latestGatedSample = nil
             firstPTS = pts
         }
 
@@ -434,13 +545,23 @@ private final class EdgeSCAssetWriterPipeline: NSObject, SCStreamOutput, SCStrea
         try await withCheckedThrowingContinuation { continuation in
             queue.async { [self] in
                 finishedWriting = true
+                writeGate = .open
+                latestGatedSample = nil
                 if let err = writeError {
-                    assetWriter?.cancelWriting()
+                    if assetWriter?.status == .writing {
+                        assetWriter?.cancelWriting()
+                    }
+                    assetWriter = nil
+                    try? FileManager.default.removeItem(at: outputURL)
                     continuation.resume(throwing: err)
                     return
                 }
                 guard sessionStarted, let writer = assetWriter else {
-                    assetWriter?.cancelWriting()
+                    if assetWriter?.status == .writing {
+                        assetWriter?.cancelWriting()
+                    }
+                    assetWriter = nil
+                    try? FileManager.default.removeItem(at: outputURL)
                     continuation.resume(
                         throwing: NSError(
                             domain: "EdgeDeckRecorder",
@@ -493,7 +614,12 @@ private final class EdgeSCAssetWriterPipeline: NSObject, SCStreamOutput, SCStrea
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             queue.async { [self] in
                 finishedWriting = true
-                assetWriter?.cancelWriting()
+                writeGate = .open
+                latestGatedSample = nil
+                if assetWriter?.status == .writing {
+                    assetWriter?.cancelWriting()
+                }
+                assetWriter = nil
                 try? FileManager.default.removeItem(at: outputURL)
                 continuation.resume()
             }
@@ -518,6 +644,7 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
     @Published public var lastError: String?
     @Published public var lastNotice: String?
     @Published public private(set) var playerDurationNotice: String?
+    @Published public private(set) var playbackSyncNotice: String?
 
     var revealRecorderOnShelfAppearance = false
     public var onRecordingFinished: (@MainActor (EdgeRecordingItem) -> Void)?
@@ -531,6 +658,8 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
     private var activeAgentOptions: EdgeAgentRecordingOptions?
     private var activeStartTime: Date?
     private var timerTask: Task<Void, Never>?
+    private var activePrepareTask: Task<Void, Never>?
+    private var activePreRollClockSampler: EdgePlayerClockSampler?
     private var playerClock = EdgePlayerClockTracker()
     private var activeStopTask: Task<Void, Never>?
     private var isStartingRecording = false
@@ -572,9 +701,11 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
         onStatusNotice: (@MainActor (String) -> Void)? = nil
     ) {
         guard !isStartingRecording, activeStopTask == nil else { return }
-        if case .recording = state {
+        if state.isActiveSession {
+            let cancelOnly: Bool
+            if case .arming = state { cancelOnly = true } else { cancelOnly = false }
             Task { @MainActor in
-                await stopRecording(cancelled: false)
+                await stopRecording(cancelled: cancelOnly)
             }
             return
         }
@@ -624,9 +755,11 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
         onStatusNotice: (@MainActor (String) -> Void)? = nil
     ) {
         guard !isStartingRecording, activeStopTask == nil else { return }
-        if case .recording = state {
+        if state.isActiveSession {
+            let cancelOnly: Bool
+            if case .arming = state { cancelOnly = true } else { cancelOnly = false }
             Task { @MainActor in
-                await stopRecording(cancelled: false)
+                await stopRecording(cancelled: cancelOnly)
             }
             return
         }
@@ -830,6 +963,7 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
         }
         lastError = nil
         lastNotice = nil
+        playbackSyncNotice = nil
 
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
@@ -838,6 +972,7 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
             var sourceCropRect: CGRect?
             var windowCrop: EdgeAgentWindowCrop?
             var targetDisplayID: CGDirectDisplayID?
+            var resolvedDisplayOrigin: CGPoint = .zero
 
             switch target {
             case let .window(win):
@@ -888,6 +1023,7 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
                 }
                 filter = SCContentFilter(display: scDisplay, excludingWindows: [])
                 targetDisplayID = scDisplay.displayID
+                resolvedDisplayOrigin = scDisplay.frame.origin
                 let displayWidth = scDisplay.frame.width > 0 ? scDisplay.frame.width : CGFloat(scDisplay.width)
                 let displayHeight = scDisplay.frame.height > 0 ? scDisplay.frame.height : CGFloat(scDisplay.height)
                 let displayLocalBounds = CGRect(x: 0, y: 0, width: displayWidth, height: displayHeight)
@@ -960,21 +1096,59 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
             self.activeAgentOptions = agentOptions
             playerClock = EdgePlayerClockTracker()
             playerDurationNotice = nil
-            if agentOptions == nil, UserDefaults.standard.bool(forKey: "EdgeDeck.followPlayerDuration") {
+
+            let autoPlayEnabled = agentOptions == nil
+                && UserDefaults.standard.bool(forKey: EdgePlaybackAutoStarter.userDefaultsKey)
+            let syncWindow: EdgeRecordableWindow?
+            if autoPlayEnabled {
+                switch target {
+                case let .window(win):
+                    syncWindow = win
+                case let .display(_, _, .some(cropRect)):
+                    let effectiveCrop = sourceCropRect ?? cropRect
+                    let globalCrop = effectiveCrop.offsetBy(dx: resolvedDisplayOrigin.x, dy: resolvedDisplayOrigin.y)
+                    let candidates = !self.pickerWindows.isEmpty ? self.pickerWindows : self.availableWindows
+                    syncWindow = EdgePlaybackAutoStarter.resolveWindowForCropRect(globalCrop, windows: candidates)
+                case .application, .display(_, _, .none):
+                    syncWindow = nil
+                }
+            } else {
+                syncWindow = nil
+            }
+            let armingWindow: EdgeRecordableWindow? = {
+                guard let syncWindow, EdgePlaybackAutoStarter.shouldArmPreRoll(for: syncWindow) else {
+                    return nil
+                }
+                return syncWindow
+            }()
+
+            let followDurationToggle = agentOptions == nil
+                && UserDefaults.standard.bool(forKey: "EdgeDeck.followPlayerDuration")
+            let shouldTrackPlayerDuration: Bool
+            if followDurationToggle {
                 if case .window = target {
-                    playerDurationNotice = playerClock.notice
-                    pipeline.playerClockSampler = EdgePlayerClockSampler { [weak self, weak pipeline] time, timestamp in
-                        Task { @MainActor [weak self, weak pipeline] in
-                            guard let self, let pipeline, self.activePipeline === pipeline,
-                                  case .recording = self.state else { return }
-                            self.playerClock.observe(time, at: timestamp)
-                            if self.playerDurationNotice != self.playerClock.notice {
-                                self.playerDurationNotice = self.playerClock.notice
-                            }
+                    shouldTrackPlayerDuration = true
+                } else if armingWindow != nil {
+                    shouldTrackPlayerDuration = true
+                } else {
+                    shouldTrackPlayerDuration = false
+                    playerDurationNotice = "按播放器时长停录适用于单个窗口，当前使用原时长上限"
+                }
+            } else {
+                shouldTrackPlayerDuration = armingWindow != nil
+            }
+
+            if shouldTrackPlayerDuration {
+                playerDurationNotice = playerClock.notice
+                pipeline.playerClockSampler = EdgePlayerClockSampler { [weak self, weak pipeline] time, timestamp in
+                    Task { @MainActor [weak self, weak pipeline] in
+                        guard let self, let pipeline, self.activePipeline === pipeline,
+                              case .recording = self.state else { return }
+                        self.playerClock.observe(time, at: timestamp)
+                        if self.playerDurationNotice != self.playerClock.notice {
+                            self.playerDurationNotice = self.playerClock.notice
                         }
                     }
-                } else {
-                    playerDurationNotice = "按播放器时长停录适用于单个窗口，当前使用原时长上限"
                 }
             }
 
@@ -997,44 +1171,146 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
                 try stream.addStreamOutput(pipeline, type: .audio, sampleHandlerQueue: sampleQueue)
             }
 
+            var frameProbe: EdgePreRollFrameProbe?
+            var preRollDurationBox: EdgePreRollDurationBox?
+            var preRollClockSampler: EdgePlayerClockSampler?
+            if let armingWindow {
+                await EdgePlaybackAutoStarter.preflightAutomationIfNeeded(for: armingWindow)
+                try Task.checkCancellation()
+                let probe = EdgePreRollFrameProbe()
+                let durationBox = EdgePreRollDurationBox()
+                let preRollSampler = EdgePlayerClockSampler { reading, _ in
+                    durationBox.record(reading)
+                }
+                frameProbe = probe
+                preRollDurationBox = durationBox
+                preRollClockSampler = preRollSampler
+                self.activePreRollClockSampler = preRollSampler
+                let deadlineUptime = ProcessInfo.processInfo.systemUptime + EdgePlaybackAutoStarter.defaultArmBudgetSeconds
+                pipeline.armGate(deadlineUptime: deadlineUptime) { pixelBuffer, pts in
+                    _ = probe.ingest(pixelBuffer: pixelBuffer, at: CMTimeGetSeconds(pts))
+                    preRollSampler.sample(pixelBuffer)
+                }
+            }
+
             try await stream.startCapture()
             try Task.checkCancellation()
             if let startupCaptureError { throw startupCaptureError }
 
-            let startTime = Date()
-            let startTick = ContinuousClock.now
-            self.activeStartTime = startTime
-            self.elapsedSeconds = 0
             let maxDuration = agentOptions?.durationSeconds ?? max(0, preferences.recordingMaxDurationSeconds)
-            self.state = .recording(
-                targetName: target.displayName,
-                startedAt: startTime,
-                maxDurationSeconds: maxDuration
-            )
+            if let armingWindow, let probe = frameProbe {
+                isStartingRecording = false
+                let initialNotice = "正在重置播放进度至 00:00…"
+                self.elapsedSeconds = 0
+                self.playbackSyncNotice = initialNotice
+                self.state = .arming(targetName: target.displayName, notice: initialNotice)
 
-            timerTask?.cancel()
-            timerTask = Task { @MainActor [weak self] in
-                while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 500_000_000)
-                    guard let self, !Task.isCancelled else { break }
-                    guard case let .recording(_, _, maxLimit) = self.state else { break }
-                    let secs = Int(startTick.duration(to: .now).components.seconds)
-                    self.elapsedSeconds = secs
-                    let reachedPlayerEnd = self.playerClock.shouldStop(at: ProcessInfo.processInfo.systemUptime)
-                    if self.activePipeline?.playerClockSampler != nil, self.playerDurationNotice != self.playerClock.notice {
+                let followDurationActive = pipeline.playerClockSampler != nil
+                let capturedDurationBox = preRollDurationBox
+                let capturedPreRollSampler = preRollClockSampler
+                activePrepareTask?.cancel()
+                activePrepareTask = Task { @MainActor [weak self, weak pipeline] in
+                    guard let self, let pipeline else { return }
+                    let outcome = await EdgePlaybackAutoStarter.prepareAndStartPlayback(
+                        for: armingWindow,
+                        frameProbe: probe,
+                        budgetSeconds: EdgePlaybackAutoStarter.defaultArmBudgetSeconds
+                    ) { [weak self, weak pipeline] notice in
+                        Task { @MainActor [weak self, weak pipeline] in
+                            guard let self, let pipeline else { return }
+                            self.updateArmingNotice(notice, for: pipeline)
+                        }
+                    }
+                    capturedPreRollSampler?.cancel()
+                    guard !Task.isCancelled,
+                          self.activePipeline === pipeline,
+                          case .arming = self.state else {
+                        return
+                    }
+                    self.activePreRollClockSampler = nil
+                    self.activePrepareTask = nil
+                    pipeline.openGate()
+
+                    let resolvedKnownDuration: Int? = {
+                        if let known = outcome.knownDurationSeconds, known > 0 {
+                            return known
+                        }
+                        if outcome.didRestartFromBeginning || outcome.didConfirmPlayback {
+                            return capturedDurationBox?.restartedTotalSeconds
+                        }
+                        return nil
+                    }()
+
+                    if followDurationActive {
+                        let armFirst = resolvedKnownDuration == nil
+                            && (outcome.didRestartFromBeginning || outcome.didConfirmPlayback)
+                        self.playerClock.seedFromSync(
+                            totalSeconds: resolvedKnownDuration,
+                            at: ProcessInfo.processInfo.systemUptime,
+                            armOnFirstReading: armFirst
+                        )
                         self.playerDurationNotice = self.playerClock.notice
+                        if let total = resolvedKnownDuration, total > 0 {
+                            self.playbackSyncNotice = self.playerClock.notice
+                        } else {
+                            self.playbackSyncNotice = outcome.notice ?? "已开始录制 · 自动识别播放器进度并在播完后保存"
+                        }
+                    } else {
+                        self.playbackSyncNotice = outcome.notice
                     }
-                    if (maxLimit > 0 && secs >= maxLimit) || reachedPlayerEnd {
-                        await self.stopRecording(cancelled: false)
-                        break
-                    }
+
+                    let effectiveMaxDuration = Self.resolvedRecordingMaxDuration(
+                        fallbackMaxDuration: maxDuration,
+                        knownVideoDurationSeconds: resolvedKnownDuration
+                    )
+                    self.beginRecordingPhase(target: target, maxDuration: effectiveMaxDuration)
                 }
+                return true
             }
+
+            beginRecordingPhase(target: target, maxDuration: maxDuration)
             return true
         } catch {
             await cleanupActiveSession(deleteOutput: true)
             state = .idle
             return reportStartFailure("无法启动录屏：\(error.localizedDescription)", agentOptions: agentOptions)
+        }
+    }
+
+    private func updateArmingNotice(_ notice: String, for pipeline: EdgeSCAssetWriterPipeline) {
+        guard activePipeline === pipeline, case let .arming(targetName, _) = state else { return }
+        state = .arming(targetName: targetName, notice: notice)
+        playbackSyncNotice = notice
+    }
+
+    private func beginRecordingPhase(target: EdgeRecordingTarget, maxDuration: Int) {
+        let startTime = Date()
+        let startTick = ContinuousClock.now
+        self.activeStartTime = startTime
+        self.elapsedSeconds = 0
+        self.state = .recording(
+            targetName: target.displayName,
+            startedAt: startTime,
+            maxDurationSeconds: maxDuration
+        )
+
+        timerTask?.cancel()
+        timerTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard let self, !Task.isCancelled else { break }
+                guard case let .recording(_, _, maxLimit) = self.state else { break }
+                let secs = Int(startTick.duration(to: .now).components.seconds)
+                self.elapsedSeconds = secs
+                let reachedPlayerEnd = self.playerClock.shouldStop(at: ProcessInfo.processInfo.systemUptime)
+                if self.activePipeline?.playerClockSampler != nil, self.playerDurationNotice != self.playerClock.notice {
+                    self.playerDurationNotice = self.playerClock.notice
+                }
+                if (maxLimit > 0 && secs >= maxLimit) || reachedPlayerEnd {
+                    await self.stopRecording(cancelled: false)
+                    break
+                }
+            }
         }
     }
 
@@ -1048,17 +1324,28 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
             await activeStopTask.value
             return
         }
-        guard case .recording = state else {
+        let wasArming: Bool
+        switch state {
+        case .arming:
+            wasArming = true
+        case .recording:
+            wasArming = false
+        case .idle, .picking, .finishing, .exportingGIF:
             return
         }
 
         let stopJob = Task { @MainActor [weak self] in
             guard let self else { return }
+            self.activePrepareTask?.cancel()
+            self.activePrepareTask = nil
+            self.activePreRollClockSampler?.cancel()
+            self.activePreRollClockSampler = nil
             self.timerTask?.cancel()
             self.timerTask = nil
             self.state = .finishing
             self.activePipeline?.playerClockSampler?.cancel()
             self.playerDurationNotice = nil
+            self.playbackSyncNotice = nil
 
             let stream = self.activeStream
             let pipeline = self.activePipeline
@@ -1081,14 +1368,16 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
                 try? await stream.stopCapture()
             }
 
-            if cancelled {
+            if cancelled || wasArming {
                 await pipeline?.cancel()
                 if let outputURL {
                     try? FileManager.default.removeItem(at: outputURL)
                 }
                 self.elapsedSeconds = 0
                 self.state = .idle
-                self.lastNotice = "已取消本次录屏"
+                if self.lastError == nil {
+                    self.lastNotice = "已取消本次录屏"
+                }
                 agentOptions?.onFinish(.cancelled)
                 return
             }
@@ -1178,7 +1467,7 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
         switch state {
         case .idle, .picking:
             return .idle
-        default:
+        case .arming, .recording, .finishing, .exportingGIF:
             return state
         }
     }
@@ -1193,8 +1482,13 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
     }
 
     private func cleanupActiveSession(deleteOutput: Bool) async {
+        activePrepareTask?.cancel()
+        activePrepareTask = nil
+        activePreRollClockSampler?.cancel()
+        activePreRollClockSampler = nil
         activePipeline?.playerClockSampler?.cancel()
         playerDurationNotice = nil
+        playbackSyncNotice = nil
         timerTask?.cancel()
         timerTask = nil
         if let stream = activeStream {
@@ -1264,11 +1558,24 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
         return false
     }
 
+    public nonisolated static func resolvedRecordingMaxDuration(
+        fallbackMaxDuration: Int,
+        knownVideoDurationSeconds: Int?
+    ) -> Int {
+        guard let total = knownVideoDurationSeconds, (1...3600).contains(total) else {
+            return fallbackMaxDuration
+        }
+        return min(total + 1, 3600)
+    }
+
     public nonisolated static func isWeChatWindow(_ window: EdgeRecordableWindow) -> Bool {
-        if let bid = window.bundleIdentifier,
-           bid.caseInsensitiveCompare("com.tencent.xinWeChat") == .orderedSame
-            || bid.lowercased().contains("xinwechat") {
-            return true
+        if let bid = window.bundleIdentifier {
+            let lowerBid = bid.lowercased()
+            if lowerBid == "com.tencent.xinwechat"
+                || lowerBid.contains("xinwechat")
+                || lowerBid.contains("wechatappex") {
+                return true
+            }
         }
         let lower = window.appName.lowercased()
         return lower.contains("wechat") || window.appName.contains("微信")

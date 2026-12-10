@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "matrix-code-rain",
+  "name": "黑客帝国 · 矩阵代码雨",
+  "subtitle": "祖母绿数字雨倾泻，霓虹镜廊入矩阵",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#06100A",
+    "surfaceHex": "#0D1E14",
+    "elevatedHex": "#142D1E",
+    "accentHex": "#22C55E",
+    "accentSecondaryHex": "#10B981",
+    "primaryTextHex": "#ECFDF5",
+    "secondaryTextHex": "#95C4A7"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#06100A",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

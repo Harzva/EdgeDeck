@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "eva-unit01-berserk",
+  "name": "初号机 · 暴走机甲",
+  "subtitle": "暗夜紫绿机甲影，警戒探照破都市",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#100B19",
+    "surfaceHex": "#1C142B",
+    "elevatedHex": "#281D3D",
+    "accentHex": "#84CC16",
+    "accentSecondaryHex": "#A855F7",
+    "primaryTextHex": "#F7FEE7",
+    "secondaryTextHex": "#B9B2CF"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#100B19",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

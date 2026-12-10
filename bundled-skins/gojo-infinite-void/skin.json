@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "gojo-infinite-void",
+  "name": "苍穹六眼 · 无量空处",
+  "subtitle": "深空星环映苍瞳，无量光轨漫宇宙",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#080D1A",
+    "surfaceHex": "#101A32",
+    "elevatedHex": "#182748",
+    "accentHex": "#38BDF8",
+    "accentSecondaryHex": "#818CF8",
+    "primaryTextHex": "#F0F9FF",
+    "secondaryTextHex": "#A2B8DC"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#080D1A",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

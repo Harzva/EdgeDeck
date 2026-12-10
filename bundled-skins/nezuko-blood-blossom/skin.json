@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "nezuko-blood-blossom",
+  "name": "祢豆子 · 爆血樱焰",
+  "subtitle": "紫藤斩鬼之刃 · 顶缘｜樱粉血鬼焰盛放，月下竹影护归途",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#160912",
+    "surfaceHex": "#271120",
+    "elevatedHex": "#3A1930",
+    "accentHex": "#F472B6",
+    "accentSecondaryHex": "#FB7185",
+    "primaryTextHex": "#FDF2F8",
+    "secondaryTextHex": "#FBCFE8"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0.0,
+    "scrimHex": "#160912",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}
