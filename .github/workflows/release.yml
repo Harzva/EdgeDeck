@@ -288,15 +288,18 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
-            EXTRA_FLAGS=()
+            # macOS ships Bash 3.2: under set -u, expanding an empty array
+            # is an error. Keep the command argument array nonempty.
+            RELEASE_ARGS=(
+              release create "$TAG" "${ASSETS[@]}"
+              --title "EdgeDeck ${TAG}"
+              --target "$GITHUB_SHA"
+              --generate-notes
+            )
             if [ "$IS_PRERELEASE" = "true" ]; then
-              EXTRA_FLAGS+=(--prerelease)
+              RELEASE_ARGS+=(--prerelease)
             fi
-            gh release create "$TAG" "${ASSETS[@]}" \
-              --title "EdgeDeck ${TAG}" \
-              --target "$GITHUB_SHA" \
-              --generate-notes \
-              "${EXTRA_FLAGS[@]}"
+            gh "${RELEASE_ARGS[@]}"
           fi
 
       - name: Clean up ephemeral signing keychain & temporary secrets
