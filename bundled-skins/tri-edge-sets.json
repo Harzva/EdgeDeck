@@ -1,7 +1,20 @@
 {
   "schemaVersion": 1,
-  "description": "EdgeDeck Tri-Edge Sub-Theme Character Sets (Left + Right + Top)",
+  "description": "EdgeDeck theme suites with independent Left, Right, Top and optional desktop wallpaper",
   "sets": [
+    {
+      "setId": "basketball-legends",
+      "setName": "球馆之夜 · 篮球传奇",
+      "edges": {
+        "left": "hoops-kobe-fadeaway",
+        "right": "hoops-jordan-flight",
+        "top": "hoops-curry-range"
+      },
+      "wallpaper": {
+        "id": "basketball-legends",
+        "name": "球馆之夜 · 紫金训练馆"
+      }
+    },
     {
       "setId": "konoha-team7",
       "setName": "木叶第七班",
@@ -23,7 +36,11 @@
           "subtitle": "木叶第七班 · 顶缘｜银发暗夜雷切，雾隐苍蓝电弧",
           "artPrompt": "Vertical 9:16 dark anime wallpaper for macOS top bar, deep misty night sky in upper 55% negative space, silver-haired masked ninja master in lower 45% holding blinding blue-white lightning chidori in hand with subtle crimson sharingan eye glint, atmospheric fog, ultra crisp anime illustration, no text"
         }
-      ]
+      ],
+      "wallpaper": {
+        "id": "konoha-team7",
+        "name": "木叶第七班 · 叶隐雷云"
+      }
     },
     {
       "setId": "saiyan-legends",
@@ -46,7 +63,11 @@
           "subtitle": "赛亚人传说 · 顶缘｜银白野兽觉醒，绯红电弧震苍穹",
           "artPrompt": "Vertical 9:16 dark anime wallpaper for macOS sidebar, dark stormy abyss in upper 55% negative space, silver-white spiky haired martial artist in purple gi in lower 45% surrounded by blazing silver-white aura and crimson magenta lightning arcs, ultra crisp anime style, no text"
         }
-      ]
+      ],
+      "wallpaper": {
+        "id": "saiyan-legends",
+        "name": "赛亚人传说 · 星陨战场"
+      }
     },
     {
       "setId": "mortal-cultivation",
@@ -69,7 +90,11 @@
           "subtitle": "凡人青元仙途 · 顶缘｜九尾银狐踏月影，幽蓝星霜绕仙剑",
           "artPrompt": "Vertical 9:16 dark xianxia donghua wallpaper for macOS sidebar, midnight starry mist in upper 55% negative space, ethereal silver-haired fox spirit immortal maiden in lower 45% with luminous translucent silver-blue spirit fox tails and icy moonlight aura, ultra crisp Chinese fantasy art, no text"
         }
-      ]
+      ],
+      "wallpaper": {
+        "id": "mortal-cultivation",
+        "name": "凡人青元仙途 · 碧峰浮岛"
+      }
     },
     {
       "setId": "mythic-fengshen",
@@ -86,7 +111,11 @@
           "subtitle": "国漫神话封神 · 右缘｜冰锤凝霜龙鳞耀，苍海龙影破寒云",
           "artPrompt": "Vertical 9:16 dark Chinese mythic donghua wallpaper for macOS sidebar, deep abyssal indigo ocean storm clouds in upper 55% negative space, noble azure dragon prince with crystal horns in lower 45% summoning swirling translucent ice dragon spirit and glowing cyan frost crystals, ultra crisp art, no text"
         }
-      ]
+      ],
+      "wallpaper": {
+        "id": "mythic-fengshen",
+        "name": "国漫神话封神 · 东海莲火"
+      }
     },
     {
       "setId": "grand-line-crew",
@@ -109,7 +138,11 @@
           "subtitle": "伟大航路草帽团 · 顶缘｜烧烧果实赤焰涌，大炎戒照亮航路",
           "artPrompt": "Vertical 9:16 dark anime wallpaper for macOS sidebar, dark smoky night sky with embers in upper 55% negative space, pirate commander with cowboy hat in lower 45% summoning massive swirling orange-gold fire fist vortex, ultra crisp anime illustration, no text"
         }
-      ]
+      ],
+      "wallpaper": {
+        "id": "grand-line-crew",
+        "name": "伟大航路草帽团 · 伟大航路"
+      }
     },
     {
       "setId": "jujutsu-domain",
@@ -132,7 +165,11 @@
           "subtitle": "咒术领域展开 · 顶缘｜墨蓝影兽踏暗渊，玉犬浑影随行",
           "artPrompt": "Vertical 9:16 dark anime wallpaper for macOS sidebar, deep midnight ink-blue sky in upper 55% negative space, dark-haired sorcerer making shadow hand sign in lower 45% with glowing indigo liquid shadows and spectral spirit wolves emerging, ultra crisp anime art, no text"
         }
-      ]
+      ],
+      "wallpaper": {
+        "id": "jujutsu-domain",
+        "name": "咒术领域展开 · 咒夜神龛"
+      }
     },
     {
       "setId": "wisteria-slayers",
@@ -155,7 +192,11 @@
           "subtitle": "紫藤斩鬼之刃 · 顶缘｜樱粉血鬼焰盛放，月下竹影护归途",
           "artPrompt": "Vertical 9:16 dark Japanese anime wallpaper for macOS sidebar, soft dark indigo night with drifting pink petals in upper 55% negative space, kimono girl with bamboo silhouette in lower 45% surrounded by luminous magenta-pink sakura fire wisps, ultra crisp anime illustration, no text"
         }
-      ]
+      ],
+      "wallpaper": {
+        "id": "wisteria-slayers",
+        "name": "紫藤斩鬼之刃 · 紫藤桥"
+      }
     },
     {
       "setId": "eva-nerv-units",
@@ -178,7 +219,11 @@
           "subtitle": "NERV 机甲三号阵 · 顶缘｜苍蓝巨月映零号，静谧星环守边缘",
           "artPrompt": "Vertical 9:16 dark sci-fi anime wallpaper for macOS sidebar, serene deep cobalt night sky in upper 55% negative space, pale blue-white mecha silhouette and glowing cyan-white full moon halo in lower 45%, minimalist atmospheric anime art, no text"
         }
-      ]
+      ],
+      "wallpaper": {
+        "id": "eva-nerv-units",
+        "name": "NERV 机甲三号阵 · 夜间机库"
+      }
     },
     {
       "setId": "gotham-night",
@@ -201,7 +246,11 @@
           "subtitle": "哥谭暗夜霓虹 · 顶缘｜电光粉蓝涂鸦街，哥谭狂想霓虹夜",
           "artPrompt": "Vertical 9:16 dark cyberpunk comic wallpaper for macOS sidebar, dark rainy alley night in upper 55% negative space, stylized neon pink and electric cyan graffiti splatter with glowing baseball bat silhouette and neon hearts in lower 45%, ultra crisp comic art, no text"
         }
-      ]
+      ],
+      "wallpaper": {
+        "id": "gotham-night",
+        "name": "哥谭暗夜霓虹 · 哥谭雨夜"
+      }
     },
     {
       "setId": "matrix-zion",
@@ -224,7 +273,11 @@
           "subtitle": "矩阵觉醒三部曲 · 顶缘｜红蓝抉择映墨镜，全息绿码醒真界",
           "artPrompt": "Vertical 9:16 dark sci-fi wallpaper for macOS sidebar, deep dark obsidian void in upper 55% negative space, dramatic glowing red pill and electric blue pill levitating above reflective dark chrome surface with subtle emerald matrix code reflections in lower 45%, ultra crisp cinematic art, no text"
         }
-      ]
+      ],
+      "wallpaper": {
+        "id": "matrix-zion",
+        "name": "矩阵觉醒三部曲 · 霓虹代码雨"
+      }
     },
     {
       "setId": "journey-west-myth",
@@ -247,7 +300,11 @@
           "subtitle": "大圣西游三界 · 顶缘｜残阳赤沙映孤影，金箍未落忆城楼",
           "artPrompt": "Vertical 9:16 dark Chinese fantasy epic illustration wallpaper for a macOS sidebar. Upper 55% is deep moody dusk crimson-obsidian sky with soft drifting desert mist as clean negative space for UI readability. Lower 45% features a solitary Eastern warrior with flowing red scarf standing atop an ancient weathered desert fortress wall silhouette, holding a glowing golden iron staff against a blazing burnt-amber sunset horizon with swirling golden sand particles, cinematic donghua art, no text, no watermark, no border."
         }
-      ]
+      ],
+      "wallpaper": {
+        "id": "journey-west-myth",
+        "name": "大圣西游三界 · 天宫云海"
+      }
     },
     {
       "setId": "ghibli-sky-atelier",
@@ -276,7 +333,11 @@
           "subtitle": "宫崎骏 · 绘梦物语 · 顶缘｜流金星雨落花海，移动秘境映深空",
           "artPrompt": "Dreamy Japanese painterly anime wallpaper for a macOS sidebar. Upper 55% is vast deep sapphire-indigo nocturnal sky speckled with faint stars and delicate golden shooting-star trails as clean dark negative space for UI overlay. Lower 45% features a serene moonlit alpine flower meadow bathed in soft blue and gold starlight, with a whimsical silhouetted steampunk floating sky castle glowing softly in the distance, painterly studio anime art, no text, no watermark, no border."
         }
-      ]
+      ],
+      "wallpaper": {
+        "id": "ghibli-sky-atelier",
+        "name": "宫崎骏 · 绘梦物语 · 灯火湖畔"
+      }
     },
     {
       "setId": "cyberpunk-edgerunners",
@@ -305,7 +366,11 @@
           "subtitle": "夜之城 · 边缘行者 · 顶缘｜电青粉霓照雨巷，街头火力耀夜城",
           "artPrompt": "Vertical 9:16 dark cyberpunk anime illustration wallpaper for a macOS sidebar. Upper 55% is deep moody midnight indigo alley mist with subtle bokeh lights as clean negative space for UI readability. Lower 45% features a vibrant electric-teal and hot-magenta neon cyberpunk street scene with stylized futuristic twin chrome plasma blasters resting amid glowing holographic neon sparks and rain puddles reflecting pink and cyan lights, ultra crisp trigger-style anime illustration, no text, no watermark, no border."
         }
-      ]
+      ],
+      "wallpaper": {
+        "id": "cyberpunk-edgerunners",
+        "name": "夜之城 · 边缘行者 · 月下天际线"
+      }
     },
     {
       "setId": "shinkai-twilight-trilogy",
@@ -328,7 +393,25 @@
           "subtitle": "新海诚 · 晴空彗星 · 顶缘｜苍穹星海启白扉，极光漫水通彼岸",
           "artPrompt": "Poetic modern Japanese anime cinema wallpaper for a macOS sidebar. Upper 55% is deep peaceful celestial navy-cobalt starry cosmos with faint milky way dust as clean dark negative space for UI overlay. Lower 45% features a solitary weathered white wooden door standing slightly ajar on shallow mirror-like dark water reflecting the starfield, warm golden-amber and violet aurora light spilling through the doorway with floating luminous embers, ultra crisp cinematic anime background art, no text, no watermark, no border."
         }
-      ]
+      ],
+      "wallpaper": {
+        "id": "shinkai-twilight-trilogy",
+        "name": "新海诚 · 晴空彗星 · 彗尾星湖"
+      }
+    }
+  ],
+  "desktopWallpapers": [
+    {
+      "id": "basketball-amber",
+      "name": "篮球 · 琥珀鸟瞰"
+    },
+    {
+      "id": "football-night",
+      "name": "足球 · 夜场开球"
+    },
+    {
+      "id": "motorsport-afterglow",
+      "name": "赛车 · 弯道余光"
     }
   ]
 }

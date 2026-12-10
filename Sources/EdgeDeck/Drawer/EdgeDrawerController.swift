@@ -112,6 +112,7 @@ public final class EdgeDrawerController: NSObject {
     private var onScreenshotFolderChanged: (@MainActor () -> Void)?
     private var dockSideCancellable: AnyCancellable?
     private var sideConfigsCancellable: AnyCancellable?
+    private var displayBindingCancellable: AnyCancellable?
     private var appearanceCancellable: AnyCancellable?
     private var skinCancellable: AnyCancellable?
     private var customSkinsCancellable: AnyCancellable?
@@ -302,9 +303,7 @@ public final class EdgeDrawerController: NSObject {
         }
 
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let startFrame = reduceMotion
-            ? openFrame
-            : EdgePanelGeometry.closedFrame(for: side, openFrame: openFrame)
+        let startFrame = reduceMotion ? openFrame : safeClosedFrame(for: side, openFrame: openFrame)
         panel.setFrame(startFrame, display: true)
         panel.alphaValue = 0
         panel.orderFrontRegardless()
@@ -392,9 +391,7 @@ public final class EdgeDrawerController: NSObject {
         let expectedGen = animationGeneration
         let side = effectiveSide
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let exitFrame = reduceMotion
-            ? panel.frame
-            : EdgePanelGeometry.closedFrame(for: side, openFrame: panel.frame)
+        let exitFrame = reduceMotion ? panel.frame : safeClosedFrame(for: side, openFrame: panel.frame)
 
         NSAnimationContext.runAnimationGroup { context in
             context.duration = reduceMotion ? 0.08 : 0.18
@@ -1304,6 +1301,7 @@ public final class EdgeDrawerController: NSObject {
     private func observePreferences(_ preferences: EdgeDeckPreferences) {
         dockSideCancellable?.cancel()
         sideConfigsCancellable?.cancel()
+        displayBindingCancellable?.cancel()
         appearanceCancellable?.cancel()
         skinCancellable?.cancel()
         customSkinsCancellable?.cancel()
@@ -1311,6 +1309,16 @@ public final class EdgeDrawerController: NSObject {
         venomPrefsCancellable?.cancel()
         venomTuningCancellable?.cancel()
         dragLifecycleCancellable?.cancel()
+
+        displayBindingCancellable = preferences.$displayBindings
+            .map { [weak self] bindings in
+                bindings[(self?.effectiveSide ?? .right).rawValue]
+            }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in self?.realignForDisplayTopology() }
+            }
 
         appearanceCancellable = preferences.$appearanceMode
             .dropFirst()
@@ -1440,10 +1448,12 @@ public final class EdgeDrawerController: NSObject {
             return nil
         }
         guard let preferences else { return skinStore.activeSkin }
-        if preferences.appearanceMode == .system {
+        if preferences.appearanceMode == .system, preferences.edgeSkinOverrides[effectiveSide.rawValue] == nil {
             return nil
         }
-        let sideSkinID = skinStore.resolvedSkinID(
+        let override = preferences.edgeSkinOverrides[effectiveSide.rawValue]
+            .flatMap { skinStore.skin(for: $0) == nil ? nil : $0 }
+        let sideSkinID = override ?? skinStore.resolvedSkinID(
             for: effectiveSide,
             baseSkinID: preferences.activeSkinID,
             triEdgeLinkingEnabled: preferences.triEdgeSkinLinkingEnabled
@@ -1457,7 +1467,7 @@ public final class EdgeDrawerController: NSObject {
         if isVisualCheckMode {
             return visualCheckAppearance
         }
-        if preferences?.appearanceMode == .system {
+        if preferences?.appearanceMode == .system, preferences?.edgeSkinOverrides[effectiveSide.rawValue] == nil {
             return nil
         }
         if let activeSkin = resolvedActiveSkin() {
@@ -1495,6 +1505,7 @@ public final class EdgeDrawerController: NSObject {
 
     private func isPerimeterVenomActive() -> Bool {
         guard !isVisualCheckMode else { return false }
+        guard EdgeDisplayTopologyManager.shared.placement(for: effectiveSide, preferences: preferences)?.hasSharedBoundary != true else { return false }
         let edgeOn = preferences?.venomEdgeEnabled ?? true
         let perimOn = preferences?.perimeterVenomEnabled ?? true
         return edgeOn && perimOn
@@ -1986,20 +1997,7 @@ public final class EdgeDrawerController: NSObject {
     }
 
     private func hasAdjacentScreenAtDockEdge(panel: NSPanel, side: EdgeDockSide) -> Bool {
-        guard let hostScreen = panel.screen else { return false }
-        let hostFrame = hostScreen.frame
-        let probe: CGPoint
-        switch side {
-        case .left:
-            probe = CGPoint(x: hostFrame.minX - 1, y: panel.frame.midY)
-        case .right:
-            probe = CGPoint(x: hostFrame.maxX + 1, y: panel.frame.midY)
-        case .top:
-            probe = CGPoint(x: panel.frame.midX, y: hostFrame.maxY + 1)
-        }
-        return NSScreen.screens.contains { screen in
-            screen != hostScreen && screen.frame.contains(probe)
-        }
+        EdgeDisplayTopologyManager.shared.placement(for: side, preferences: preferences)?.hasSharedBoundary ?? false
     }
 
     private func stepRetractEngine(event: EdgeContinuityRetractEngine.Event) {
@@ -2251,13 +2249,12 @@ public final class EdgeDrawerController: NSObject {
     private func installScreenObserver() {
         removeScreenObserver()
         screenObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification,
+            forName: EdgeDisplayTopologyManager.didChangeNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.isVisible, !self.isVisualCheckMode else { return }
-                self.realignPanelFrame(animated: true)
+                self?.realignForDisplayTopology()
             }
         }
     }
@@ -2270,14 +2267,37 @@ public final class EdgeDrawerController: NSObject {
     }
 
     private func activeVisibleFrame() -> CGRect {
-        let mouseLocation = NSEvent.mouseLocation
-        if let screen = NSScreen.screens.first(where: { $0.frame.contains(mouseLocation) }) {
-            return screen.visibleFrame
+        EdgeDisplayTopologyManager.shared.placement(for: effectiveSide, preferences: preferences)?.display.visibleFrame
+            ?? CGRect(x: 0, y: 0, width: 1440, height: 875)
+    }
+
+    /// Do not animate a closed window into the neighboring monitor. A manual
+    /// interior binding uses a local fade rather than a cross-monitor slide.
+    private func safeClosedFrame(for side: EdgeDockSide, openFrame: CGRect) -> CGRect {
+        let manager = EdgeDisplayTopologyManager.shared
+        let closed = EdgePanelGeometry.closedFrame(for: side, openFrame: openFrame)
+        guard let placement = manager.placement(for: side, preferences: preferences) else { return openFrame }
+        if placement.hasSharedBoundary || manager.topology.intersectsOtherDisplay(
+            openFrame.union(closed), excluding: placement.display.id
+        ) { return openFrame }
+        return closed
+    }
+
+    private func realignForDisplayTopology() {
+        guard isVisible, !isVisualCheckMode, let panel else { return }
+        // Cancel stale completion callbacks and relocate atomically; never
+        // animate a pinned drawer across multiple physical monitors.
+        animationGeneration += 1
+        perimeterVenomController.detach()
+        resetRetractEngineAndStopTimers()
+        snapPreviewOverlay.hide()
+        if EdgeDisplayTopologyManager.shared.placement(for: effectiveSide, preferences: preferences) == nil {
+            hide()
+            return
         }
-        if let main = NSScreen.main {
-            return main.visibleFrame
-        }
-        return CGRect(x: 0, y: 0, width: 1440, height: 875)
+        realignPanelFrame(animated: false)
+        panel.alphaValue = 1
+        attachOrSyncPerimeterVenom(welcomePulse: false)
     }
 
     static func colorScheme(for appearance: NSAppearance?) -> ColorScheme? {

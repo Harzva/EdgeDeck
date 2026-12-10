@@ -52,7 +52,18 @@ jobs:
             exit 1
           fi
           TAG="v${VERSION}"
-          BUILD_NUMBER="$(git rev-list --count HEAD | tr -d '[:space:]')"
+          # The release build must be newer than distributed local QA builds.
+          # A git commit count alone is not a monotonic distribution version.
+          BUILD_NUMBER="$(python3 - "$VERSION" <<'PYVERSION'
+          import json
+          import sys
+          from pathlib import Path
+          manifest = json.loads(Path("packaging/release-version.json").read_text())
+          if manifest["version"] != sys.argv[1] or type(manifest["build"]) is not int or manifest["build"] <= 0:
+              raise SystemExit("Release tag/version manifest mismatch; update packaging/release-version.json")
+          print(manifest["build"])
+          PYVERSION
+          )"
           IS_PRERELEASE="false"
           if [[ "$VERSION" == *"-"* ]] || [ "${{ inputs.prerelease }}" = "true" ]; then
             IS_PRERELEASE="true"

@@ -38,6 +38,7 @@ public final class EdgePermissionOnboardingWindowController: NSWindowController,
     private var activePermissionManager: EdgePermissionManager = .shared
     private var onScreenshotFolderChanged: (@MainActor () -> Void)?
     private var onComplete: (@MainActor () -> Void)?
+    private var firstRunStarter = EdgeFirstRunStarterModel(offer: false, installedIDs: [])
     private var didInvokeCompletion = false
     private var cancellables: Set<AnyCancellable> = []
 
@@ -82,7 +83,8 @@ public final class EdgePermissionOnboardingWindowController: NSWindowController,
             screenshotStore: screenshotStore,
             permissionManager: permissionManager,
             onScreenshotFolderChanged: onScreenshotFolderChanged,
-            onComplete: onComplete
+            onComplete: onComplete,
+            offerStarter: !preferences.hasDismissedStarterBundlePrompt && EdgeExtensionManager.shared.items.isEmpty
         )
         return true
     }
@@ -94,8 +96,11 @@ public final class EdgePermissionOnboardingWindowController: NSWindowController,
         screenshotStore: EdgeScreenshotShelfStore = .shared,
         permissionManager: EdgePermissionManager = .shared,
         onScreenshotFolderChanged: (@MainActor () -> Void)? = nil,
-        onComplete: (@MainActor () -> Void)? = nil
+        onComplete: (@MainActor () -> Void)? = nil,
+        offerStarter: Bool = false
     ) {
+        if isVisible, firstRunStarter.isInstalling { return }
+        firstRunStarter = EdgeFirstRunStarterModel(offer: offerStarter, installedIDs: Set(EdgeExtensionManager.shared.items.map(\.id)))
         activePreferences = preferences
         activeSkinStore = skinStore
         activeScreenshotStore = screenshotStore
@@ -153,6 +158,8 @@ public final class EdgePermissionOnboardingWindowController: NSWindowController,
 
     /// Closes the onboarding window and invokes the persisted completion callback if appropriate.
     public func dismiss(action: EdgePermissionOnboardingDismissAction = .completeAndEnter) {
+        guard !firstRunStarter.isInstalling else { return }
+        if firstRunStarter.showsStarter { firstRunStarter.skip(preferences: activePreferences) }
         invokeCompletionOnceIfNeeded(action: action)
         tearDownWindow()
     }
@@ -160,6 +167,9 @@ public final class EdgePermissionOnboardingWindowController: NSWindowController,
     // MARK: - NSWindowDelegate
 
     public func windowWillClose(_ notification: Notification) {
+        if firstRunStarter.showsStarter && !firstRunStarter.isInstalling {
+            firstRunStarter.skip(preferences: activePreferences)
+        }
         invokeCompletionOnceIfNeeded(action: .windowClosed)
         cancellables.removeAll()
         window?.contentViewController = nil
@@ -197,7 +207,7 @@ public final class EdgePermissionOnboardingWindowController: NSWindowController,
         let permissionManager = activePermissionManager
         let folderChanged = onScreenshotFolderChanged
 
-        let view = EdgePermissionOnboardingView(
+        let permissionView = EdgePermissionOnboardingView(
             preferences: preferences,
             screenshotStore: screenshotStore,
             permissionManager: permissionManager,
@@ -211,6 +221,11 @@ public final class EdgePermissionOnboardingWindowController: NSWindowController,
             onClose: { [weak self] in
                 self?.dismiss(action: .windowClosed)
             }
+        )
+        let view = EdgeInitialOnboardingFlow(
+            model: firstRunStarter, preferences: preferences,
+            permissionView: permissionView,
+            onClose: { [weak self] in self?.dismiss(action: .windowClosed) }
         )
         .frame(width: windowSize.width, height: windowSize.height)
         .environment(\.edgeAppearanceMode, preferences.appearanceMode)
@@ -300,6 +315,27 @@ public final class EdgePermissionOnboardingWindowController: NSWindowController,
         let x = visible.midX - (windowSize.width / 2)
         let y = visible.midY - (windowSize.height / 2)
         window.setFrame(NSRect(x: x.rounded(), y: y.rounded(), width: windowSize.width, height: windowSize.height), display: false)
+    }
+}
+
+private struct EdgeInitialOnboardingFlow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject var model: EdgeFirstRunStarterModel
+    @ObservedObject var preferences: EdgeDeckPreferences
+    let permissionView: EdgePermissionOnboardingView
+    let onClose: @MainActor () -> Void
+
+    var body: some View {
+        ZStack {
+            if model.showsStarter {
+                EdgeFirstRunStarterView(model: model, preferences: preferences,
+                    extensionManager: .shared, onClose: onClose)
+                    .transition(.opacity)
+            } else {
+                permissionView.transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.20), value: model.showsStarter)
     }
 }
 
@@ -410,7 +446,7 @@ private struct EdgePermissionOnboardingView: View {
                         .fixedSize()
                 }
 
-                Text("透明管理每一项 macOS 系统权限——零冷启动弹窗、零后台轮询、全部按需开启。")
+                Text("按需设置权限与启动项。基础功能无需授权，随时可在设置中调整。")
                     .font(.system(size: 11.5))
                     .foregroundStyle(tokens.secondaryText)
                     .lineLimit(2)

@@ -357,6 +357,8 @@ public struct EdgeDrawerView: View {
                 }
             }
 
+            EdgeAppVersionCaption(color: tokens.tertiaryText)
+
             Spacer(minLength: 4)
 
             HStack(spacing: 3) {

@@ -896,10 +896,14 @@ public struct EdgeWorkspaceDockView: View {
 
     private var railHeaderBar: some View {
         HStack(spacing: 7) {
-            Text(railHeaderTitle)
-                .font(.system(size: 12.5, weight: .semibold))
-                .tracking(-0.2)
-                .foregroundStyle(tokens.secondaryText)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(railHeaderTitle)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .tracking(-0.2)
+                    .foregroundStyle(tokens.secondaryText)
+                    .lineLimit(1)
+                EdgeAppVersionCaption(color: tokens.tertiaryText)
+            }
 
             if railMode == .list && !sortedSideItems.isEmpty {
                 Text("\(sortedSideItems.count)")

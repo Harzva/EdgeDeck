@@ -309,9 +309,11 @@ public final class EdgeDeckPreferences: ObservableObject {
         static let assistantName = "EdgeDeck.assistantName"
         static let userNickname = "EdgeDeck.userNickname"
         static let sideConfigs = "EdgeDeck.sideConfigs"
+        static let displayBindings = "EdgeDeck.displayBindings"
         static let appearanceMode = "EdgeDeck.appearanceMode"
         static let activeSkinID = "EdgeDeck.activeSkinID"
         static let triEdgeSkinLinkingEnabled = "EdgeDeck.triEdgeSkinLinkingEnabled"
+        static let edgeSkinOverrides = "EdgeDeck.edgeSkinOverrides"
         static let skinBackgroundIntensity = "EdgeDeck.skinBackgroundIntensity"
         static let skinPanelOpacityOverride = "EdgeDeck.skinPanelOpacityOverride"
         static let surfaceStyleOverride = "EdgeDeck.surfaceStyleOverride"
@@ -409,6 +411,25 @@ public final class EdgeDeckPreferences: ObservableObject {
     }
 
     @Published public private(set) var sideConfigs: [EdgeDockSide: EdgeSideConfig]
+
+    /// Missing key means automatic outer-edge placement. Retain disconnected
+    /// IDs so reconnecting a display restores the user's binding.
+    @Published public private(set) var displayBindings: [String: String] = [:]
+
+    public func displayBinding(for side: EdgeDockSide) -> String? {
+        displayBindings[side.rawValue]
+    }
+
+    public func setDisplayBinding(for side: EdgeDockSide, displayID: String?) {
+        let id = displayID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = id.flatMap { $0.isEmpty || $0.count > 128 ? nil : $0 }
+        guard displayBinding(for: side) != normalized else { return }
+        var next = displayBindings
+        next[side.rawValue] = normalized
+        displayBindings = next
+        persistIfReady { defaults.set(next, forKey: Keys.displayBindings) }
+    }
+
 
     @Published public var dockSide: EdgeDockSide {
         didSet {
@@ -529,6 +550,20 @@ public final class EdgeDeckPreferences: ObservableObject {
                 isSyncingSkinProperties = false
             }
         }
+    }
+
+    @Published public internal(set) var edgeSkinOverrides: [String: String] {
+        didSet { persistIfReady { defaults.set(edgeSkinOverrides, forKey: Keys.edgeSkinOverrides) } }
+    }
+
+    private static func validatedEdgeSkinOverrides(_ values: [String: Any]) -> [String: String] {
+        var result: [String: String] = [:]
+        for side in EdgeDockSide.allCases {
+            if let id = values[side.rawValue] as? String, EdgeExtensionManifest.isSafeIdentifier(id) {
+                result[side.rawValue] = id
+            }
+        }
+        return result
     }
 
     @Published public var triEdgeSkinLinkingEnabled: Bool {
@@ -1401,6 +1436,10 @@ public final class EdgeDeckPreferences: ObservableObject {
         self.assistantName = storedAssistantName
         self.userNickname = storedUserNickname
         self.sideConfigs = resolvedConfigs
+        let savedDisplayBindings = defaults.dictionary(forKey: Keys.displayBindings) as? [String: String] ?? [:]
+        self.displayBindings = savedDisplayBindings.filter { key, value in
+            EdgeDockSide(rawValue: key) != nil && !value.isEmpty && value.count <= 128
+        }
         self.dockSide = storedSide
         self.edgeTriggerEnabled = primarySideCfg.edgeTriggerEnabled
         self.edgeTriggerDwellMs = Self.clampDwell(storedDwell)
@@ -1409,6 +1448,7 @@ public final class EdgeDeckPreferences: ObservableObject {
         self.appearanceMode = storedAppearanceMode
         self.activeSkinID = storedActiveSkinID
         self.triEdgeSkinLinkingEnabled = storedTriEdgeSkinLinkingEnabled
+        self.edgeSkinOverrides = Self.validatedEdgeSkinOverrides(defaults.dictionary(forKey: Keys.edgeSkinOverrides) ?? [:])
         self.surfaceStyleOverride = storedSurfaceStyleOverride
         self.skinBackgroundIntensity = storedSkinBackgroundIntensity
         self.skinPanelOpacityOverride = storedSkinPanelOpacityOverride

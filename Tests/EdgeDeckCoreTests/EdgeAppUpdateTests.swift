@@ -3,6 +3,12 @@ import XCTest
 @testable import EdgeDeckCore
 
 final class EdgeAppUpdateTests: XCTestCase {
+    func testVersionCaptionUsesBundleVersionAndBuild() {
+        XCTAssertEqual(EdgeAppUpdateEnvironment.currentAppVersionDisplay(infoDictionary: ["CFBundleShortVersionString": "0.9.2", "CFBundleVersion": "30"]), "v0.9.2 · Build 30")
+        XCTAssertEqual(EdgeAppUpdateEnvironment.currentAppVersionDisplay(infoDictionary: ["CFBundleShortVersionString": "0.9.2"]), "v0.9.2")
+        XCTAssertEqual(EdgeAppUpdateEnvironment.currentAppVersionDisplay(infoDictionary: nil), "v0.0.0-dev")
+    }
+
     // MARK: - SemVer Parsing & Comparison
 
     func testSemVerParsingAndNormalization() {

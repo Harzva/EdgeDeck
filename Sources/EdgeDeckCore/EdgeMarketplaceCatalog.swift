@@ -591,6 +591,12 @@ public enum EdgeMarketplaceCatalog {
         "mac-activity-heatmap",
     ]
 
+    /// Only the locally curated starter list may be installed in bulk.
+    /// Optional integrations must be explicitly selected by the user.
+    public static func isRecommendedBundledStarter(_ item: EdgeMarketplaceItem) -> Bool {
+        item.isOfficial && recommendedStarterIDs.contains(item.id) && item.bundledTemplateName == item.id
+    }
+
     public static var recommendedStarterItems: [EdgeMarketplaceItem] {
         let map = Dictionary(uniqueKeysWithValues: curatedItems.map { ($0.id, $0) })
         return recommendedStarterIDs.compactMap { map[$0] }
@@ -609,7 +615,7 @@ public enum EdgeMarketplaceCatalog {
         var installed: [EdgeExtensionDescriptor] = []
         let fm = FileManager.default
         let resolvedExtDir = extensionsDirectory.standardizedFileURL
-        for item in items where item.isOfficial {
+        for item in items where isRecommendedBundledStarter(item) {
             guard let templateName = item.bundledTemplateName else { continue }
             let existingManifest = resolvedExtDir
                 .appendingPathComponent(item.id, isDirectory: true)
@@ -735,13 +741,13 @@ public enum EdgeMarketplaceCatalog {
         EdgeMarketplaceItem(
             id: "botstudio-bridge",
             name: "Bot Studio 连接器",
-            subtitle: "只读发现本机 Bot Studio 桌面智能体，一键唤起对话或固定到左侧栏（零 TCC）",
+            subtitle: "可选连接器：需单独从市场安装，只读发现本机 Bot Studio 桌面智能体（零 TCC）",
             version: "1.0.0",
             author: "EdgeDeck Official",
             icon: "sparkles.rectangle.stack",
             category: "connector",
             tags: ["Bot Studio", "Bot", "连接器", "零TCC"],
-            bundledTemplateName: "botstudio-bridge",
+            // Market-only integration, not part of the universal application bundle.
             isOfficial: true,
             showcase: EdgeMarketplaceShowcase(
                 badge: "效率连接器 · 零权限",

@@ -564,6 +564,8 @@ internal struct EdgeWorkspaceInlineSettingsView: View {
                         { @MainActor in handler(.skins) }
                     }
                     VStack(alignment: .leading, spacing: 9) {
+                        EdgeDisplayBindingMenu(preferences: preferences)
+                        Divider().overlay(tokens.hairline)
                         EdgeSkinCompactPickerSection(
                             preferences: preferences,
                             skinStore: skinStore,

@@ -507,6 +507,8 @@ public final class EdgeHoverSensor {
     private var onTrigger: (@MainActor () -> Void)?
     private var cancellables: Set<AnyCancellable> = []
     private var screenObserver: NSObjectProtocol?
+    private var routedSensorFrame: CGRect?
+    private var routedDisplayID: String?
 
     public init(side: EdgeDockSide? = nil) {
         self.fixedSide = side
@@ -534,31 +536,26 @@ public final class EdgeHoverSensor {
         self.onHoverPointerMoved = resolvedHoverPointerMoved
         self.stateMachine = EdgeDwellStateMachine(isPaused: false)
 
-        ensurePanel()
+        EdgeDisplayTopologyManager.shared.refresh()
         updateGeometry()
 
         preferences.$dockSide
-            .sink { [weak self] _ in self?.updateGeometry() }
+            .combineLatest(preferences.$sideConfigs, preferences.$displayBindings)
+            .dropFirst()
+            .sink { [weak self] _, _, _ in
+                Task { @MainActor [weak self] in self?.updateGeometry() }
+            }
             .store(in: &cancellables)
-
-        preferences.$edgeTriggerEnabled
-            .sink { [weak self] _ in self?.updateGeometry() }
-            .store(in: &cancellables)
-
-        preferences.$sideConfigs
-            .sink { [weak self] _ in self?.updateGeometry() }
-            .store(in: &cancellables)
-
         preferences.$ambientEdgeIndicator
-            .sink { [weak self] _ in self?.updateGeometry() }
-            .store(in: &cancellables)
-
-        preferences.$venomEdgeEnabled
-            .sink { [weak self] _ in self?.updateGeometry() }
+            .combineLatest(preferences.$venomEdgeEnabled)
+            .dropFirst()
+            .sink { [weak self] _, _ in
+                Task { @MainActor [weak self] in self?.updateGeometry() }
+            }
             .store(in: &cancellables)
 
         screenObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification,
+            forName: EdgeDisplayTopologyManager.didChangeNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
@@ -578,6 +575,8 @@ public final class EdgeHoverSensor {
         panel?.orderOut(nil)
         panel = nil
         trackingView = nil
+        routedSensorFrame = nil
+        routedDisplayID = nil
         preferences = nil
         onTrigger = nil
         stateMachine = EdgeDwellStateMachine()
@@ -597,31 +596,31 @@ public final class EdgeHoverSensor {
 
     public func updateGeometry() {
         guard let preferences else { return }
-        if !canPresentDragSurface {
-            trackingView?.removeDragSurface()
-        }
-        guard trackingView?.dragSurface == nil else { return }
-        guard let screen = targetScreen() else {
-            panel?.orderOut(nil)
-            return
-        }
-
-        ensurePanel()
         let side = activeSide
         let showAmbient = preferences.ambientEdgeIndicator && isHoverTriggerEnabled && !stateMachine.isPaused
         let thickness: CGFloat = (preferences.venomEdgeEnabled && isHoverTriggerEnabled)
-            ? 5
-            : ((showAmbient || acceptsEdgeDrag) ? 4 : 3)
-        let frame = EdgePanelGeometry.sensorFrame(
-            for: side,
-            visibleFrame: screen.visibleFrame,
-            thickness: thickness
-        )
-        panel?.setFrame(frame, display: true)
-        trackingView?.configure(
-            side: side,
-            showAmbientIndicator: showAmbient
-        )
+            ? 5 : ((showAmbient || acceptsEdgeDrag) ? 4 : 3)
+        let placement = EdgeDisplayTopologyManager.shared.placement(for: side, preferences: preferences)
+        let newFrame = isSideEnabled ? placement?.sensorFrame(thickness: thickness) : nil
+        if newFrame != routedSensorFrame || placement?.display.id != routedDisplayID || newFrame == nil {
+            cancelDwellTask()
+            if stateMachine.isPointerInside {
+                _ = stateMachine.pointerExited()
+                onHoverPointerMoved?(side, NSEvent.mouseLocation, false)
+            }
+            trackingView?.removeDragSurface()
+            routedSensorFrame = newFrame
+            routedDisplayID = placement?.display.id
+        }
+        guard let frame = newFrame else {
+            panel?.orderOut(nil)
+            return
+        }
+        if !canPresentDragSurface { trackingView?.removeDragSurface() }
+        guard trackingView?.dragSurface == nil else { return }
+        ensurePanel()
+        if panel?.frame != frame { panel?.setFrame(frame, display: true) }
+        trackingView?.configure(side: side, showAmbientIndicator: showAmbient)
         updateVisibility()
     }
 
@@ -658,7 +657,7 @@ public final class EdgeHoverSensor {
 
     private func updateVisibility() {
         guard let panel else { return }
-        if canPresentDragSurface || (isSideEnabled && !stateMachine.isPaused && (isHoverTriggerEnabled || acceptsEdgeDrag)) {
+        if routedSensorFrame != nil && (canPresentDragSurface || (isSideEnabled && !stateMachine.isPaused && (isHoverTriggerEnabled || acceptsEdgeDrag))) {
             panel.orderFrontRegardless()
         } else {
             cancelDwellTask()
@@ -702,7 +701,7 @@ public final class EdgeHoverSensor {
     }
 
     private func handlePointerEntered(at screenPoint: CGPoint) {
-        guard let preferences, isHoverTriggerEnabled, !stateMachine.isPaused,
+        guard let preferences, routedSensorFrame?.contains(screenPoint) == true, isHoverTriggerEnabled, !stateMachine.isPaused,
               trackingView?.dragSurface == nil else { return }
         onHoverPointerMoved?(activeSide, screenPoint, true)
         switch stateMachine.pointerEntered(delayMs: preferences.edgeTriggerDwellMs) {
@@ -711,6 +710,7 @@ public final class EdgeHoverSensor {
             dwellTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(delayMs))
                 guard !Task.isCancelled, let self else { return }
+                guard self.isHoverTriggerEnabled, self.routedSensorFrame?.contains(NSEvent.mouseLocation) == true else { return }
                 if self.stateMachine.dwellCompleted(generation: generation) == .fire {
                     self.onTrigger?()
                 }
@@ -723,7 +723,7 @@ public final class EdgeHoverSensor {
     }
 
     private func handlePointerMoved(at screenPoint: CGPoint) {
-        guard isHoverTriggerEnabled, !stateMachine.isPaused, trackingView?.dragSurface == nil else { return }
+        guard routedSensorFrame?.contains(screenPoint) == true, isHoverTriggerEnabled, !stateMachine.isPaused, trackingView?.dragSurface == nil else { return }
         onHoverPointerMoved?(activeSide, screenPoint, true)
     }
 
@@ -735,10 +735,10 @@ public final class EdgeHoverSensor {
     }
 
     private func handleDragHoverEntered(_ info: any NSDraggingInfo) -> Bool {
-        guard isSideEnabled else { return false }
+        guard isSideEnabled, routedSensorFrame != nil else { return false }
         cancelDwellTask()
         if canPresentDragSurface, info.draggingSourceOperationMask.contains(.copy),
-           let panel, let trackingView, let screen = panel.screen ?? targetScreen(),
+           let panel, let trackingView, let screen = targetScreen(),
            let surface = onPresentDragSurface?(info.draggingPasteboard) {
             let origin = panel.convertPoint(toScreen: info.draggingLocation)
             let available = screen.visibleFrame
@@ -764,7 +764,7 @@ public final class EdgeHoverSensor {
     }
 
     private func handleDropPayload(urls: [URL], strings: [String]) -> Bool {
-        guard isSideEnabled else { return false }
+        guard isSideEnabled, routedSensorFrame != nil else { return false }
         return onDropURLsOrStrings?(activeSide, urls, strings) ?? false
     }
 
@@ -774,11 +774,7 @@ public final class EdgeHoverSensor {
     }
 
     private func targetScreen() -> NSScreen? {
-        let mouseLocation = NSEvent.mouseLocation
-        if let containing = NSScreen.screens.first(where: { $0.frame.contains(mouseLocation) }) {
-            return containing
-        }
-        return NSScreen.main ?? NSScreen.screens.first
+        EdgeDisplayTopologyManager.shared.screen(for: activeSide, preferences: preferences)
     }
 }
 

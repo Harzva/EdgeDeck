@@ -497,6 +497,11 @@ private struct EdgeHubContainerView: View {
                         onOpenWorkbench: { extID in
                             selection.selectedExtensionID = extID
                             selection.activeSection = .workbench
+                        },
+                        onOpenDesktopWallpapers: {
+                            selection.skinMarketTab = .wallpapers
+                            selection.activeSection = .skins
+                            selection.viewInstanceNonce &+= 1
                         }
                     )
                     .id("market-\(selection.viewInstanceNonce)")

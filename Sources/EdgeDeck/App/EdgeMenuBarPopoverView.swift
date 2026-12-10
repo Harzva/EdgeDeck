@@ -196,6 +196,7 @@ struct EdgeMenuBarPopoverView: View {
                             .truncationMode(.tail)
                     }
                 }
+                EdgeAppVersionCaption(color: tokens.tertiaryText)
                 Text("\(pinnedStore.items.count) 固定项 · \(extensionManager.items.count) 个扩展")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
@@ -402,6 +403,7 @@ struct EdgeMenuBarPopoverView: View {
                     .accessibilityIdentifier("edgedeck.menubar.dock.\(side.rawValue)")
                 }
             }
+            EdgeDisplayBindingMenu(preferences: preferences)
         }
     }
 

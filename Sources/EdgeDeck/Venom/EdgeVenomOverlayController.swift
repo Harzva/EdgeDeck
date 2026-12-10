@@ -462,7 +462,8 @@ public final class EdgeVenomOverlayController: NSObject {
         canvasView?.applySkin(self.skin, side: side)
     }
 
-    public func updatePointer(screenPoint: CGPoint, isInside: Bool) {
+    public func updatePointer(screenPoint: CGPoint, isInside: Bool,
+                              routedVisibleFrame: CGRect? = nil, routedScreenScale: CGFloat? = nil) {
         guard isInside else {
             pointerExited()
             return
@@ -476,9 +477,13 @@ public final class EdgeVenomOverlayController: NSObject {
             return
         }
 
-        let screen = screenContaining(screenPoint)
-        activeVisibleFrame = screen?.visibleFrame ?? activeVisibleFrame
-        let scale = screen?.backingScaleFactor ?? 2.0
+        let screen = routedVisibleFrame == nil ? screenContaining(screenPoint) : nil
+        let frame = routedVisibleFrame ?? screen?.visibleFrame ?? activeVisibleFrame
+        if frame != activeVisibleFrame && isPointerInsideSensor {
+            tearDown()
+        }
+        activeVisibleFrame = frame
+        let scale = routedScreenScale ?? screen?.backingScaleFactor ?? 2.0
         let anchorCoord: CGFloat = side.isVertical ? screenPoint.y : screenPoint.x
 
         if !isPointerInsideSensor && springState.amplitude < 0.1 {

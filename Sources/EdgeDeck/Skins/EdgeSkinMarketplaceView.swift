@@ -183,13 +183,17 @@ public final class EdgeSkinDraft: ObservableObject {
 
 public enum EdgeAppearanceMarketTab: String, CaseIterable, Identifiable, Sendable {
     case skins
+    case suites
+    case wallpapers
     case logoPacks
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
-        case .skins: return "皮肤主题"
+        case .skins: return "边栏皮肤"
+        case .suites: return "主题套件"
+        case .wallpapers: return "桌面壁纸"
         case .logoPacks: return "Logo 图标包"
         }
     }
@@ -197,6 +201,8 @@ public enum EdgeAppearanceMarketTab: String, CaseIterable, Identifiable, Sendabl
     public var symbolName: String {
         switch self {
         case .skins: return "paintpalette"
+        case .suites: return "rectangle.3.group"
+        case .wallpapers: return "desktopcomputer"
         case .logoPacks: return "app.badge.checkmark"
         }
     }
@@ -305,6 +311,12 @@ public struct EdgeSkinMarketplaceView: View {
                 switch selectedMarketTab {
                 case .skins:
                     skinsMarketBody(tokens: tokens)
+                case .suites, .wallpapers:
+                    EdgeDesktopSuiteMarket(
+                        store: skinStore, preferences: preferences, tokens: tokens,
+                        showSuites: selectedMarketTab == .suites, onSkinApplied: onSkinApplied
+                    )
+                    .id(selectedMarketTab)
                 case .logoPacks:
                     EdgeLogoPackMarketplaceView(
                         logoPackStore: logoPackStore,
@@ -329,6 +341,8 @@ public struct EdgeSkinMarketplaceView: View {
                     let countBadge: String = {
                         switch tab {
                         case .skins: return "\(skinStore.skins.count)"
+                        case .suites: return "\(skinStore.triEdgeSets.count)"
+                        case .wallpapers: return "\(skinStore.desktopWallpapers.count)"
                         case .logoPacks: return "\(logoPackStore.totalEnabledEntryCount)"
                         }
                     }()
@@ -467,7 +481,10 @@ public struct EdgeSkinMarketplaceView: View {
     // MARK: - 0A. Left · Right · Top Tri-Edge Skin Linking Card
 
     private func triEdgeLinkingCard(tokens: EdgeChromeTokens) -> some View {
-        let activeSet = skinStore.triEdgeSet(containing: skinStore.activeSkinID)
+        let appliedSet = skinStore.triEdgeSets.first { set in
+            EdgeDockSide.allCases.allSatisfy { preferences.edgeSkinOverrides[$0.rawValue] == set.edges.skinID(for: $0) }
+        }
+        let activeSet = appliedSet ?? skinStore.triEdgeSet(containing: skinStore.activeSkinID)
         let linkingOn = preferences.triEdgeSkinLinkingEnabled
 
         return EdgeGlassCard(cornerRadius: EdgeArchitecturalMetrics.innerCardCornerRadius, padding: 13) {
@@ -484,7 +501,7 @@ public struct EdgeSkinMarketplaceView: View {
                         Text(
                             linkingOn && activeSet != nil
                                 ? "当前联动：\(activeSet!.setName)（自动分配左 / 右 / 顶搭档角色）"
-                                : "选中 10 套主题任一角色，自动联动左 / 右 / 顶三边皮肤"
+                                : "这里快捷换三边；完整套件和壁纸请切换上方标签"
                         )
                         .font(.system(size: 10))
                         .foregroundStyle(tokens.secondaryText)
@@ -500,7 +517,7 @@ public struct EdgeSkinMarketplaceView: View {
                         .accessibilityIdentifier("edgedeck.skins.triEdgeLinkingToggle")
                 }
 
-                if linkingOn, let activeSet {
+                if linkingOn || appliedSet != nil, let activeSet {
                     HStack(spacing: 6) {
                         triEdgeRolePill(edgeLabel: "左", skinID: activeSet.edges.left, tokens: tokens)
                         triEdgeRolePill(edgeLabel: "右", skinID: activeSet.edges.right, tokens: tokens)
@@ -512,11 +529,12 @@ public struct EdgeSkinMarketplaceView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(skinStore.triEdgeSets) { triSet in
-                                let isCurrentSet = linkingOn && activeSet?.setId == triSet.setId
+                                let isCurrentSet = (linkingOn || appliedSet != nil) && activeSet?.setId == triSet.setId
                                 Button {
-                                    preferences.triEdgeSkinLinkingEnabled = true
-                                    skinStore.selectSkin(id: triSet.edges.left)
-                                    onSkinApplied?(skinStore.activeSkin)
+                                    if skinStore.applySetEdges(triSet) {
+                                        onSkinApplied?(skinStore.activeSkin)
+                                        showStatus("已应用「\(triSet.setName)」三边，桌面壁纸未改", isError: false)
+                                    }
                                 } label: {
                                     Text(triSet.setName)
                                         .font(.system(size: 10.5, weight: isCurrentSet ? .semibold : .medium))
@@ -759,7 +777,7 @@ public struct EdgeSkinMarketplaceView: View {
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(tokens.accent)
 
-                    Text("主题壁纸皮肤")
+                    Text("边栏图像皮肤")
                         .font(.system(size: 13, weight: .semibold))
                         .tracking(-0.15)
                         .foregroundStyle(tokens.primaryText)
@@ -1082,6 +1100,16 @@ public struct EdgeSkinMarketplaceView: View {
         .onTapGesture {
             applySkin(skin)
         }
+        .contextMenu {
+            ForEach(EdgeDockSide.allCases) { side in
+                Button("只用\(side == .left ? "左栏" : side == .right ? "右栏" : "顶栏")") {
+                    if skinStore.selectEdgeSkin(id: skin.id, for: side) {
+                        onSkinApplied?(skinStore.activeSkin)
+                        showStatus("已单独应用「\(skin.name)」", isError: false)
+                    }
+                }
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("edgedeck.skins.card.\(skin.id)")
     }
@@ -1257,6 +1285,16 @@ public struct EdgeSkinMarketplaceView: View {
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onTapGesture {
             applySkin(skin)
+        }
+        .contextMenu {
+            ForEach(EdgeDockSide.allCases) { side in
+                Button("只用\(side == .left ? "左栏" : side == .right ? "右栏" : "顶栏")") {
+                    if skinStore.selectEdgeSkin(id: skin.id, for: side) {
+                        onSkinApplied?(skinStore.activeSkin)
+                        showStatus("已单独应用「\(skin.name)」", isError: false)
+                    }
+                }
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("edgedeck.skins.card.\(skin.id)")

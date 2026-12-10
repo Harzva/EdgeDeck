@@ -1,0 +1,16 @@
+agent-sessions-radar
+clipboard-history
+colab-gpu-monitor
+context-press
+devspace-roots
+github-repo-radar
+gpu-servers
+hello-widget
+html-workbench-radar
+mac-activity-heatmap
+mac-spaces-windows
+mac-task-manager
+project-discovery
+proxy-rules-radar
+system-controls
+taskline-bridge

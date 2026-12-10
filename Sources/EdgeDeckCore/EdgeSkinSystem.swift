@@ -1287,19 +1287,22 @@ public struct EdgeTriEdgeSkinSet: Codable, Equatable, Identifiable, Sendable {
     public let setId: String
     public let setName: String
     public let edges: EdgeTriEdgeSkinEdges
+    public let wallpaper: EdgeDesktopWallpaper?
 
     public var id: String { setId }
 
-    public init(setId: String, setName: String, edges: EdgeTriEdgeSkinEdges) {
+    public init(setId: String, setName: String, edges: EdgeTriEdgeSkinEdges, wallpaper: EdgeDesktopWallpaper? = nil) {
         self.setId = setId
         self.setName = setName
         self.edges = edges
+        self.wallpaper = wallpaper
     }
 }
 
 private struct EdgeTriEdgeSkinSetManifest: Decodable {
     let schemaVersion: Int?
     let sets: [EdgeTriEdgeSkinSet]
+    let desktopWallpapers: [EdgeDesktopWallpaper]?
 }
 
 @MainActor
@@ -1318,6 +1321,8 @@ public final class EdgeSkinStore: ObservableObject {
     @Published public private(set) var bundledSkins: [EdgeSkinDefinition]
     @Published public private(set) var customSkins: [EdgeSkinDefinition]
     @Published public private(set) var triEdgeSets: [EdgeTriEdgeSkinSet] = []
+    @Published public private(set) var desktopWallpapers: [EdgeDesktopWallpaper] = []
+    private var wallpaperRoots: [String: URL] = [:]
     @Published public private(set) var activeSkinID: String
     @Published public private(set) var loadErrors: [String] = []
 
@@ -1382,6 +1387,9 @@ public final class EdgeSkinStore: ObservableObject {
         triEdgeLinkingEnabled: Bool? = nil
     ) -> String {
         let baseID = baseSkinID ?? activeSkinID
+        if baseSkinID == nil, let override = preferences.edgeSkinOverrides[side.rawValue], skin(for: override) != nil {
+            return override
+        }
         let linking = triEdgeLinkingEnabled ?? preferences.triEdgeSkinLinkingEnabled
         guard linking, let set = triEdgeSet(containing: baseID) else {
             return baseID
@@ -1439,7 +1447,35 @@ public final class EdgeSkinStore: ObservableObject {
         isSyncingPreferences = false
     }
 
+    @discardableResult
+    public func selectEdgeSkin(id: String?, for side: EdgeDockSide) -> Bool {
+        if let id, skin(for: id) == nil { return false }
+        var current = preferences.edgeSkinOverrides
+        current[side.rawValue] = id
+        preferences.edgeSkinOverrides = current
+        return true
+    }
+
+    public func canApplyEdges(in set: EdgeTriEdgeSkinSet) -> Bool {
+        triEdgeSets.contains(set) && EdgeDockSide.allCases.allSatisfy { skin(for: set.edges.skinID(for: $0)) != nil }
+    }
+
+    @discardableResult
+    public func applySetEdges(_ set: EdgeTriEdgeSkinSet) -> Bool {
+        guard canApplyEdges(in: set) else { return false }
+        preferences.edgeSkinOverrides = Dictionary(uniqueKeysWithValues: EdgeDockSide.allCases.map {
+            ($0.rawValue, set.edges.skinID(for: $0))
+        })
+        return true
+    }
+
+    public func desktopWallpaperURL(for wallpaper: EdgeDesktopWallpaper) -> URL? {
+        guard desktopWallpapers.contains(wallpaper), let root = wallpaperRoots[wallpaper.id] else { return nil }
+        return EdgeDesktopWallpaperFiles.resolve(wallpaper, in: root)
+    }
+
     public func resetToDefaultSkin() {
+        preferences.edgeSkinOverrides = [:]
         selectSkin(id: Self.defaultSkinID)
     }
 
@@ -1523,17 +1559,22 @@ public final class EdgeSkinStore: ObservableObject {
         userSkinDirectoriesByID = newUserDirs
         customSkins = loadedCustom
         skins = EdgeSkinPresets.all + loadedBundled + loadedCustom
-        triEdgeSets = Self.loadTriEdgeSets(from: bundledSearchRoots)
+        let catalog = Self.loadAppearanceSets(from: bundledSearchRoots)
+        wallpaperRoots = catalog.roots
+        triEdgeSets = catalog.sets
+        desktopWallpapers = catalog.wallpapers
         loadErrors = errors
         if skin(for: activeSkinID) == nil {
             activeSkinID = Self.defaultSkinID
         }
     }
 
-    private static func loadTriEdgeSets(from searchRoots: [URL]) -> [EdgeTriEdgeSkinSet] {
+    private static func loadAppearanceSets(from searchRoots: [URL]) -> (sets: [EdgeTriEdgeSkinSet], wallpapers: [EdgeDesktopWallpaper], roots: [String: URL]) {
         let manager = FileManager.default
         var loaded: [EdgeTriEdgeSkinSet] = []
         var seenSetIDs = Set<String>()
+        var wallpapers: [EdgeDesktopWallpaper] = []
+        var roots: [String: URL] = [:]
         for searchRoot in searchRoots {
             let fileURL = searchRoot
                 .standardizedFileURL
@@ -1543,12 +1584,16 @@ public final class EdgeSkinStore: ObservableObject {
                   let manifest = try? JSONDecoder().decode(EdgeTriEdgeSkinSetManifest.self, from: data) else {
                 continue
             }
-            for item in manifest.sets where !seenSetIDs.contains(item.setId) {
-                seenSetIDs.insert(item.setId)
-                loaded.append(item)
+            let newSets = manifest.sets.filter { seenSetIDs.insert($0.setId).inserted }
+            loaded.append(contentsOf: newSets)
+            for wallpaper in newSets.compactMap(\.wallpaper) + (manifest.desktopWallpapers ?? []) {
+                guard roots[wallpaper.id] == nil,
+                      EdgeDesktopWallpaperFiles.resolve(wallpaper, in: searchRoot) != nil else { continue }
+                roots[wallpaper.id] = searchRoot
+                wallpapers.append(wallpaper)
             }
         }
-        return loaded
+        return (loaded, wallpapers, roots)
     }
 
     private static func loadSkinFromDirectory(_ directoryURL: URL, isBuiltIn: Bool) throws -> EdgeSkinDefinition {

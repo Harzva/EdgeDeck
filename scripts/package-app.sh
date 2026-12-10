@@ -137,6 +137,8 @@ fi
 if [ -z "$VERSION" ]; then
   if git -C "$REPO_ROOT" describe --tags --exact-match HEAD >/dev/null 2>&1; then
     VERSION="$(git -C "$REPO_ROOT" describe --tags --exact-match HEAD | sed 's/^[vV]//')"
+  elif [ -f "$REPO_ROOT/packaging/release-version.json" ]; then
+    VERSION="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$REPO_ROOT/packaging/release-version.json")"
   elif [ -f "$REPO_ROOT/rust-core/Cargo.toml" ]; then
     VERSION="$(awk -F'"' '/^version[[:space:]]*=/ {print $2; exit}' "$REPO_ROOT/rust-core/Cargo.toml")"
   fi
@@ -146,7 +148,16 @@ VERSION="${VERSION#v}"
 VERSION="${VERSION#V}"
 
 if [ -z "$BUILD_NUMBER" ]; then
-  if git -C "$REPO_ROOT" rev-list --count HEAD >/dev/null 2>&1; then
+  if [ -f "$REPO_ROOT/packaging/release-version.json" ]; then
+    BUILD_NUMBER="$(python3 - "$REPO_ROOT/packaging/release-version.json" "$VERSION" <<'PYVERSION'
+import json, sys
+manifest = json.load(open(sys.argv[1]))
+if manifest["version"] != sys.argv[2]:
+    raise SystemExit("Version differs from release manifest; specify --build explicitly")
+print(manifest["build"])
+PYVERSION
+    )"
+  elif git -C "$REPO_ROOT" rev-list --count HEAD >/dev/null 2>&1; then
     BUILD_NUMBER="$(git -C "$REPO_ROOT" rev-list --count HEAD | tr -d '[:space:]')"
   else
     BUILD_NUMBER="1"
@@ -243,17 +254,11 @@ if ! otool -l "$APP_EXECUTABLE" | awk '/cmd LC_RPATH/{f=1;next} f && /path /{pri
   install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP_EXECUTABLE"
 fi
 
-# Copy bundled official extensions & skills (excluding caches, tests, and AppleDouble sidecars).
+# Copy only reviewed public bundled templates. Optional marketplace connectors
+# and arbitrary local additions are not part of the universal package.
 if [ -d "$REPO_ROOT/extensions-examples" ]; then
-  rsync -a \
-    --exclude '__pycache__' \
-    --exclude '*.pyc' \
-    --exclude '*.pyo' \
-    --exclude '.pytest_cache' \
-    --exclude '._*' \
-    --exclude '.DS_Store' \
-    --exclude 'tests' \
-    "$REPO_ROOT/extensions-examples/" "$APP_RESOURCES/extensions-examples/"
+  /bin/bash "$REPO_ROOT/scripts/copy-public-extensions.sh" \
+    "$REPO_ROOT/extensions-examples" "$APP_RESOURCES/extensions-examples"
 fi
 
 if [ -d "$REPO_ROOT/skills" ]; then

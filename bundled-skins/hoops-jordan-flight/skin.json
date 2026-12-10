@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "hoops-jordan-flight",
+  "name": "乔丹 · 红馆起飞",
+  "subtitle": "球馆之夜 · 右缘｜芝城红馆，滞空单手扣篮",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#180a12",
+    "surfaceHex": "#2a161d",
+    "elevatedHex": "#3d1d28",
+    "accentHex": "#ff6a74",
+    "accentSecondaryHex": "#ffc0a1",
+    "primaryTextHex": "#fff2f4",
+    "secondaryTextHex": "#ffc6cc"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0,
+    "scrimHex": "#180a12",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

@@ -209,6 +209,7 @@ public final class EdgeDynamicIslandController: NSObject {
         self.isStarted = true
 
         observeDependencies(preferences: preferences, pinnedStore: pinnedStore, skinStore: skinStore)
+        installScreenObserverIfNeeded()
         refreshRelayTargets()
         syncActiveSkinModel()
         syncVisibilityAndLayout(animated: false)
@@ -546,13 +547,19 @@ public final class EdgeDynamicIslandController: NSObject {
               !isSuppressedByTopDrawer else {
             perimeterVenomController.detach()
             removeDragProximityMonitors()
-            removeScreenObserver()
             removeGlobalClickOutsideMonitor()
             panel?.orderOut(nil)
             return
         }
 
-        let targetScreen = activeTargetScreen()
+        guard let placement = EdgeDisplayTopologyManager.shared.placement(for: .top, preferences: preferences),
+              let targetScreen = activeTargetScreen() else {
+            perimeterVenomController.detach()
+            removeDragProximityMonitors()
+            removeGlobalClickOutsideMonitor()
+            panel?.orderOut(nil)
+            return
+        }
         let notch = EdgeNotchSpec.resolve(for: targetScreen)
         let telemetry = currentTelemetry()
         let effectiveOffset = isRepositioningDrag
@@ -565,6 +572,16 @@ public final class EdgeDynamicIslandController: NSObject {
             autoHideOnNonNotch: preferences.dynamicIslandAutoHideOnNonNotch,
             horizontalOffset: effectiveOffset
         )
+        // For staggered/stacked displays, never cover the inter-screen passage
+        // with the interactive island. Retain its enabled preference so it
+        // automatically returns on reconnect or a new binding.
+        guard placement.permitsTopStrip(nextLayout.frame) else {
+            perimeterVenomController.detach()
+            removeDragProximityMonitors()
+            removeGlobalClickOutsideMonitor()
+            panel?.orderOut(nil)
+            return
+        }
         liveHorizontalOffset = nextLayout.effectiveHorizontalOffset(relativeTo: notch)
         model.horizontalOffset = liveHorizontalOffset
         model.layout = nextLayout
@@ -932,6 +949,15 @@ public final class EdgeDynamicIslandController: NSObject {
     ) {
         cancellables.removeAll()
 
+        preferences.$displayBindings
+            .map { $0[EdgeDockSide.top.rawValue] }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in self?.syncVisibilityAndLayout(animated: false) }
+            }
+            .store(in: &cancellables)
+
         preferences.$dynamicIslandEnabled
             .combineLatest(preferences.$dynamicIslandAutoHideOnNonNotch, preferences.$dynamicIslandHorizontalOffset)
             .dropFirst()
@@ -1075,11 +1101,13 @@ public final class EdgeDynamicIslandController: NSObject {
 
     private func resolvedActiveSkin() -> EdgeSkinDefinition? {
         guard let preferences else { return skinStore?.activeSkin }
-        if preferences.appearanceMode == .system {
+        if preferences.appearanceMode == .system, preferences.edgeSkinOverrides[EdgeDockSide.top.rawValue] == nil {
             return nil
         }
-        let baseID = skinStore?.activeSkinID ?? preferences.activeSkinID
-        let topSkinID = skinStore?.resolvedSkinID(
+        let baseID = preferences.activeSkinID
+        let override = preferences.edgeSkinOverrides[EdgeDockSide.top.rawValue]
+            .flatMap { skinStore?.skin(for: $0) == nil ? nil : $0 }
+        let topSkinID = override ?? skinStore?.resolvedSkinID(
             for: .top,
             baseSkinID: baseID,
             triEdgeLinkingEnabled: preferences.triEdgeSkinLinkingEnabled
@@ -1090,18 +1118,21 @@ public final class EdgeDynamicIslandController: NSObject {
     }
 
     private func resolvedActiveTriEdgeSetName() -> String? {
-        guard let preferences,
-              preferences.appearanceMode != .system,
-              preferences.triEdgeSkinLinkingEnabled,
-              let skinStore else {
-            return nil
+        guard let preferences, let skinStore else { return nil }
+        if !preferences.edgeSkinOverrides.isEmpty {
+            return skinStore.triEdgeSets.first { suite in
+                EdgeDockSide.allCases.allSatisfy {
+                    preferences.edgeSkinOverrides[$0.rawValue] == suite.edges.skinID(for: $0)
+                }
+            }?.setName
         }
+        guard preferences.appearanceMode != .system, preferences.triEdgeSkinLinkingEnabled else { return nil }
         let baseID = skinStore.activeSkinID
         return skinStore.triEdgeSet(containing: baseID)?.setName
     }
 
     private func resolvedAppearance() -> NSAppearance? {
-        if preferences?.appearanceMode == .system {
+        if preferences?.appearanceMode == .system, preferences?.edgeSkinOverrides[EdgeDockSide.top.rawValue] == nil {
             return nil
         }
         if let skin = resolvedActiveSkin() {
@@ -1111,16 +1142,13 @@ public final class EdgeDynamicIslandController: NSObject {
     }
 
     private func activeTargetScreen() -> NSScreen? {
-        let mouse = NSEvent.mouseLocation
-        return NSScreen.screens.first(where: { $0.frame.contains(mouse) })
-            ?? NSScreen.main
-            ?? NSScreen.screens.first
+        EdgeDisplayTopologyManager.shared.screen(for: .top, preferences: preferences)
     }
 
     private func installScreenObserverIfNeeded() {
         guard screenObserver == nil else { return }
         screenObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification,
+            forName: EdgeDisplayTopologyManager.didChangeNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in

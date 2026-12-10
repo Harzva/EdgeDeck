@@ -144,27 +144,37 @@ final class EdgeScreenRecorderTests: XCTestCase {
         XCTAssertTrue(firstReadingTracker.shouldStop(at: 125.8))
     }
 
-    func testResolvedRecordingMaxDurationAdaptsToKnownVideoDuration() {
-        XCTAssertEqual(
-            EdgeScreenRecorderEngine.resolvedRecordingMaxDuration(fallbackMaxDuration: 15, knownVideoDurationSeconds: 42),
-            43
-        )
-        XCTAssertEqual(
-            EdgeScreenRecorderEngine.resolvedRecordingMaxDuration(fallbackMaxDuration: 60, knownVideoDurationSeconds: 12),
-            13
-        )
-        XCTAssertEqual(
-            EdgeScreenRecorderEngine.resolvedRecordingMaxDuration(fallbackMaxDuration: 0, knownVideoDurationSeconds: 30),
-            31
-        )
-        XCTAssertEqual(
-            EdgeScreenRecorderEngine.resolvedRecordingMaxDuration(fallbackMaxDuration: 30, knownVideoDurationSeconds: nil),
-            30
-        )
-        XCTAssertEqual(
-            EdgeScreenRecorderEngine.resolvedRecordingMaxDuration(fallbackMaxDuration: 60, knownVideoDurationSeconds: 7200),
-            60
-        )
+    func testAutomaticDurationUsesDetectedLengthAndNeverRecordsNextClip() {
+        XCTAssertEqual(EdgeRecordingDurationPlan.resolve(configured: 0, source: 16, automaticPlayback: true), 16)
+        XCTAssertEqual(EdgeRecordingDurationPlan.resolve(configured: 8, source: 16, automaticPlayback: true), 8)
+        XCTAssertEqual(EdgeRecordingDurationPlan.resolve(configured: 30, source: 16, automaticPlayback: true), 16)
+        XCTAssertEqual(EdgeRecordingDurationPlan.resolve(configured: 19, source: nil, automaticPlayback: true), 19)
+        XCTAssertNil(EdgeRecordingDurationPlan.resolve(configured: 0, source: nil, automaticPlayback: true))
+        XCTAssertNil(EdgeRecordingDurationPlan.resolve(configured: 0, source: 7200, automaticPlayback: true))
+        XCTAssertEqual(EdgeRecordingDurationPlan.resolve(configured: 0, source: 16, automaticPlayback: false), 0)
+        let deadline = EdgeRecordingDeadline(startUptime: 100, seconds: 16)
+        XCTAssertFalse(deadline.shouldStop(at: 115.999))
+        XCTAssertTrue(deadline.shouldStop(at: 116))
+    }
+
+    func testPlaybackOnlyCannotSatisfyAutomaticRestartContract() {
+        for (rewound, playing) in [(false, false), (false, true), (true, false), (true, true)] {
+            let outcome = EdgePlaybackAutoStartOutcome(tier: .passiveMotionWait, didRestartFromBeginning: rewound, didConfirmPlayback: playing)
+            XCTAssertEqual(outcome.isConfirmedRestart, rewound && playing)
+        }
+    }
+
+    func testFixedRecordingDeadlineUsesOnlyConfiguredDuration() {
+        let deadline = EdgeRecordingDeadline(startUptime: 100, seconds: 19)
+        XCTAssertEqual(deadline.endUptime, 119)
+        XCTAssertFalse(deadline.shouldStop(at: 118.999))
+        XCTAssertTrue(deadline.shouldStop(at: 119))
+        XCTAssertEqual(deadline.elapsed(at: 120), 19)
+        XCTAssertEqual(deadline.nextWake(at: 118.95), 0.05, accuracy: 0.0001)
+        let unlimited = EdgeRecordingDeadline(startUptime: 100, seconds: 0)
+        XCTAssertNil(unlimited.endUptime)
+        XCTAssertFalse(unlimited.shouldStop(at: 10_000))
+        XCTAssertEqual(unlimited.elapsed(at: 103), 3)
     }
 
     func testRecordingStateIsActiveSessionCoversArmingAndRecording() {
@@ -210,7 +220,7 @@ final class EdgeScreenRecorderTests: XCTestCase {
             capturesAudio: false,
             windowCrop: nil
         )
-        cancelPipeline.armGate(deadlineUptime: ProcessInfo.processInfo.systemUptime + 10) { _, _ in }
+        cancelPipeline.armGate { _, _ in }
         XCTAssertFalse(cancelPipeline.hasStartedSession)
         await cancelPipeline.cancel()
         XCTAssertFalse(cancelPipeline.hasStartedSession)
@@ -224,7 +234,7 @@ final class EdgeScreenRecorderTests: XCTestCase {
             capturesAudio: false,
             windowCrop: nil
         )
-        finishPipeline.armGate(deadlineUptime: ProcessInfo.processInfo.systemUptime + 10) { _, _ in }
+        finishPipeline.armGate { _, _ in }
         XCTAssertFalse(finishPipeline.hasStartedSession)
         do {
             _ = try await finishPipeline.finish()

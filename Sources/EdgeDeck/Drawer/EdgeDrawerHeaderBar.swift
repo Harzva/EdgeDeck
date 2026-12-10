@@ -47,12 +47,15 @@ internal struct EdgeDrawerHeaderBar: View {
     var body: some View {
         let tokens = self.tokens
         return HStack(spacing: 7) {
-            Text(headerTitle)
-                .font(.system(size: 12.5, weight: .semibold))
-                .tracking(-0.2)
-                .foregroundStyle(tokens.secondaryText)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(headerTitle)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .tracking(-0.2)
+                    .foregroundStyle(tokens.secondaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                EdgeAppVersionCaption(color: tokens.tertiaryText)
+            }
 
             if !isCustomizing && !isDetailFocused && itemCount > 0 {
                 Text("\(itemCount)")

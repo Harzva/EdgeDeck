@@ -6,17 +6,25 @@ import UniformTypeIdentifiers
 
 // MARK: - Left Dock Embedded Window / App Recorder Panel
 
+enum EdgeRecorderPanelMode: Equatable, Sendable {
+    case capture, library
+    var showsCaptureControls: Bool { self == .capture }
+    var showsSavedVideos: Bool { self == .library }
+}
+
 internal struct EdgeScreenRecorderPanelView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.edgeAppearanceMode) private var appearanceMode
     @Environment(\.edgeActiveSkin) private var activeSkin
 
+    let mode: EdgeRecorderPanelMode
     @ObservedObject var preferences: EdgeDeckPreferences
     @ObservedObject var recordingStore: EdgeScreenRecordingStore
     @ObservedObject var recorder: EdgeScreenRecorderEngine
     @ObservedObject private var cleanupCenter = EdgeRecordingCleanupCenter.shared
+    @ObservedObject private var postActionStore = EdgePostCaptureActionStore.shared
+    @ObservedObject private var postActionCoordinator = EdgePostCaptureActionCoordinator.shared
     @AppStorage("EdgeDeck.autoCleanRecordings") private var autoCleanRecordings = false
-    @AppStorage("EdgeDeck.followPlayerDuration") private var followPlayerDuration = false
     @AppStorage(EdgePlaybackAutoStarter.userDefaultsKey) private var autoPlayFromStart = false
     @ObservedObject private var permissionManager = EdgePermissionManager.shared
     let onLaunchWindowPicker: @MainActor () -> Void
@@ -25,6 +33,7 @@ internal struct EdgeScreenRecorderPanelView: View {
     @State private var customSecondsDraft: String = ""
     @State private var exportingItemIDs: Set<UUID> = []
     @State private var manualCleanupSource: URL?
+    @State private var isPresentingRecordingActionEditor = false
 
     private var tokens: EdgeSkinTokens {
         EdgeChromePalette.tokens(for: appearanceMode, activeSkin: activeSkin, colorScheme: colorScheme)
@@ -45,37 +54,55 @@ internal struct EdgeScreenRecorderPanelView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if !hasPermission {
-                permissionBanner
-                    .background(EdgeScreenPermissionWatcher {
-                        permissionManager.refreshStatuses(preferences: preferences)
-                    })
-            }
-
-            if let err = recorder.lastError, !err.isEmpty {
-                inlineNoticeStrip(text: err, tone: "error") {
-                    recorder.clearError()
+            if mode.showsCaptureControls {
+                if !hasPermission {
+                    permissionBanner
+                        .background(EdgeScreenPermissionWatcher {
+                            permissionManager.refreshStatuses(preferences: preferences)
+                        })
                 }
+                if let err = recorder.lastError, !err.isEmpty {
+                    inlineNoticeStrip(text: err, tone: "error") { recorder.clearError() }
+                }
+                topRecorderControls
+                durationAndOptionsCard
+                runningWindowsSection
             }
-
-            topRecorderControls
-            durationAndOptionsCard
-            runningWindowsSection
-            recordedClipsSection
+            if mode.showsSavedVideos { recordedClipsSection }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(mode.showsCaptureControls ? "edgedeck.recorder.capturePanel" : "edgedeck.media.videoLibrary")
         .onAppear {
-            recordingStore.refresh()
-            syncCustomDraftFromPreferences()
-            permissionManager.refreshStatuses(preferences: preferences)
+            if mode.showsSavedVideos { recordingStore.refresh() }
+            if mode.showsCaptureControls {
+                syncCustomDraftFromPreferences()
+                permissionManager.refreshStatuses(preferences: preferences)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            permissionManager.refreshStatuses(preferences: preferences)
+            if mode.showsCaptureControls { permissionManager.refreshStatuses(preferences: preferences) }
         }
-        .task(id: hasPermission) {
+        .task(id: mode.showsCaptureControls && hasPermission) {
+            guard mode.showsCaptureControls && hasPermission else { return }
             _ = await recorder.refreshRecordableWindows()
         }
         .onChange(of: preferences.recordingMaxDurationSeconds) { _ in
-            syncCustomDraftFromPreferences()
+            if mode.showsCaptureControls { syncCustomDraftFromPreferences() }
+        }
+        .onChange(of: postActionCoordinator.lastFeedback) { feedback in
+            if let feedback {
+                onStatusFeedback(feedback.message, feedback.tone)
+            }
+        }
+        .sheet(isPresented: $isPresentingRecordingActionEditor) {
+            EdgePostCaptureActionEditorSheet(
+                trigger: .recording,
+                store: postActionStore
+            ) { action in
+                onStatusFeedback("已添加并设为录后动作：\(action.title)", "ok")
+            }
+            .environment(\.edgeAppearanceMode, appearanceMode)
+            .environment(\.edgeActiveSkin, activeSkin)
         }
         .sheet(
             isPresented: Binding(
@@ -260,7 +287,7 @@ internal struct EdgeScreenRecorderPanelView: View {
     private var durationAndOptionsCard: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 4) {
-                Text("时长上限")
+                Text("录制时长")
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(tokens.secondaryText)
 
@@ -269,7 +296,7 @@ internal struct EdgeScreenRecorderPanelView: View {
                     Button {
                         preferences.recordingMaxDurationSeconds = preset.rawValue
                     } label: {
-                        Text(preset.displayName)
+                        Text(preset.rawValue == 0 && autoPlayFromStart ? "自动" : preset.displayName)
                             .font(.system(size: 10, weight: active ? .semibold : .medium))
                             .foregroundStyle(active ? tokens.activePillText : tokens.secondaryText)
                             .padding(.horizontal, 6.5)
@@ -280,6 +307,7 @@ internal struct EdgeScreenRecorderPanelView: View {
                             )
                     }
                     .buttonStyle(.plain)
+                    .disabled(isRecordingActive)
                 }
 
                 Spacer(minLength: 2)
@@ -293,9 +321,14 @@ internal struct EdgeScreenRecorderPanelView: View {
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
                             .fill(tokens.subtleSurface)
                     )
-                    .onSubmit {
-                        applyCustomSecondsDraft()
+                    .disabled(isRecordingActive)
+                    .onChange(of: customSecondsDraft) { value in
+                        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if let seconds = Int(trimmed), (1...3600).contains(seconds), !isRecordingActive {
+                            preferences.recordingMaxDurationSeconds = seconds
+                        }
                     }
+                    .onSubmit { applyCustomSecondsDraft() }
 
                 Button("读取视频") {
                     readDurationFromVideo()
@@ -339,26 +372,109 @@ internal struct EdgeScreenRecorderPanelView: View {
                     .help("录制结束后自动在原视频旁生成净版，保留录屏原件。")
                     .accessibilityIdentifier("edgedeck.recorder.autoClean")
 
-                Toggle("按视频时长停录", isOn: $followPlayerDuration)
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 10.5))
-                    .help("检测到正在播放的视频时，在视频结束时停止录制。未检测到时使用上方时长上限。")
-                    .disabled(isRecordingActive)
-                    .accessibilityIdentifier("edgedeck.recorder.followVideoDuration")
+                Spacer(minLength: 2)
+                Text(preferences.recordingMaxDurationSeconds > 0 ? "到时自动保存" : (autoPlayFromStart ? "按视频时长保存" : "手动停止"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(tokens.tertiaryText)
             }
             .foregroundStyle(tokens.secondaryText)
 
-            if followPlayerDuration {
-                Label(
-                    recorder.playerDurationNotice
-                        ?? "未识别到播放器时长时，将按上方时长上限停止。",
-                    systemImage: recorder.playerDurationNotice == nil ? "clock" : "clock.badge.checkmark"
-                )
-                .font(.system(size: 9.5))
-                .foregroundStyle(recorder.playerDurationNotice == nil ? tokens.tertiaryText : tokens.accent)
-                .lineLimit(2)
-                .accessibilityIdentifier("edgedeck.recorder.playerDurationNotice")
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text("录后动作")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(tokens.secondaryText)
+
+                    let selectedAction = postActionStore.selectedAction(for: .recording)
+                    Menu {
+                        Button {
+                            postActionStore.selectAction(id: nil, for: .recording)
+                        } label: {
+                            if selectedAction == nil {
+                                Label("无", systemImage: "checkmark")
+                            } else {
+                                Text("无")
+                            }
+                        }
+
+                        Divider()
+
+                        ForEach(postActionStore.actions(for: .recording)) { action in
+                            Button {
+                                postActionStore.selectAction(id: action.id, for: .recording)
+                            } label: {
+                                if selectedAction?.id == action.id {
+                                    Label(action.title, systemImage: "checkmark")
+                                } else {
+                                    Label(action.title, systemImage: action.symbolName)
+                                }
+                            }
+                        }
+
+                        Divider()
+
+                        Button {
+                            isPresentingRecordingActionEditor = true
+                        } label: {
+                            Label("添加或管理动作…", systemImage: "plus.circle")
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: selectedAction?.symbolName ?? "nosign")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(selectedAction?.title ?? "无")
+                                .font(.system(size: 10, weight: .semibold))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 8, weight: .semibold))
+                                .opacity(0.75)
+                        }
+                        .foregroundStyle(selectedAction == nil ? tokens.secondaryText : tokens.accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(
+                                    selectedAction == nil
+                                        ? tokens.subtleSurface
+                                        : tokens.accent.opacity(tokens.isDark ? 0.16 : 0.10)
+                                )
+                        )
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .accessibilityIdentifier("edgedeck.recorder.postActionPicker")
+
+                    Button {
+                        isPresentingRecordingActionEditor = true
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(tokens.secondaryText)
+                            .frame(width: 20, height: 20)
+                            .background(Circle().fill(tokens.subtleSurface))
+                    }
+                    .buttonStyle(.plain)
+                    .help("快速添加新录屏后续动作（如交给 Codex / Claude / 其他应用）")
+                    .accessibilityIdentifier("edgedeck.recorder.addPostAction")
+
+                    Spacer(minLength: 2)
+                }
+
+                if let selectedAction = postActionStore.selectedAction(for: .recording) {
+                    Text(
+                        autoCleanRecordings && selectedAction.preferCleanedVideo
+                            ? "录屏并净屏后弹出快捷提示，确认后交给「\(selectedAction.title)」"
+                            : "录屏完成后弹出快捷提示，确认后交给「\(selectedAction.title)」"
+                    )
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(tokens.tertiaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
             }
+
+
 
             VStack(alignment: .leading, spacing: 3) {
                 Toggle("开录自动从头播放", isOn: $autoPlayFromStart)
@@ -369,7 +485,7 @@ internal struct EdgeScreenRecorderPanelView: View {
                     .help("选中窗口点录制时，自动归零 00:00 并启动播放（浏览器/播放器/视频号）")
                     .accessibilityIdentifier("edgedeck.recorder.autoPlayFromStart")
 
-                Text("选中窗口点录制时，自动归零 00:00 并启动播放（浏览器/播放器/视频号）")
+                Text("先确认 00:00 再开播；自动时长读取一次，设定秒数为上限。")
                     .font(.system(size: 9.5))
                     .foregroundStyle(tokens.tertiaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -377,7 +493,6 @@ internal struct EdgeScreenRecorderPanelView: View {
 
                 if autoPlayFromStart {
                     let activeSyncNotice = recorder.playbackSyncNotice
-                    let activeDurationNotice = followPlayerDuration ? nil : recorder.playerDurationNotice
                     if let syncNotice = activeSyncNotice, !syncNotice.isEmpty {
                         Label(syncNotice, systemImage: "play.circle")
                             .font(.system(size: 9.5))
@@ -385,16 +500,6 @@ internal struct EdgeScreenRecorderPanelView: View {
                             .lineLimit(2)
                             .padding(.leading, 18)
                             .accessibilityIdentifier("edgedeck.recorder.playbackSyncNotice")
-                    }
-
-                    if let durationNotice = activeDurationNotice,
-                       !durationNotice.isEmpty,
-                       durationNotice != activeSyncNotice {
-                        Label(durationNotice, systemImage: "clock.badge.checkmark")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(tokens.accent)
-                            .lineLimit(2)
-                            .padding(.leading, 18)
                     }
 
                     if !permissionManager.isAccessibilityGranted {
@@ -631,7 +736,7 @@ internal struct EdgeScreenRecorderPanelView: View {
                 Image(systemName: "film.stack")
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(tokens.accent)
-                Text("已录制视频与 GIF")
+                Text("已保存录屏")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(tokens.secondaryText)
                 Text("\(recordingStore.items.count)")
@@ -644,7 +749,7 @@ internal struct EdgeScreenRecorderPanelView: View {
             }
 
             if recordingStore.items.isEmpty {
-                Text("点击上方「点选窗口录屏」或按 \(preferences.recordShortcut.displayName) 开始录制你的第一段视频。")
+                Text("暂无录屏视频。可从独立的「录屏」入口创建新视频。")
                     .font(.system(size: 10.5))
                     .foregroundStyle(tokens.tertiaryText)
                     .padding(.vertical, 4)
@@ -808,6 +913,27 @@ internal struct EdgeScreenRecorderPanelView: View {
             Button("手动裁切…") {
                 manualCleanupSource = item.videoURL
             }
+
+            Divider()
+
+            Menu("后续动作") {
+                ForEach(postActionStore.actions(for: .recording)) { action in
+                    Button {
+                        triggerRecordingPostAction(action, for: item)
+                    } label: {
+                        Label(
+                            cleanupCenter.output(for: item.videoURL) != nil ? "净版 · \(action.title)" : action.title,
+                            systemImage: action.symbolName
+                        )
+                    }
+                }
+                Divider()
+                Button {
+                    isPresentingRecordingActionEditor = true
+                } label: {
+                    Label("添加或管理动作…", systemImage: "plus.circle")
+                }
+            }
         }
         .padding(8)
         .background(
@@ -917,11 +1043,104 @@ internal struct EdgeScreenRecorderPanelView: View {
                     .help(cleanupSummary)
                     .accessibilityIdentifier("edgedeck.recorder.cleanupSummary")
             }
+
+            HStack(spacing: 5) {
+                let recordingActions = postActionStore.actions(for: .recording)
+                if let primaryAction = postActionStore.selectedAction(for: .recording) ?? recordingActions.first {
+                    let isDelivering = postActionCoordinator.deliveringSourcePath == item.videoURL.standardizedFileURL.path
+                    let isArmed = postActionCoordinator.isArmedForCleanup(item.videoURL)
+                    Button {
+                        triggerRecordingPostAction(primaryAction, for: item)
+                    } label: {
+                        HStack(spacing: 4) {
+                            if isDelivering {
+                                ProgressView().controlSize(.mini).scaleEffect(0.65)
+                            } else {
+                                Image(systemName: isArmed ? "clock.arrow.circlepath" : primaryAction.symbolName)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                            }
+                            Text(
+                                isDelivering
+                                    ? "正在交接 \(primaryAction.targetLabel)…"
+                                    : (isArmed
+                                        ? "等待净版完成后执行…"
+                                        : (cleanedURL != nil ? "净版 · \(primaryAction.title)" : primaryAction.title))
+                            )
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .lineLimit(1)
+                        }
+                        .foregroundStyle(tokens.accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(tokens.accent.opacity(tokens.isDark ? 0.16 : 0.10))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isDelivering)
+                    .help(
+                        cleanedURL != nil
+                            ? "唤醒 \(primaryAction.targetLabel) 并填入净版视频与提示词"
+                            : "唤醒 \(primaryAction.targetLabel) 并填入当前录屏与提示词"
+                    )
+                    .accessibilityIdentifier("edgedeck.recorder.sendToAntigravityFlow")
+                }
+
+                Menu {
+                    ForEach(recordingActions) { action in
+                        Button {
+                            triggerRecordingPostAction(action, for: item)
+                        } label: {
+                            Label(
+                                cleanedURL != nil ? "净版 · \(action.title)" : action.title,
+                                systemImage: action.symbolName
+                            )
+                        }
+                    }
+                    Divider()
+                    Button {
+                        isPresentingRecordingActionEditor = true
+                    } label: {
+                        Label("添加或管理动作…", systemImage: "plus.circle")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(tokens.secondaryText)
+                        .frame(width: 20, height: 20)
+                        .background(Circle().fill(tokens.subtleSurface))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("选择其他后续动作或添加新动作")
+                .accessibilityIdentifier("edgedeck.recorder.clipPostActionMenu")
+
+                Spacer(minLength: 2)
+            }
         }
         .padding(.top, 2)
     }
 
     // MARK: - Helpers
+
+    private func triggerRecordingPostAction(_ action: EdgePostCaptureAction, for item: EdgeRecordingItem) {
+        if cleanupCenter.isWorking(item.videoURL) && action.preferCleanedVideo {
+            postActionCoordinator.armManualAfterCleanup(item: item, action: action)
+            onStatusFeedback("正在净屏，净版生成后将自动执行「\(action.title)」", "info")
+            return
+        }
+        let cleanedURL = action.preferCleanedVideo ? cleanupCenter.output(for: item.videoURL) : nil
+        let request = EdgePostCaptureRequest.recording(
+            item: item,
+            videoURL: cleanedURL ?? item.videoURL,
+            isCleanedVersion: cleanedURL != nil
+        )
+        Task { @MainActor in
+            _ = await postActionCoordinator.execute(action: action, request: request)
+        }
+    }
 
     private func exportGIF(for item: EdgeRecordingItem) {
         exportingItemIDs.insert(item.id)

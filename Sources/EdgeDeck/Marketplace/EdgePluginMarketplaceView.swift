@@ -75,6 +75,7 @@ public struct EdgePluginMarketplaceView: View {
     public let onAskAgentToTweak: (@MainActor (String) -> Void)?
     public let onAskAgentToCreate: (@MainActor () -> Void)?
     public let onOpenWorkbench: (@MainActor (String) -> Void)?
+    public let onOpenDesktopWallpapers: (@MainActor () -> Void)?
 
     @State var selectedTab: EdgeMarketplaceTab
     @State var selectedCategory: EdgeMarketplaceCategory
@@ -109,7 +110,8 @@ public struct EdgePluginMarketplaceView: View {
         onConfigSaved: (@MainActor (String) -> Void)? = nil,
         onAskAgentToTweak: (@MainActor (String) -> Void)? = nil,
         onAskAgentToCreate: (@MainActor () -> Void)? = nil,
-        onOpenWorkbench: (@MainActor (String) -> Void)? = nil
+        onOpenWorkbench: (@MainActor (String) -> Void)? = nil,
+        onOpenDesktopWallpapers: (@MainActor () -> Void)? = nil
     ) {
         self.extensionManager = extensionManager
         self.preferences = preferences
@@ -122,6 +124,7 @@ public struct EdgePluginMarketplaceView: View {
         self.onAskAgentToTweak = onAskAgentToTweak
         self.onAskAgentToCreate = onAskAgentToCreate
         self.onOpenWorkbench = onOpenWorkbench
+        self.onOpenDesktopWallpapers = onOpenDesktopWallpapers
         self._selectedTab = State(initialValue: initialTab)
         self._selectedCategory = State(initialValue: initialCategory)
         self._viewMode = State(initialValue: initialViewMode)
@@ -219,6 +222,16 @@ public struct EdgePluginMarketplaceView: View {
         ZStack {
             VStack(alignment: .leading, spacing: 11) {
                 marketplaceTopCommandBar
+                if let onOpenDesktopWallpapers {
+                    HStack {
+                        Spacer(minLength: 0)
+                        Button(action: onOpenDesktopWallpapers) {
+                            Label("桌面壁纸", systemImage: "desktopcomputer")
+                        }
+                        .buttonStyle(EdgeTextActionButtonStyle())
+                        .accessibilityIdentifier("edgedeck.market.openDesktopWallpapers")
+                    }
+                }
 
                 if let progressText = updateCoordinator.batchProgressText, !progressText.isEmpty {
                     batchUpdateProgressBanner(progressText)
@@ -822,7 +835,7 @@ public struct EdgePluginMarketplaceView: View {
 
     private var categoryFilterStrip: some View {
         let uninstalledBundledItems = filteredCatalogItems.filter {
-            extensionManager.item(for: $0.id) == nil && $0.bundledTemplateName != nil
+            extensionManager.item(for: $0.id) == nil && EdgeMarketplaceCatalog.isRecommendedBundledStarter($0)
         }
         return HStack(alignment: .center, spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
@@ -921,11 +934,11 @@ public struct EdgePluginMarketplaceView: View {
                 Button {
                     installAllBundledItems(uninstalledBundledItems)
                 } label: {
-                    Label("下载全部 (\(uninstalledBundledItems.count))", systemImage: "arrow.down.circle.fill")
+                    Label("安装推荐 (\(uninstalledBundledItems.count))", systemImage: "arrow.down.circle.fill")
                 }
                 .buttonStyle(EdgeTextActionButtonStyle(prominent: updateCoordinator.availableUpdates.isEmpty))
                 .fixedSize(horizontal: true, vertical: false)
-                .help("一键下载并安装当前列表内尚未安装的官方小组件")
+                .help("只安装尚未安装的通用推荐组件；可选连接器需单独选择")
                 .accessibilityIdentifier("edgedeck.marketplace.installAll")
             }
         }
@@ -1394,6 +1407,11 @@ public struct EdgePluginMarketplaceView: View {
                         .font(.system(size: 10))
                         .foregroundStyle(tokens.tertiaryText)
                         .lineLimit(1)
+                } else if item.id == "botstudio-bridge" {
+                    Text("可选组件 · 刷新市场后单独安装")
+                        .font(.system(size: 10))
+                        .foregroundStyle(tokens.secondaryText)
+                        .lineLimit(2)
                 } else if let templateName = item.bundledTemplateName {
                     Button {
                         installBundledItem(item, templateName: templateName)

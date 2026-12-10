@@ -660,32 +660,32 @@ public final class EdgeFolderCoverStore: ObservableObject {
                 extensionCounts[".\(ext)", default: 0] += 1
             }
 
-            let fileSize = Int64(values?.fileSize ?? 0)
-            let mtime = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
-            let standardizedPath = entry.standardizedFileURL.path
-
             if localImageExtensions.contains(ext) {
                 localImageCount += 1
+                let fileSize = Int64(values?.fileSize ?? 0)
                 if fileSize > 0 && fileSize < maxLocalImageFileBytes {
+                    let standardized = entry.standardizedFileURL
                     imageCandidates.append(
                         EdgeVisualMediaCandidate(
-                            url: entry.standardizedFileURL,
-                            path: standardizedPath,
+                            url: standardized,
+                            path: standardized.path,
                             fileName: entry.lastPathComponent,
-                            mtime: mtime,
+                            mtime: values?.contentModificationDate?.timeIntervalSince1970 ?? 0,
                             isImage: true
                         )
                     )
                 }
             } else if quickLookMediaExtensions.contains(ext) {
                 localQuickLookMediaCount += 1
+                let fileSize = Int64(values?.fileSize ?? 0)
                 if fileSize > 0 {
+                    let standardized = entry.standardizedFileURL
                     secondaryMediaCandidates.append(
                         EdgeVisualMediaCandidate(
-                            url: entry.standardizedFileURL,
-                            path: standardizedPath,
+                            url: standardized,
+                            path: standardized.path,
                             fileName: entry.lastPathComponent,
-                            mtime: mtime,
+                            mtime: values?.contentModificationDate?.timeIntervalSince1970 ?? 0,
                             isImage: false
                         )
                     )

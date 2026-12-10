@@ -407,7 +407,7 @@ extension EdgePluginMarketplaceView {
         var installedNames: [String] = []
         var firstError: Error?
         var lastDescriptor: EdgeExtensionDescriptor?
-        for item in items {
+        for item in items where EdgeMarketplaceCatalog.isRecommendedBundledStarter(item) {
             guard let templateName = item.bundledTemplateName else { continue }
             do {
                 let descriptor = try EdgeMarketplaceCatalog.installBundledTemplate(

@@ -50,7 +50,8 @@ EXCLUDED_SUFFIXES = (".pyc", ".pyo")
 # for reference/compatibility only and excluded from the remote curated market feed.
 RETIRED_BUILTIN_EXTENSION_IDS = {"multi-home-accounts"}
 
-# Official curated metadata defaults matching EdgeMarketplaceCatalog.curatedItems.
+# Explicit official publishing registry matching EdgeMarketplaceCatalog.curatedItems.
+# Adding a directory to the developer checkout does not publish it by itself.
 # Manifest fields take precedence whenever explicitly provided.
 OFFICIAL_METADATA: dict[str, dict[str, Any]] = {
     "system-controls": {
@@ -277,13 +278,15 @@ def build_index(
     for child in sorted(examples_dir.iterdir(), key=lambda p: p.name):
         if not child.is_dir() or child.is_symlink() or child.name.startswith("."):
             continue
+        if child.name not in OFFICIAL_METADATA or child.name in RETIRED_BUILTIN_EXTENSION_IDS:
+            continue
         if not (child / "manifest.json").is_file():
             continue
 
         manifest = validate_manifest(child)
         ext_id = str(manifest["id"]).strip()
-        if ext_id in RETIRED_BUILTIN_EXTENSION_IDS:
-            continue
+        if ext_id != child.name:
+            raise ValueError(f"Official extension directory/manifest ID mismatch: {child.name}")
         version = str(manifest.get("version") or "1.0.0").strip()
         name = str(manifest.get("name") or manifest.get("title") or ext_id).strip()
         subtitle = str(manifest.get("subtitle") or manifest.get("description") or "").strip()

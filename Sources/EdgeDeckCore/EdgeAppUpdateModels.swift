@@ -487,6 +487,12 @@ public enum EdgeAppUpdateEnvironment: Sendable {
             .nonEmptyOrNil
         return (shortVersion, build)
     }
+
+    public static func currentAppVersionDisplay(infoDictionary: [String: Any]? = Bundle.main.infoDictionary) -> String {
+        let current = currentAppVersion(infoDictionary: infoDictionary)
+        let version = current.version.hasPrefix("v") ? current.version : "v\(current.version)"
+        return current.build.map { "\(version) · Build \($0)" } ?? version
+    }
 }
 
 // MARK: - Appcast XML & GitHub Release Parser

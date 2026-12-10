@@ -166,8 +166,16 @@ final class EdgePlaybackAutoStarterTests: XCTestCase {
                 EdgePlaybackAutoStarter.shouldArmPreRoll(for: win),
                 "WeChat player window '\(win.appName) / \(win.windowTitle)' should arm"
             )
-            XCTAssertEqual(EdgePlaybackAutoStarter.classify(win), .genericAXOrPassive)
+            XCTAssertEqual(EdgePlaybackAutoStarter.classify(win), .wechatVisual)
         }
+    }
+
+    func testRealWeChatStandaloneTitleRequiresVisualAdapter() {
+        let window = makeWindow(appName: "WeChat", bundleID: "com.tencent.xinWeChat", title: "微信 (窗口)", frame: CGRect(x: 1477, y: 302, width: 920, height: 890))
+        XCTAssertEqual(EdgePlaybackAutoStarter.classify(window), .wechatVisual)
+        XCTAssertTrue(EdgePlaybackAutoStarter.shouldArmPreRoll(for: window))
+        let chat = makeWindow(appName: "WeChat", bundleID: "com.tencent.xinWeChat", title: "微信", frame: window.frame)
+        XCTAssertEqual(EdgePlaybackAutoStarter.classify(chat), .bypass)
     }
 
     func testBrowsersAndNativePlayersClassifyToExpectedTiers() {
@@ -553,11 +561,11 @@ final class EdgePlaybackAutoStarterTests: XCTestCase {
     }
 
     func testPrepareAndStartPlaybackPassiveWaitReturnsImmediatelyWhenMotionAlreadyConfirmed() async {
-        let wechatPlayer = makeWindow(
+        let genericPlayer = makeWindow(
             pid: 999_999, // Non-existent PID: zero AX/AppleScript side effects
-            appName: "WeChatAppEx",
-            bundleID: "com.tencent.flue.WeChatAppEx",
-            title: "视频号",
+            appName: "Synthetic Player",
+            bundleID: "org.edgedeck.qa.synthetic-player",
+            title: "Synthetic Video",
             frame: CGRect(x: 0, y: 0, width: 420, height: 740)
         )
         let probe = EdgePreRollFrameProbe()
@@ -567,21 +575,22 @@ final class EdgePlaybackAutoStarterTests: XCTestCase {
         XCTAssertTrue(probe.hasConfirmedMotion)
 
         let outcome = await EdgePlaybackAutoStarter.prepareAndStartPlayback(
-            for: wechatPlayer,
+            for: genericPlayer,
             frameProbe: probe,
             budgetSeconds: 0.3,
             onNotice: { _ in }
         )
         XCTAssertEqual(outcome.tier, .passiveMotionWait)
         XCTAssertTrue(outcome.didConfirmPlayback)
+        XCTAssertFalse(outcome.isConfirmedRestart)
     }
 
     func testPrepareAndStartPlaybackPassiveWaitEmitsNoticeAndFailsOpenOnDeadline() async {
-        let wechatPlayer = makeWindow(
+        let genericPlayer = makeWindow(
             pid: 999_999,
-            appName: "WeChatAppEx",
-            bundleID: "com.tencent.flue.WeChatAppEx",
-            title: "视频号",
+            appName: "Synthetic Player",
+            bundleID: "org.edgedeck.qa.synthetic-player",
+            title: "Synthetic Video",
             frame: CGRect(x: 0, y: 0, width: 420, height: 740)
         )
         let probe = EdgePreRollFrameProbe()
@@ -599,13 +608,13 @@ final class EdgePlaybackAutoStarterTests: XCTestCase {
         let notices = NoticeBox()
 
         let outcome = await EdgePlaybackAutoStarter.prepareAndStartPlayback(
-            for: wechatPlayer,
+            for: genericPlayer,
             frameProbe: probe,
             budgetSeconds: 0.12,
             onNotice: { notices.append($0) }
         )
         XCTAssertEqual(outcome.tier, .passiveMotionWait)
         XCTAssertFalse(outcome.didConfirmPlayback)
-        XCTAssertTrue(notices.snapshot.contains("等待播放启动（点击播放即刻开录）…"))
+        XCTAssertTrue(notices.snapshot.contains("等待播放确认（画面变化不能证明归零）…"))
     }
 }

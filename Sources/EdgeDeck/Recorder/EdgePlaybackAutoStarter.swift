@@ -13,6 +13,7 @@ public enum EdgePlaybackControlTier: String, Equatable, Sendable {
     case nativePlayerAX
     case genericSemanticAX
     case passiveMotionWait
+    case visualWindowControl
 }
 
 public struct EdgePlaybackAutoStartOutcome: Equatable, Sendable {
@@ -21,6 +22,9 @@ public struct EdgePlaybackAutoStartOutcome: Equatable, Sendable {
     public let didConfirmPlayback: Bool
     public let knownDurationSeconds: Int?
     public let notice: String?
+
+    /// A moving frame alone cannot prove a restart at the beginning.
+    var isConfirmedRestart: Bool { didRestartFromBeginning && didConfirmPlayback }
 
     public init(
         tier: EdgePlaybackControlTier,
@@ -334,9 +338,10 @@ public final class EdgePreRollFrameProbe: @unchecked Sendable {
 
 public enum EdgePlaybackAutoStarter {
     public static let defaultArmBudgetSeconds: TimeInterval = 2.2
+    static let visualArmBudgetSeconds: TimeInterval = 12.0
     public static let userDefaultsKey = "EdgeDeck.autoPlayFromStart"
 
-    static let passiveWaitNotice = "等待播放启动（点击播放即刻开录）…"
+    static let passiveWaitNotice = "等待播放确认（画面变化不能证明归零）…"
 
     // MARK: Target Classification
 
@@ -358,12 +363,13 @@ public enum EdgePlaybackAutoStarter {
         case vlc
         case iina
         case genericAXOrPassive
+        case wechatVisual
 
         var isAppleScriptCapable: Bool {
             switch self {
             case .browser, .quickTime, .vlc:
                 return true
-            case .bypass, .iina, .genericAXOrPassive:
+            case .bypass, .iina, .genericAXOrPassive, .wechatVisual:
                 return false
             }
         }
@@ -518,7 +524,7 @@ public enum EdgePlaybackAutoStarter {
             || lowerAppName.contains("wechatappex")
             || lowerAppName.contains("小程序")
             || lowerAppName.contains("视频号") {
-            return .genericAXOrPassive
+            return .wechatVisual
         }
 
         // Main WeChat process (`com.tencent.xinWeChat`): require positive player/Channels
@@ -528,7 +534,13 @@ public enum EdgePlaybackAutoStarter {
             || lowerAppName == "wechat"
             || trimmedAppName == "微信"
         if isMainWeChat {
-            return hasPositiveWeChatPlayerEvidence(window) ? .genericAXOrPassive : .bypass
+            let title = window.windowTitle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                .replacingOccurrences(of: "（", with: "(").replacingOccurrences(of: "）", with: ")")
+                .replacingOccurrences(of: " ", with: "")
+            // The current desktop Channels player uses this generic window title.
+            // Only the visual adapter may authorize input for such a window.
+            if ["微信(窗口)", "wechat(window)"].contains(title) { return .wechatVisual }
+            return hasPositiveWeChatPlayerEvidence(window) ? .wechatVisual : .bypass
         }
 
         // Other non-denylisted apps fall into Tier 3 (Semantic AX -> Passive Wait).
@@ -635,7 +647,7 @@ public enum EdgePlaybackAutoStarter {
             return "com.apple.QuickTimePlayerX"
         case .vlc:
             return "org.videolan.vlc"
-        case .bypass, .iina, .genericAXOrPassive:
+        case .bypass, .iina, .genericAXOrPassive, .wechatVisual:
             return nil
         }
     }
@@ -669,6 +681,7 @@ public enum EdgePlaybackAutoStarter {
         for window: EdgeRecordableWindow,
         frameProbe: EdgePreRollFrameProbe,
         budgetSeconds: TimeInterval = defaultArmBudgetSeconds,
+        beforePlayback: @escaping @Sendable (Int?) -> Bool = { _ in true },
         onNotice: @escaping @Sendable (String) -> Void
     ) async -> EdgePlaybackAutoStartOutcome {
         let strategy = classify(window)
@@ -684,6 +697,21 @@ public enum EdgePlaybackAutoStarter {
 
         let deadline = ProcessInfo.processInfo.systemUptime + max(0.05, budgetSeconds)
         var fallbackHintNotice: String?
+        if strategy == .wechatVisual {
+            onNotice("正在识别微信视频号播放控件…")
+            if let outcome = await EdgeWeChatVisualPlayback.prepare(window: window, deadline: deadline, beforePlay: beforePlayback) {
+                if let notice = outcome.notice { onNotice(notice) }
+                return outcome
+            }
+            return EdgePlaybackAutoStartOutcome(tier: .visualWindowControl, didRestartFromBeginning: false,
+                didConfirmPlayback: false, notice: "未确认微信播放器自动开播；没有保存未经验证的录屏")
+        }
+        // For semantic/scripted players, start writing before issuing any playback command.
+        // A short lead-in is preferable to losing the opening audio/video frames.
+        guard beforePlayback(nil) else {
+            return EdgePlaybackAutoStartOutcome(tier: .bypass, didRestartFromBeginning: false,
+                didConfirmPlayback: false, notice: "录制流未准备好，未控制播放器")
+        }
 
         // Tier 1: Browsers (AppleScript + synchronous multi-frame/shadow-DOM JS)
         if case let .browser(browser) = strategy {
@@ -704,7 +732,7 @@ public enum EdgePlaybackAutoStarter {
                         notice: notice
                     )
                 case .jsDisabledInBrowser:
-                    fallbackHintNotice = "浏览器未开启「允许来自 Apple 事件的 JavaScript」，等待播放启动…"
+                    fallbackHintNotice = "浏览器未开启「允许来自 Apple 事件的 JavaScript」，无法自动确认归零"
                     onNotice(fallbackHintNotice!)
                 case .automationNotGranted, .noVideoFound, .failed:
                     break
@@ -733,7 +761,7 @@ public enum EdgePlaybackAutoStarter {
                     if let notice = outcome.notice { onNotice(notice) }
                     return outcome
                 }
-            case .browser, .genericAXOrPassive, .bypass:
+            case .browser, .genericAXOrPassive, .wechatVisual, .bypass:
                 break
             }
         }
@@ -748,8 +776,11 @@ public enum EdgePlaybackAutoStarter {
                    for: window,
                    frameProbe: frameProbe
                ) {
-                if let notice = outcome.notice { onNotice(notice) }
-                return outcome
+                if outcome.didConfirmPlayback {
+                    if let notice = outcome.notice { onNotice(notice) }
+                    return outcome
+                }
+                fallbackHintNotice = outcome.notice
             }
         }
 
@@ -1407,9 +1438,9 @@ public enum EdgePlaybackAutoStarter {
             return EdgePlaybackAutoStartOutcome(
                 tier: .genericSemanticAX,
                 didRestartFromBeginning: didRewind,
-                didConfirmPlayback: didPressPlay || frameProbe.hasConfirmedMotion,
+                didConfirmPlayback: frameProbe.hasConfirmedMotion,
                 knownDurationSeconds: nil,
-                notice: didRewind ? "已通过辅助功能从头播放" : "已通过辅助功能触发播放"
+                notice: "已发送辅助功能播放命令，正在验证画面变化"
             )
         }.value
     }
@@ -1423,7 +1454,7 @@ public enum EdgePlaybackAutoStarter {
         onNotice: @escaping @Sendable (String) -> Void
     ) async -> EdgePlaybackAutoStartOutcome {
         if frameProbe.hasConfirmedMotion {
-            let notice = "检测到画面开始播放，立即开录"
+            let notice = "检测到画面变化，但尚未确认从头播放"
             onNotice(notice)
             return EdgePlaybackAutoStartOutcome(
                 tier: .passiveMotionWait,
@@ -1438,7 +1469,7 @@ public enum EdgePlaybackAutoStarter {
 
         while !Task.isCancelled {
             if frameProbe.hasConfirmedMotion {
-                let notice = "检测到画面开始播放，立即开录"
+                let notice = "检测到画面变化，但尚未确认从头播放"
                 onNotice(notice)
                 return EdgePlaybackAutoStartOutcome(
                     tier: .passiveMotionWait,
@@ -1465,7 +1496,7 @@ public enum EdgePlaybackAutoStarter {
             didRestartFromBeginning: false,
             didConfirmPlayback: confirmed,
             knownDurationSeconds: nil,
-            notice: confirmed ? "检测到画面开始播放，立即开录" : initialNotice
+            notice: confirmed ? "检测到画面变化，但尚未确认从头播放" : initialNotice
         )
     }
 

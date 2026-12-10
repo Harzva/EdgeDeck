@@ -262,6 +262,10 @@ public enum EdgeDeckLaunchArguments {
         switch raw.lowercased() {
         case "skins", "skin", "themes", "theme":
             return .skins
+        case "wallpaper", "desktop-wallpapers":
+            return .wallpapers
+        case "suite", "theme-suites":
+            return .suites
         case "logopacks", "logo-packs", "logo_packs", "logos", "icons", "iconpacks", "icon-packs":
             return .logoPacks
         default:
@@ -759,6 +763,7 @@ final class EdgeDeckCoordinator: ObservableObject {
     func startRuntime() {
         guard !started else { return }
         started = true
+        EdgeDisplayTopologyManager.shared.refresh()
 
         _ = try? EdgeAgentBridge.syncSchemas(to: paths.schemasDirectory)
         EdgeFinderServiceInstaller.installIfNeeded()
@@ -783,6 +788,14 @@ final class EdgeDeckCoordinator: ObservableObject {
             }
             .store(in: &cancellables)
 
+        preferences.$edgeSkinOverrides
+            .dropFirst()
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.applyActiveThemeToRuntime() }
+            }
+            .store(in: &cancellables)
+
         skinStore.$skins
             .dropFirst()
             .sink { [weak self] _ in
@@ -799,6 +812,27 @@ final class EdgeDeckCoordinator: ObservableObject {
                     for side in EdgeDockSide.allCases {
                         self.venomControllers[side]?.setEnabled(enabled)
                     }
+                }
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: EdgeDisplayTopologyManager.didChangeNotification)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    for side in EdgeDockSide.allCases { self.venomControllers[side]?.tearDown() }
+                    self.imageDropArc.resetFeedback()
+                }
+            }
+            .store(in: &cancellables)
+        preferences.$displayBindings
+            .dropFirst()
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    for side in EdgeDockSide.allCases { self.venomControllers[side]?.tearDown() }
+                    self.imageDropArc.resetFeedback()
                 }
             }
             .store(in: &cancellables)
@@ -844,9 +878,12 @@ final class EdgeDeckCoordinator: ObservableObject {
                 },
                 onHoverPointerMoved: { [weak self] movedSide, screenPoint, isInside in
                     guard let self else { return }
+                    let placement = EdgeDisplayTopologyManager.shared.placement(for: movedSide, preferences: self.preferences)
                     self.venomControllers[movedSide]?.updatePointer(
                         screenPoint: screenPoint,
-                        isInside: isInside
+                        isInside: isInside && placement?.triggerVisibleFrame != nil,
+                        routedVisibleFrame: placement?.triggerVisibleFrame,
+                        routedScreenScale: placement?.display.backingScaleFactor
                     )
                 }
             )
@@ -902,6 +939,8 @@ final class EdgeDeckCoordinator: ObservableObject {
         EdgeScreenRecorderEngine.shared.onRecordingFinished = { [weak self] _ in
             guard let self else { return }
             if self.preferences.autoRevealDrawerOnNewScreenshot {
+                EdgeScreenRecorderEngine.shared.revealRecorderOnShelfAppearance = false
+                EdgeScreenRecorderEngine.shared.revealVideosOnShelfAppearance = true
                 self.openScreenshotShelf()
                 NotificationCenter.default.post(
                     name: EdgeScreenRecorderEngine.didFinishRecordingRevealNotification,
@@ -1228,6 +1267,8 @@ final class EdgeDeckCoordinator: ObservableObject {
             break
         }
 
+        EdgePostCaptureActionCoordinator.shared.handleNewScreenshotsDetected(newItems)
+
         if preferences.autoRevealDrawerOnNewScreenshot {
             screenshotStore.highlightedScreenshotID = latest.id
             EdgeDynamicIslandController.shared.notifyNewScreenshotCaptured(filename: latest.filename)
@@ -1366,9 +1407,11 @@ final class EdgeDeckCoordinator: ObservableObject {
             preferences: preferences,
             store: .shared,
             onPermissionMissing: { [weak self] in
+                EdgeScreenRecorderEngine.shared.revealVideosOnShelfAppearance = false
+                EdgeScreenRecorderEngine.shared.revealRecorderOnShelfAppearance = true
                 self?.openScreenshotShelf()
                 NotificationCenter.default.post(
-                    name: EdgeScreenRecorderEngine.didFinishRecordingRevealNotification,
+                    name: EdgeScreenRecorderEngine.didRequestRecorderRevealNotification,
                     object: nil
                 )
             }

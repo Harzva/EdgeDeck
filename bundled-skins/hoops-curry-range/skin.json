@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "hoops-curry-range",
+  "name": "库里 · 湾区远投",
+  "subtitle": "球馆之夜 · 顶缘｜湾区蓝金，弧顶外远投",
+  "author": "EdgeDeck",
+  "isDark": true,
+  "palette": {
+    "baseHex": "#071326",
+    "surfaceHex": "#11273d",
+    "elevatedHex": "#1c3854",
+    "accentHex": "#79c5ff",
+    "accentSecondaryHex": "#ffc875",
+    "primaryTextHex": "#f0f8ff",
+    "secondaryTextHex": "#c1dcf4"
+  },
+  "material": {
+    "style": "hudWindow",
+    "baseTintOpacity": 0.86,
+    "rimOpacity": 0.22,
+    "hairlineOpacity": 0.14,
+    "surfaceStyle": "cards"
+  },
+  "liquid": {
+    "bulgeIntensity": 1.1,
+    "bulgeSpread": 1.05,
+    "glowOpacity": 0.46
+  },
+  "background": {
+    "imagePath": "bg.webp",
+    "opacity": 0.86,
+    "blurRadius": 0,
+    "scrimHex": "#071326",
+    "scrimOpacity": 0.36,
+    "contentMode": "fill",
+    "alignment": "bottom"
+  }
+}

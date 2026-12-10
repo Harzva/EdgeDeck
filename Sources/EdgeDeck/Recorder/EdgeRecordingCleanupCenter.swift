@@ -12,6 +12,7 @@ final class EdgeRecordingCleanupCenter: ObservableObject {
         case working, ready(URL), failed(String)
     }
     @Published private var jobs: [URL: Job] = [:]
+    private var completionObservers: [UUID: @MainActor (URL, Result<URL, Error>) -> Void] = [:]
     private let queue = DispatchQueue(label: "io.edgedeck.recording-cleanup", qos: .utility)
     private let runner: Runner
     private let defaults: UserDefaults
@@ -31,6 +32,23 @@ final class EdgeRecordingCleanupCenter: ObservableObject {
     func error(for source: URL) -> String? {
         if case let .failed(message) = jobs[source.standardizedFileURL] { return message }
         return nil
+    }
+
+    @discardableResult
+    func addCompletionObserver(_ observer: @escaping @MainActor (URL, Result<URL, Error>) -> Void) -> UUID {
+        let id = UUID()
+        completionObservers[id] = observer
+        return id
+    }
+
+    func removeCompletionObserver(_ id: UUID) {
+        completionObservers.removeValue(forKey: id)
+    }
+
+    private func notifyCompletion(source: URL, result: Result<URL, Error>) {
+        for observer in completionObservers.values {
+            observer(source, result)
+        }
     }
 
     func output(for source: URL) -> URL? {
@@ -109,10 +127,16 @@ final class EdgeRecordingCleanupCenter: ObservableObject {
                         saved[key.path] = resultURL.lastPathComponent
                         self.defaults.set(saved, forKey: Self.editedOutputs)
                     }
+                    self.notifyCompletion(source: key, result: .success(resultURL))
                 }
             } catch {
                 let message = error.localizedDescription
-                Task { @MainActor [weak self] in self?.jobs[key] = .failed(message) }
+                let failure = error
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.jobs[key] = .failed(message)
+                    self.notifyCompletion(source: key, result: .failure(failure))
+                }
             }
         }
     }

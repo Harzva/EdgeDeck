@@ -283,6 +283,17 @@ final class EdgeWave1And2HandoverTests: XCTestCase {
             isOfficial: false
         )
         selectedItems.append(fakeCommunity)
+        let botStudio = try XCTUnwrap(EdgeMarketplaceCatalog.curatedItems.first { $0.id == "botstudio-bridge" })
+        XCTAssertNil(botStudio.bundledTemplateName)
+        XCTAssertFalse(EdgeMarketplaceCatalog.isRecommendedBundledStarter(botStudio))
+        // Even an outdated official index cannot turn an optional connector
+        // into a recommended starter or install it through a bulk action.
+        let staleConnector = EdgeMarketplaceItem(
+            id: "botstudio-bridge", name: "Bot Studio", subtitle: "Optional connector",
+            bundledTemplateName: "botstudio-bridge", isOfficial: true, isRecommendedDefault: true
+        )
+        XCTAssertFalse(EdgeMarketplaceCatalog.isRecommendedBundledStarter(staleConnector))
+        selectedItems.append(staleConnector)
 
         let installed = try EdgeMarketplaceCatalog.installAndTrustOfficialStarterItems(
             selectedItems,
@@ -292,6 +303,7 @@ final class EdgeWave1And2HandoverTests: XCTestCase {
         )
         XCTAssertEqual(installed.map(\.id), ["system-controls", "clipboard-history"])
         XCTAssertFalse(FileManager.default.fileExists(atPath: extDir.appendingPathComponent("hello-widget").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: extDir.appendingPathComponent("botstudio-bridge").path))
 
         for descriptor in installed {
             XCTAssertEqual(try trustStore.trustStatus(for: descriptor), .trusted)

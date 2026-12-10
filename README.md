@@ -15,7 +15,7 @@
 [![Zero-Compile Extensions](https://img.shields.io/badge/Extensions-Zero--Compile-9B5CFF?style=flat-square)](#%E5%85%8D%E7%BC%96%E8%AF%91%E6%8F%92%E4%BB%B6%E5%B8%82%E5%9C%BA7-%E6%AC%BE%E5%AE%98%E6%96%B9%E5%B0%8F%E7%BB%84%E4%BB%B6)
 [![MIT License](https://img.shields.io/badge/License-MIT-F58840?style=flat-square)](LICENSE)
 
-[**✨ 在线交互主页 (Live Demo)**](https://harzva.github.io/EdgeDeck/) · [**📚 在线文档中心**](https://harzva.github.io/EdgeDeck/docs.html) · [**📖 使用者文档**](docs/USER-GUIDE.md) · [**🛠️ 开发者文档**](docs/DEVELOPER-GUIDE.md) · [**📦 下载最新 v0.4.0 Release**](https://github.com/Harzva/EdgeDeck/releases/latest) · [**🧩 Agent 扩展指南**](docs/AGENT-GUIDE.md) · [**🏗️ MicroShell-RS 架构技能**](skills/microshell-rs-arch/SKILL.md)
+[**✨ 在线交互主页 (Live Demo)**](https://harzva.github.io/EdgeDeck/) · [**📚 在线文档中心**](https://harzva.github.io/EdgeDeck/docs.html) · [**📖 使用者文档**](docs/USER-GUIDE.md) · [**🛠️ 开发者文档**](docs/DEVELOPER-GUIDE.md) · [**📦 下载最新 Release**](https://github.com/Harzva/EdgeDeck/releases/latest) · [**🧩 Agent 扩展指南**](docs/AGENT-GUIDE.md) · [**🏗️ MicroShell-RS 架构技能**](skills/microshell-rs-arch/SKILL.md)
 
 </div>
 
@@ -145,7 +145,7 @@ EdgeDeck 是 **`MicroShell-RS`（Thin Native Shell + Performance Core + Zero-Com
 ## 快速开始（Quick Start）
 
 ### 1. 直接下载正式版（推荐）
-前往 [**GitHub Releases**](https://github.com/Harzva/EdgeDeck/releases/latest) 下载 `EdgeDeck-v0.4.0-macOS-arm64.zip`，解压后将 `EdgeDeck.app` 拖入 `/Applications` 即可运行（支持 macOS 13+）。
+前往 [**GitHub Releases**](https://github.com/Harzva/EdgeDeck/releases/latest) 下载 `EdgeDeck-0.9.3.zip`，解压后将 `EdgeDeck.app` 拖入 `/Applications` 即可运行（支持 macOS 13+）。
 
 > 首次打开若 macOS 提示未公证开源应用，可在右键菜单选择「打开」，或在终端执行 `xattr -dr com.apple.quarantine /Applications/EdgeDeck.app`。
 

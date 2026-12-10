@@ -200,7 +200,13 @@ final class EdgePlayerClockSampler: @unchecked Sendable {
         }
     }
 
+    struct LocatedClock: Sendable { let time: EdgePlayerTime; let normalizedRect: CGRect }
+
     static func read(_ image: CIImage, context: CIContext) -> EdgePlayerTime? {
+        locate(image, context: context)?.time
+    }
+
+    static func locate(_ image: CIImage, context: CIContext) -> LocatedClock? {
         let bounds = image.extent
         guard bounds.width > 0, bounds.height > 0 else { return nil }
         let controls = image.cropped(to: CGRect(x: bounds.minX, y: bounds.minY,
@@ -214,9 +220,11 @@ final class EdgePlayerClockSampler: @unchecked Sendable {
         request.usesLanguageCorrection = false
         do { try VNImageRequestHandler(cgImage: pixels).perform([request]) }
         catch { return nil }
-        let readings = (request.results ?? []).compactMap { result -> EdgePlayerTime? in
+        let readings = (request.results ?? []).compactMap { result -> LocatedClock? in
             guard let text = result.topCandidates(1).first, text.confidence >= 0.7 else { return nil }
-            return EdgePlayerTime(text.string)
+            guard let time = EdgePlayerTime(text.string) else { return nil }
+            let r = result.boundingBox
+            return LocatedClock(time: time, normalizedRect: CGRect(x: r.minX, y: 1-r.maxY*0.38, width: r.width, height: r.height*0.38))
         }
         // Multiple clocks in the selected window are ambiguous.
         return readings.count == 1 ? readings[0] : nil
