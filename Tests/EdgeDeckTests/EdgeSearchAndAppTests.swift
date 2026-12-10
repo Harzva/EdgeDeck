@@ -278,6 +278,16 @@ final class EdgeSearchAndAppTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(panelFrame.minY, 16)
     }
 
+    func testImplicitPinFollowsCurrentWorkspaceButExplicitSideWins() {
+        let implicit = URL(string: "edgedeck://workbench/pin?url=https://example.com")!
+        let explicit = URL(string: "edgedeck://workbench/pin?url=https://example.com&side=left")!
+        XCTAssertEqual(EdgeDeckURLRoute.parse(implicit, defaultWorkspaceSide: .right),
+                       .dockPin(.pinWebURL(urlString: "https://example.com", side: .right, title: nil, preferredWidth: nil)))
+        XCTAssertEqual(EdgeDeckURLRoute.parse(explicit, defaultWorkspaceSide: .right),
+                       .dockPin(.pinWebURL(urlString: "https://example.com", side: .left, title: nil, preferredWidth: nil)))
+        XCTAssertNil(EdgeDeckURLRoute.parse(implicit, defaultWorkspaceSide: nil))
+    }
+
     func testURLRoutesParsingDualSideAndPinCommands() {
         XCTAssertEqual(EdgeDeckURLRoute.parse(URL(string: "edgedeck://drawer/toggle")!), .drawerToggle(side: nil))
         XCTAssertEqual(EdgeDeckURLRoute.parse(URL(string: "edgedeck://drawer/toggle?side=left")!), .drawerToggle(side: .left))

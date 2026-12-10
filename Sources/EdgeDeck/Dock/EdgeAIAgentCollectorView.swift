@@ -279,7 +279,7 @@ public struct EdgeAIAgentCollectorView: View {
                 }
 
                 EdgeDockDeduplicateActionStrip(
-                    pinnedLeftApps: pinnedStore.items(for: .left),
+                    pinnedLeftApps: pinnedStore.items(for: side),
                     dockApps: dockApps,
                     onRefreshDockApps: {
                         reloadDiscoveredApps(manual: false)

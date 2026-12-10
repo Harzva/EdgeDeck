@@ -543,7 +543,7 @@ public enum EdgeDeckURLRoute: Equatable, Sendable {
     case reloadAll
     case extensionRoute(URL)
 
-    public static func parse(_ url: URL) -> EdgeDeckURLRoute? {
+    public static func parse(_ url: URL, defaultWorkspaceSide: EdgeDockSide? = .left) -> EdgeDeckURLRoute? {
         guard url.scheme?.lowercased() == "edgedeck",
               let host = url.host?.lowercased() else {
             return nil
@@ -560,7 +560,7 @@ public enum EdgeDeckURLRoute: Equatable, Sendable {
         }
 
         if host == "workbench" || host == "dock" {
-            guard let dockRoute = try? EdgeDockURLRouter.parse(url) else {
+            guard let dockRoute = try? EdgeDockURLRouter.parse(url, defaultSide: defaultWorkspaceSide) else {
                 return nil
             }
             return .dockPin(dockRoute)
@@ -1272,10 +1272,7 @@ final class EdgeDeckCoordinator: ObservableObject {
         if preferences.autoRevealDrawerOnNewScreenshot {
             screenshotStore.highlightedScreenshotID = latest.id
             EdgeDynamicIslandController.shared.notifyNewScreenshotCaptured(filename: latest.filename)
-            let targetSide = preferredScreenshotDrawerSide()
-            if !preferences.config(for: targetSide).enabled {
-                preferences.setSideEnabled(targetSide, enabled: true)
-            }
+            guard let targetSide = preferredScreenshotDrawerSide() else { return }
             controller(for: targetSide).revealScreenshotsTab(
                 highlightedID: latest.id,
                 preferences: preferences,
@@ -1300,19 +1297,8 @@ final class EdgeDeckCoordinator: ObservableObject {
         }
     }
 
-    private func preferredScreenshotDrawerSide() -> EdgeDockSide {
-        if preferences.config(for: .left).enabled && preferences.config(for: .left).role == .workspaceDock {
-            return .left
-        }
-        if let dockSide = EdgeDockSide.allCases.first(where: {
-            preferences.config(for: $0).enabled && preferences.config(for: $0).role == .workspaceDock
-        }) {
-            return dockSide
-        }
-        if preferences.config(for: .left).enabled || preferences.dockSide == .left {
-            return .left
-        }
-        return preferences.dockSide
+    private func preferredScreenshotDrawerSide() -> EdgeDockSide? {
+        preferences.preferredWorkspaceSide()
     }
 
     private func scheduleClearScreenshotHighlight(for screenshotID: String) {
@@ -1372,10 +1358,7 @@ final class EdgeDeckCoordinator: ObservableObject {
     }
 
     func openScreenshotShelf() {
-        let targetSide = preferredScreenshotDrawerSide()
-        if !preferences.config(for: targetSide).enabled {
-            preferences.setSideEnabled(targetSide, enabled: true)
-        }
+        guard let targetSide = preferredScreenshotDrawerSide() else { return }
         controller(for: targetSide).revealScreenshotsTab(
             highlightedID: nil,
             preferences: preferences,
@@ -1399,7 +1382,31 @@ final class EdgeDeckCoordinator: ObservableObject {
     }
 
     func openAICollector() {
-        openDrawer(on: .left, initialRailMode: .aiCollector)
+        guard let side = preferences.preferredWorkspaceSide() else { return }
+        openDrawer(on: side, initialRailMode: .aiCollector)
+    }
+
+    /// Native arrangement command shared by both deck headers.
+    /// Display binding, enabled and pinned state remain attached to the edge.
+    func swapVerticalDecks() -> String? {
+        let controllers = [drawerControllers[.left], drawerControllers[.right]].compactMap { $0 }
+        guard controllers.allSatisfy({ $0.canExchangeVerticalRole }),
+              !EdgeScreenshotInternalDragState.shared.isDragging,
+              !EdgeOutboundDragState.shared.isDragging else {
+            return "请先收起已展开的网页工作台或完成当前拖拽，再互换左右甲板。"
+        }
+        // A pin-index write failure must not change the deck roles.
+        do { try pinnedStore.swapVerticalDeckItems() }
+        catch { return "未能保存固定项，本次互换未执行。" }
+        controllers.forEach { $0.prepareVerticalRoleExchange() }
+        preferences.swapVerticalDeckRoles()
+        for side in [EdgeDockSide.left, .right] {
+            venomControllers[side]?.tearDown()
+            hoverSensors[side]?.updateGeometry()
+        }
+        controllers.forEach { $0.finishVerticalRoleExchange() }
+        adjustPushAsideNowIfNeeded()
+        return nil
     }
 
     func toggleQuickWindowRecording() {
@@ -1417,6 +1424,13 @@ final class EdgeDeckCoordinator: ObservableObject {
             }
         )
     }
+
+    func updateRecordingShortcut(_ chord: EdgeCaptureShortcut?) -> String? {
+        hotkeyManager.updateRecordingShortcut(chord, preferences: preferences)
+    }
+
+    func beginRecordingShortcutEdit() { hotkeyManager.beginRecordingShortcutEdit() }
+    func endRecordingShortcutEdit() { hotkeyManager.endRecordingShortcutEdit(preferences: preferences) }
 
     func togglePinnedSortMode() {
         preferences.pinnedSortMode = (preferences.pinnedSortMode == .frequency) ? .manual : .frequency
@@ -1695,7 +1709,7 @@ final class EdgeDeckCoordinator: ObservableObject {
 
     @discardableResult
     func handleURL(_ url: URL) -> Bool {
-        guard let route = EdgeDeckURLRoute.parse(url) else { return false }
+        guard let route = EdgeDeckURLRoute.parse(url, defaultWorkspaceSide: preferences.preferredWorkspaceSide()) else { return false }
         switch route {
         case let .drawerToggle(side):
             toggleDrawer(on: side)
@@ -1712,11 +1726,13 @@ final class EdgeDeckCoordinator: ObservableObject {
             guard let item = try? pinnedStore.apply(dockRoute) else {
                 return false
             }
-            if !preferences.config(for: item.side).enabled {
-                preferences.setSideEnabled(item.side, enabled: true)
+            // Explicit pin destinations stay explicit; never silently enable a
+            // disabled physical edge or open a widget deck as a workspace.
+            let config = preferences.config(for: item.side)
+            if config.enabled && config.role == .workspaceDock {
+                openDrawer(on: item.side)
+                controller(for: item.side).notifyExternalPin(item)
             }
-            openDrawer(on: item.side)
-            controller(for: item.side).notifyExternalPin(item)
         case .searchToggle:
             toggleSearch()
         case .searchOpen:

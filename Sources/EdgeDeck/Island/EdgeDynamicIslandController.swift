@@ -373,12 +373,14 @@ public final class EdgeDynamicIslandController: NSObject {
             }
         }
 
-        // 2. Non-image local files/folders -> pin to Left Workspace Dock & record in Island Drop Shelf
+        // 2. Non-image local files/folders -> pin to the current Workspace Dock & record in Island Drop Shelf
         let otherFiles = payload.fileURLs.filter {
             !EdgeAppDropStaging.isImageExtension($0.pathExtension)
         }
         if !otherFiles.isEmpty {
-            _ = pinnedStore?.pin(droppedURLs: otherFiles, droppedStrings: [], side: .left)
+            if let side = preferences?.preferredWorkspaceSide() {
+                _ = pinnedStore?.pin(droppedURLs: otherFiles, droppedStrings: [], side: side)
+            }
             for url in otherFiles {
                 addedItems.append(
                     EdgeIslandDropItem(
@@ -392,7 +394,9 @@ public final class EdgeDynamicIslandController: NSObject {
 
         // 3. Web URLs & Text snippets
         if !payload.webURLs.isEmpty {
-            _ = pinnedStore?.pin(droppedURLs: payload.webURLs, droppedStrings: [], side: .left)
+            if let side = preferences?.preferredWorkspaceSide() {
+                _ = pinnedStore?.pin(droppedURLs: payload.webURLs, droppedStrings: [], side: side)
+            }
             for url in payload.webURLs {
                 addedItems.append(
                     EdgeIslandDropItem(
@@ -404,7 +408,9 @@ public final class EdgeDynamicIslandController: NSObject {
             }
         }
         if !payload.strings.isEmpty && addedItems.isEmpty {
-            _ = pinnedStore?.pin(droppedURLs: [], droppedStrings: payload.strings, side: .left)
+            if let side = preferences?.preferredWorkspaceSide() {
+                _ = pinnedStore?.pin(droppedURLs: [], droppedStrings: payload.strings, side: side)
+            }
             for text in payload.strings {
                 let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !clean.isEmpty else { continue }

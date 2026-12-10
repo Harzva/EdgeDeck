@@ -65,6 +65,7 @@ internal struct EdgeScreenRecorderPanelView: View {
                     inlineNoticeStrip(text: err, tone: "error") { recorder.clearError() }
                 }
                 topRecorderControls
+                EdgeCaptureShortcutRows(preferences: preferences, recordingActive: isRecordingActive)
                 durationAndOptionsCard
                 runningWindowsSection
             }
@@ -192,6 +193,7 @@ internal struct EdgeScreenRecorderPanelView: View {
                         await recorder.stopRecording(cancelled: isArmingPlayback)
                     }
                 } else {
+                    applyCustomSecondsDraft()
                     onLaunchWindowPicker()
                 }
             } label: {
@@ -201,14 +203,15 @@ internal struct EdgeScreenRecorderPanelView: View {
                     Text(
                         isArmingPlayback
                             ? "取消准备…"
-                            : (isRecordingActive ? "停止录制 (\(formatTime(recorder.elapsedSeconds)))" : "点选窗口录屏")
+                            : (isRecordingActive ? "停止录制 (\(formatTime(recorder.elapsedSeconds)))" : "选择窗口录屏")
                     )
                         .font(.system(size: 11.5, weight: .semibold))
                         .lineLimit(1)
                 }
                 .foregroundStyle(.white)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 9)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
                 .background(
                     Capsule(style: .continuous)
                         .fill(
@@ -219,17 +222,18 @@ internal struct EdgeScreenRecorderPanelView: View {
                 )
             }
             .buttonStyle(.plain)
-            .help("暗化屏幕并用鼠标点击任意窗口/终端开始录制（快捷键 \(preferences.recordShortcut.displayName)）")
+            .help("暗化屏幕并用鼠标点击任意窗口/终端开始录制（快捷键 \(preferences.recordShortcutDisplayName)）")
             .accessibilityIdentifier("edgedeck.recorder.pickWindow")
 
-            Spacer(minLength: 4)
-
             if hasPermission && !isRecordingActive {
-                Button("权限设置") {
+                Button {
                     permissionManager.authorizeScreenRecording(preferences: preferences)
+                } label: {
+                    Image(systemName: "lock.shield")
                 }
-                .buttonStyle(EdgeTextActionButtonStyle())
-                .help("打开录屏设置并显示可拖入的 EdgeDeck.app")
+                .buttonStyle(EdgeIconButtonStyle(size: 26))
+                .help("录屏权限设置")
+                .accessibilityLabel("录屏权限设置")
             }
 
             Button {
@@ -285,99 +289,96 @@ internal struct EdgeScreenRecorderPanelView: View {
     // MARK: - Duration & Export Options Card
 
     private var durationAndOptionsCard: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 4) {
-                Text("录制时长")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(tokens.secondaryText)
-
-                ForEach(EdgeRecordingDurationPreset.allCases) { preset in
-                    let active = preferences.recordingMaxDurationSeconds == preset.rawValue
-                    Button {
-                        preferences.recordingMaxDurationSeconds = preset.rawValue
-                    } label: {
-                        Text(preset.rawValue == 0 && autoPlayFromStart ? "自动" : preset.displayName)
-                            .font(.system(size: 10, weight: active ? .semibold : .medium))
-                            .foregroundStyle(active ? tokens.activePillText : tokens.secondaryText)
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 2.5)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(active ? tokens.activePillFill : tokens.subtleSurface)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isRecordingActive)
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("录制时长")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(tokens.primaryText)
+                    Spacer(minLength: 4)
+                    Text(preferences.recordingMaxDurationSeconds > 0 ? "到时自动保存" : (autoPlayFromStart ? "按视频时长保存" : "手动停止"))
+                        .font(.system(size: 10))
+                        .foregroundStyle(tokens.tertiaryText)
+                        .lineLimit(1)
                 }
 
-                Spacer(minLength: 2)
-
-                TextField("秒", text: $customSecondsDraft)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 10, design: .monospaced))
-                    .multilineTextAlignment(.center)
-                    .frame(width: 36, height: 20)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(tokens.subtleSurface)
-                    )
-                    .disabled(isRecordingActive)
-                    .onChange(of: customSecondsDraft) { value in
-                        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if let seconds = Int(trimmed), (1...3600).contains(seconds), !isRecordingActive {
-                            preferences.recordingMaxDurationSeconds = seconds
+                HStack(spacing: 5) {
+                    ForEach(EdgeRecordingDurationPreset.allCases) { preset in
+                        let active = preferences.recordingMaxDurationSeconds == preset.rawValue
+                        Button {
+                            preferences.recordingMaxDurationSeconds = preset.rawValue
+                            syncCustomDraftFromPreferences()
+                        } label: {
+                            Text(preset.rawValue == 0 && autoPlayFromStart ? "自动" : preset.displayName)
+                                .font(.system(size: 11, weight: active ? .semibold : .medium))
+                                .foregroundStyle(active ? tokens.activePillText : tokens.secondaryText)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 27)
+                                .background(RoundedRectangle(cornerRadius: 6).fill(active ? tokens.activePillFill : tokens.subtleSurface))
                         }
+                        .buttonStyle(.plain)
+                        .disabled(isRecordingActive)
+                        .accessibilityIdentifier("edgedeck.recorder.duration.\(preset.rawValue)")
                     }
-                    .onSubmit { applyCustomSecondsDraft() }
-
-                Button("读取视频") {
-                    readDurationFromVideo()
                 }
-                .font(.system(size: 9.5, weight: .medium))
-                .buttonStyle(.plain)
-                .foregroundStyle(tokens.accent)
+                HStack(spacing: 6) {
+                    Text("自定义")
+                        .font(.system(size: 11))
+                        .foregroundStyle(tokens.secondaryText)
+                        .lineLimit(1)
+                    TextField("秒", text: $customSecondsDraft)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12, design: .monospaced))
+                        .multilineTextAlignment(.center)
+                        .frame(width: 48, height: 26)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(tokens.subtleSurface))
+                        .disabled(isRecordingActive)
+                        .onChange(of: customSecondsDraft) { value in
+                            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !isRecordingActive else { return }
+                            if trimmed.isEmpty {
+                                preferences.recordingMaxDurationSeconds = 0
+                            } else if let seconds = Int(trimmed), (0...3600).contains(seconds) {
+                                preferences.recordingMaxDurationSeconds = seconds
+                            }
+                        }
+                        .onSubmit { applyCustomSecondsDraft() }
+                        .accessibilityIdentifier("edgedeck.recorder.customDuration")
+                    Text("秒").font(.system(size: 10)).foregroundStyle(tokens.tertiaryText)
+                    Spacer(minLength: 3)
+                    Button("读取视频") { readDurationFromVideo() }
+                        .buttonStyle(EdgeTextActionButtonStyle())
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .disabled(isRecordingActive)
+                        .help("选择本地视频，以实际时长设置上限")
+                        .accessibilityIdentifier("edgedeck.recorder.readVideoDuration")
+                }
+            }
+
+            Divider().overlay(tokens.hairline)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("录制与导出")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(tokens.primaryText)
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 9, alignment: .leading), GridItem(.flexible(), alignment: .leading)], alignment: .leading, spacing: 9) {
+                    Toggle("系统声音", isOn: $preferences.recordingCaptureSystemAudio)
+                    Toggle("复制路径", isOn: $preferences.recordingAutoCopyPath)
+                    Toggle("自动净屏", isOn: $autoCleanRecordings)
+                        .help("保留原录屏，另存净版")
+                        .accessibilityIdentifier("edgedeck.recorder.autoClean")
+                    Toggle("转为 GIF", isOn: $preferences.recordingAutoExportGIF)
+                }
+                .toggleStyle(.checkbox)
+                .font(.system(size: 11))
+                .foregroundStyle(tokens.secondaryText)
                 .disabled(isRecordingActive)
-                .help("选择本地视频，按向上取整后的时长设置录屏上限（最多 60 分钟）")
-                .accessibilityIdentifier("edgedeck.recorder.readVideoDuration")
             }
 
-            HStack(spacing: 10) {
-                Toggle("系统声音", isOn: $preferences.recordingCaptureSystemAudio)
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 10.5))
-
-                Toggle("自动转 GIF", isOn: $preferences.recordingAutoExportGIF)
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 10.5))
-
-                Toggle("复制路径", isOn: $preferences.recordingAutoCopyPath)
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 10.5))
-
-                Spacer(minLength: 2)
-
-                Text(preferences.recordShortcut.displayName)
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(tokens.tertiaryText)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1.5)
-                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(tokens.subtleSurface))
-            }
-            .foregroundStyle(tokens.secondaryText)
-
-            HStack(spacing: 12) {
-                Toggle("录后自动净屏", isOn: $autoCleanRecordings)
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 10.5))
-                    .help("录制结束后自动在原视频旁生成净版，保留录屏原件。")
-                    .accessibilityIdentifier("edgedeck.recorder.autoClean")
-
-                Spacer(minLength: 2)
-                Text(preferences.recordingMaxDurationSeconds > 0 ? "到时自动保存" : (autoPlayFromStart ? "按视频时长保存" : "手动停止"))
-                    .font(.system(size: 10))
-                    .foregroundStyle(tokens.tertiaryText)
-            }
-            .foregroundStyle(tokens.secondaryText)
+            Divider().overlay(tokens.hairline)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -443,7 +444,7 @@ internal struct EdgeScreenRecorderPanelView: View {
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
-                    .fixedSize()
+                    .layoutPriority(1)
                     .accessibilityIdentifier("edgedeck.recorder.postActionPicker")
 
                     Button {
@@ -476,7 +477,9 @@ internal struct EdgeScreenRecorderPanelView: View {
 
 
 
-            VStack(alignment: .leading, spacing: 3) {
+            Divider().overlay(tokens.hairline)
+
+            VStack(alignment: .leading, spacing: 5) {
                 Toggle("开录自动从头播放", isOn: $autoPlayFromStart)
                     .toggleStyle(.checkbox)
                     .font(.system(size: 10.5))
@@ -485,8 +488,8 @@ internal struct EdgeScreenRecorderPanelView: View {
                     .help("选中窗口点录制时，自动归零 00:00 并启动播放（浏览器/播放器/视频号）")
                     .accessibilityIdentifier("edgedeck.recorder.autoPlayFromStart")
 
-                Text("先确认 00:00 再开播；自动时长读取一次，设定秒数为上限。")
-                    .font(.system(size: 9.5))
+                Text("确认 00:00 后开播，按时长停止。")
+                    .font(.system(size: 10))
                     .foregroundStyle(tokens.tertiaryText)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 18)
@@ -524,7 +527,7 @@ internal struct EdgeScreenRecorderPanelView: View {
                 }
             }
         }
-        .padding(9)
+        .padding(11)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(tokens.subtleSurface.opacity(0.65))

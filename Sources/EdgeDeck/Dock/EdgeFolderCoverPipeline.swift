@@ -586,16 +586,12 @@ public final class EdgeFolderCoverStore: ObservableObject {
             )
         }
 
-        let resourceKeys: [URLResourceKey] = [
-            .isDirectoryKey,
-            .isPackageKey,
-            .isRegularFileKey,
-            .fileSizeKey,
-            .contentModificationDateKey,
-            .isUbiquitousItemKey,
-            .ubiquitousItemDownloadingStatusKey,
-        ]
+        // Only prefetch attributes needed for every entry. File size, mtime,
+        // package status and iCloud download status are conditional queries.
+        // This keeps text-only folders on the bounded metadata-only fast path.
+        let resourceKeys: [URLResourceKey] = [.isDirectoryKey, .isUbiquitousItemKey]
         let keySet = Set(resourceKeys)
+        let mediaKeys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
 
         guard let enumerator = FileManager.default.enumerator(
             at: resolvedURL,
@@ -637,9 +633,9 @@ public final class EdgeFolderCoverStore: ObservableObject {
                 if ext == "icloud" {
                     return true
                 }
-                if values?.isUbiquitousItem == true,
-                   values?.ubiquitousItemDownloadingStatus != .current {
-                    return true
+                if values?.isUbiquitousItem == true {
+                    let cloud = try? entry.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
+                    return cloud?.ubiquitousItemDownloadingStatus != .current
                 }
                 return false
             }()
@@ -649,7 +645,8 @@ public final class EdgeFolderCoverStore: ObservableObject {
                 continue
             }
 
-            let isSubfolder = (values?.isDirectory == true) && (values?.isPackage != true)
+            let isSubfolder = values?.isDirectory == true
+                && (try? entry.resourceValues(forKeys: [.isPackageKey]).isPackage) != true
             if isSubfolder {
                 subfolderCount += 1
                 continue
@@ -662,7 +659,8 @@ public final class EdgeFolderCoverStore: ObservableObject {
 
             if localImageExtensions.contains(ext) {
                 localImageCount += 1
-                let fileSize = Int64(values?.fileSize ?? 0)
+                let media = try? entry.resourceValues(forKeys: mediaKeys)
+                let fileSize = Int64(media?.fileSize ?? 0)
                 if fileSize > 0 && fileSize < maxLocalImageFileBytes {
                     let standardized = entry.standardizedFileURL
                     imageCandidates.append(
@@ -670,14 +668,15 @@ public final class EdgeFolderCoverStore: ObservableObject {
                             url: standardized,
                             path: standardized.path,
                             fileName: entry.lastPathComponent,
-                            mtime: values?.contentModificationDate?.timeIntervalSince1970 ?? 0,
+                            mtime: media?.contentModificationDate?.timeIntervalSince1970 ?? 0,
                             isImage: true
                         )
                     )
                 }
             } else if quickLookMediaExtensions.contains(ext) {
                 localQuickLookMediaCount += 1
-                let fileSize = Int64(values?.fileSize ?? 0)
+                let media = try? entry.resourceValues(forKeys: mediaKeys)
+                let fileSize = Int64(media?.fileSize ?? 0)
                 if fileSize > 0 {
                     let standardized = entry.standardizedFileURL
                     secondaryMediaCandidates.append(
@@ -685,7 +684,7 @@ public final class EdgeFolderCoverStore: ObservableObject {
                             url: standardized,
                             path: standardized.path,
                             fileName: entry.lastPathComponent,
-                            mtime: values?.contentModificationDate?.timeIntervalSince1970 ?? 0,
+                            mtime: media?.contentModificationDate?.timeIntervalSince1970 ?? 0,
                             isImage: false
                         )
                     )

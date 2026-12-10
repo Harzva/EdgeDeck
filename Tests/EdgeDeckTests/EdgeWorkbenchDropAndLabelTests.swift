@@ -55,6 +55,8 @@ final class EdgeWorkbenchDropAndLabelTests: XCTestCase {
         )
         XCTAssertFalse(installedSecond)
 
+        XCTAssertFalse(EdgeFinderServiceInstaller.shellCommandString.contains("side=left"))
+        XCTAssertTrue(EdgeFinderServiceInstaller.shellCommandString.contains("edgedeck-finder-service-v2"))
         let bundleURL = EdgeFinderServiceInstaller.workflowURL(in: tempDir)
         let infoData = try Data(contentsOf: bundleURL.appendingPathComponent("Contents/Info.plist"))
         let wflowData = try Data(contentsOf: bundleURL.appendingPathComponent("Contents/document.wflow"))

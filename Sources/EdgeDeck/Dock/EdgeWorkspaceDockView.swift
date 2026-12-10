@@ -895,26 +895,22 @@ public struct EdgeWorkspaceDockView: View {
     }
 
     private var railHeaderBar: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 4) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(railHeaderTitle)
                     .font(.system(size: 12.5, weight: .semibold))
                     .tracking(-0.2)
                     .foregroundStyle(tokens.secondaryText)
                     .lineLimit(1)
-                EdgeAppVersionCaption(color: tokens.tertiaryText)
-            }
-
-            if railMode == .list && !sortedSideItems.isEmpty {
-                Text("\(sortedSideItems.count)")
-                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(tokens.tertiaryText)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1.5)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(tokens.subtleSurface)
-                    )
+                HStack(spacing: 4) {
+                    EdgeAppVersionCaption(color: tokens.tertiaryText)
+                    if railMode == .list && !sortedSideItems.isEmpty {
+                        Text("· \(sortedSideItems.count)")
+                            .font(.system(size: 9).monospacedDigit())
+                            .foregroundStyle(tokens.tertiaryText)
+                            .lineLimit(1)
+                    }
+                }
             }
 
             Spacer(minLength: 4)
@@ -967,6 +963,10 @@ public struct EdgeWorkspaceDockView: View {
                 .buttonStyle(EdgeIconButtonStyle(size: 24))
                 .help("管理 Logo 图标包（自动匹配工作台图标）")
                 .accessibilityIdentifier("edgedeck.dock.openLogoPacks")
+            }
+
+            if side.isVertical && railMode == .list {
+                EdgeSwapVerticalDeckButton(preferences: preferences)
             }
 
             Button {
@@ -1130,7 +1130,7 @@ public struct EdgeWorkspaceDockView: View {
                         if case .recording = EdgeScreenRecorderEngine.shared.state { return true }
                         return false
                     }()
-                    Button(isRecNow ? "停止窗口录屏" : "点选窗口录屏 (\(preferences.recordShortcut.displayName))") {
+                    Button(isRecNow ? "停止窗口录屏" : "点选窗口录屏 (\(preferences.recordShortcutDisplayName))") {
                         EdgeScreenRecorderEngine.shared.toggleInteractiveWindowRecording(
                             preferences: preferences,
                             store: .shared,
@@ -2062,6 +2062,7 @@ public struct EdgeWorkspaceDockView: View {
             if isUnfilteredEmpty {
                 EdgeDockAppsDiscoveryCard(
                     pinnedStore: pinnedStore,
+                    side: side,
                     dockApps: dockApps,
                     runningAppsMonitor: runningAppsMonitor,
                     isPinned: isDockAppPinned(_:),

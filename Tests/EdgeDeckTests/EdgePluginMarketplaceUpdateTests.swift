@@ -69,7 +69,7 @@ final class EdgePluginMarketplaceUpdateTests: XCTestCase {
     private var registeredHosts: [String] = []
 
     override func setUp() async throws {
-        try await super.setUp()
+        // XCTestCase has no custom asynchronous setup; keep fixture creation on the main actor.
         tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("edgedeck-ui-market-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
@@ -90,7 +90,6 @@ final class EdgePluginMarketplaceUpdateTests: XCTestCase {
         if let tempRoot {
             try? FileManager.default.removeItem(at: tempRoot)
         }
-        try await super.tearDown()
     }
 
     // MARK: - Helpers

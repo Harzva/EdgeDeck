@@ -1267,7 +1267,7 @@ public enum EdgeDockURLRoute: Equatable, Sendable {
 
 /// Parses `edgedeck://workbench/pin?...` and `edgedeck://dock/pin?...` URL scheme commands.
 public enum EdgeDockURLRouter {
-    public static func parse(_ url: URL, now: Date = Date()) throws -> EdgeDockURLRoute {
+    public static func parse(_ url: URL, now: Date = Date(), defaultSide: EdgeDockSide? = .left) throws -> EdgeDockURLRoute {
         guard url.scheme?.lowercased() == "edgedeck",
               let host = url.host?.lowercased(),
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
@@ -1308,7 +1308,8 @@ public enum EdgeDockURLRouter {
             }
             side = parsedSide
         } else {
-            side = .left
+            guard let defaultSide else { throw EdgePinError.invalidRoute(url.absoluteString) }
+            side = defaultSide
         }
 
         let title = cleanQueryField(queryValue("title"), maxLength: 80)
@@ -2108,6 +2109,23 @@ public final class EdgePinnedDockStore: ObservableObject {
         items.filter { $0.side == side && filter.matches($0) }
     }
 
+    /// Move only metadata. IDs, order, managed links, URLs and usage history
+    /// are unchanged. Publish once, after the new index has been saved.
+    public func swapVerticalDeckItems() throws {
+        let next = items.map { item -> EdgePinnedItem in
+            var item = item
+            switch item.side {
+            case .left: item.side = .right
+            case .right: item.side = .left
+            case .top: break
+            }
+            return item
+        }
+        guard next != items else { return }
+        try persist(nextItems: next)
+        items = next
+    }
+
     /// Returns the existing pinned file/folder item matching `canonicalPath` on `side` (including items visible in the Files tab).
     public func existingPinnedFileOrFolder(matchingPath rawPath: String, on side: EdgeDockSide) -> EdgePinnedItem? {
         let targetCanonical = URL(fileURLWithPath: rawPath)
@@ -2394,11 +2412,11 @@ public final class EdgePinnedDockStore: ObservableObject {
         _ = Darwin.unlink(linkURL.path)
     }
 
-    private func persist() throws {
+    private func persist(nextItems: [EdgePinnedItem]? = nil) throws {
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let data = try Self.makeEncoder().encode(items)
+            let data = try Self.makeEncoder().encode(nextItems ?? items)
             try data.write(to: fileURL, options: .atomic)
             try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
             lastSelfWriteDate = Date()

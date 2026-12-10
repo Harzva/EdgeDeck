@@ -1004,6 +1004,76 @@
     }
   }
 
+  function bindNativeFeaturePreviews() {
+    const preview = document.getElementById("native-layout-preview");
+    const swapButton = document.getElementById("native-swap-button");
+    const status = document.getElementById("native-swap-status");
+    if (preview && swapButton && status) {
+      swapButton.addEventListener("click", () => {
+        const swapped = preview.dataset.swapped !== "true";
+        preview.dataset.swapped = String(swapped);
+        swapButton.setAttribute("aria-pressed", String(swapped));
+        const left = document.getElementById("native-left-deck");
+        const right = document.getElementById("native-right-deck");
+        left.querySelector(".native-deck-name").textContent = swapped ? "组件甲板" : "工作台";
+        right.querySelector(".native-deck-name").textContent = swapped ? "工作台" : "组件甲板";
+        left.querySelector(".native-deck-description").textContent = swapped ? "系统 · 工具" : "应用 · 文件";
+        right.querySelector(".native-deck-description").textContent = swapped ? "应用 · 文件" : "系统 · 工具";
+        status.textContent = swapped ? "左：组件甲板 · 右：工作台" : "左：工作台 · 右：组件甲板";
+      });
+    }
+    const durations = [...document.querySelectorAll("[data-native-duration]")];
+    const durationStatus = document.getElementById("native-duration-status");
+    durations.forEach(button => button.addEventListener("click", () => {
+      durations.forEach(other => other.setAttribute("aria-pressed", String(other === button)));
+      if (durationStatus) durationStatus.textContent = button.dataset.nativeDuration === "自动"
+        ? "支持的播放器在确认归零后读取时长，定时停止。"
+        : "示意：已选择 " + button.dataset.nativeDuration + " 作为录制上限。";
+    }));
+    const choices = [...document.querySelectorAll("[data-native-starter]")];
+    const count = document.getElementById("native-starter-count");
+    const skip = document.getElementById("native-starter-skip");
+    const syncCount = () => {
+      const selected = choices.filter(choice => choice.checked).length;
+      if (count) count.textContent = "已选择 " + selected + " 项";
+      if (skip) skip.textContent = selected === 0 ? "全部选择" : "取消全选";
+    };
+    choices.forEach(choice => choice.addEventListener("change", syncCount));
+    if (skip) skip.addEventListener("click", () => {
+      const selectAll = choices.every(choice => !choice.checked);
+      choices.forEach(choice => { choice.checked = selectAll; });
+      syncCount();
+    });
+    syncCount();
+  }
+
+  // Release availability is authoritative on GitHub, never inferred from the
+  // source version. Keep the visible fallback if the API is unavailable.
+  async function refreshOfficialRelease() {
+    const node = document.getElementById("release-status");
+    if (!node) return;
+    try {
+      const response = await fetch("https://api.github.com/repos/Harzva/EdgeDeck/releases/latest", { headers: { Accept: "application/vnd.github+json" } });
+      if (!response.ok) return;
+      const release = await response.json();
+      if (release.draft || release.prerelease || !/^v\d+\.\d+\.\d+$/.test(release.tag_name || "")) return;
+      const hasPackage = (release.assets || []).some(asset => /\.(zip|dmg)$/.test(asset.name || ""));
+      if (!hasPackage) return;
+      const link = document.createElement("a");
+      link.href = "https://github.com/Harzva/EdgeDeck/releases/tag/" + encodeURIComponent(release.tag_name);
+      link.textContent = release.tag_name;
+      const preview = node.dataset.previewVersion;
+      const current = release.tag_name.slice(1).split(".").map(Number);
+      const target = preview.slice(1).split(".").map(Number);
+      let behind = false;
+      for (let i=0; i<3; i++) { if (current[i] !== target[i]) { behind = current[i] < target[i]; break; } }
+      node.replaceChildren(document.createTextNode("最新正式版 "), link,
+        document.createTextNode(behind ? " · 本页新功能为 " + preview + " 预览" : " · 已提供安装包"));
+    } catch (_) { /* Offline/rate limited: retain honest fallback. */ }
+  }
+
+  bindNativeFeaturePreviews();
+  refreshOfficialRelease();
   buildSkinsGallery();
   bindSkinReel();
   applyTriEdgeSet(0, false);

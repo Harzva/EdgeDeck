@@ -44,6 +44,7 @@ public final class EdgeGlobalHotkeyManager {
     private var onToggleSearch: (@MainActor () -> Void)?
     private var onToggleRecord: (@MainActor () -> Void)?
     private var cancellables: Set<AnyCancellable> = []
+    private var isEditingRecordingShortcut = false
 
     public init() {}
 
@@ -66,14 +67,15 @@ public final class EdgeGlobalHotkeyManager {
         reregister(
             drawer: preferences.drawerShortcut,
             search: preferences.searchShortcut,
-            record: preferences.recordShortcut
+            record: preferences.recordShortcut,
+            customRecord: preferences.customRecordShortcut
         )
 
         preferences.$drawerShortcut
-            .combineLatest(preferences.$searchShortcut, preferences.$recordShortcut)
+            .combineLatest(preferences.$searchShortcut, preferences.$recordShortcut, preferences.$customRecordShortcut)
             .dropFirst()
-            .sink { [weak self] drawerPreset, searchPreset, recordPreset in
-                self?.reregister(drawer: drawerPreset, search: searchPreset, record: recordPreset)
+            .sink { [weak self] drawerPreset, searchPreset, recordPreset, customRecord in
+                self?.reregister(drawer: drawerPreset, search: searchPreset, record: recordPreset, customRecord: customRecord)
             }
             .store(in: &cancellables)
     }
@@ -81,8 +83,10 @@ public final class EdgeGlobalHotkeyManager {
     public func reregister(
         drawer: EdgeHotkeyPreset,
         search: EdgeHotkeyPreset,
-        record: EdgeHotkeyPreset = .disabled
+        record: EdgeHotkeyPreset = .disabled,
+        customRecord: EdgeCaptureShortcut? = nil
     ) {
+        guard !isEditingRecordingShortcut else { return }
         unregisterAllHotKeys()
 
         let drawerOK = register(preset: drawer, id: Self.drawerHotKeyID, targetRef: &drawerHotKeyRef)
@@ -97,25 +101,81 @@ public final class EdgeGlobalHotkeyManager {
             searchOK = register(preset: search, id: Self.searchHotKeyID, targetRef: &searchHotKeyRef)
         }
 
-        let recordCollidesWithDrawer = record != .disabled
-            && drawer != .disabled
-            && record.carbonKeyCode == drawer.carbonKeyCode
-            && record.carbonModifiers == drawer.carbonModifiers
-        let recordCollidesWithSearch = record != .disabled
-            && search != .disabled
-            && record.carbonKeyCode == search.carbonKeyCode
-            && record.carbonModifiers == search.carbonModifiers
+        let chord = customRecord ?? EdgeCaptureShortcut(preset: record)
+        let recordCollidesWithDrawer = chord != nil && chord == EdgeCaptureShortcut(preset: drawer)
+        let recordCollidesWithSearch = chord != nil && chord == EdgeCaptureShortcut(preset: search)
         let recordOK: Bool
-        if record == .disabled || recordCollidesWithDrawer || recordCollidesWithSearch {
-            recordOK = false
+        let system = UserDefaults(suiteName: "com.apple.symbolichotkeys")?.dictionary(forKey: "AppleSymbolicHotKeys")
+        let systemCaptureKeys = EdgeNativeScreenshotShortcut.configuredCaptureShortcuts(in: system)
+        if let chord, chord.isValidRecordingShortcut, !recordCollidesWithDrawer, !recordCollidesWithSearch, !systemCaptureKeys.contains(chord) {
+            recordOK = register(chord: chord, id: Self.recordHotKeyID, targetRef: &recordHotKeyRef)
         } else {
-            recordOK = register(preset: record, id: Self.recordHotKeyID, targetRef: &recordHotKeyRef)
+            recordOK = false
         }
 
         status = RegistrationStatus(drawerRegistered: drawerOK, searchRegistered: searchOK, recordRegistered: recordOK)
     }
 
+    /// While the editor owns keyboard focus, prevent existing EdgeDeck global
+    /// shortcuts from opening another window or starting a recording.
+    public func beginRecordingShortcutEdit() {
+        guard eventHandlerRef != nil, !isEditingRecordingShortcut else { return }
+        isEditingRecordingShortcut = true
+        unregisterAllHotKeys()
+    }
+
+    public func endRecordingShortcutEdit(preferences: EdgeDeckPreferences) {
+        guard isEditingRecordingShortcut else { return }
+        isEditingRecordingShortcut = false
+        reregister(drawer: preferences.drawerShortcut, search: preferences.searchShortcut, record: preferences.recordShortcut, customRecord: preferences.customRecordShortcut)
+    }
+
+    /// UI edits are validated before saving and restore the old binding on a
+    /// Carbon registration failure. No global event tap or accessibility grant.
+    public func updateRecordingShortcut(_ chord: EdgeCaptureShortcut?, preferences: EdgeDeckPreferences) -> String? {
+        guard eventHandlerRef != nil else { return "快捷键服务尚未启动，请稍后重试。" }
+        if let chord {
+            guard chord.isValidRecordingShortcut else { return "请选择带 Control、Option 或组合修饰键的按键，避免占用系统快捷键。" }
+            guard chord != EdgeCaptureShortcut(preset: preferences.drawerShortcut),
+                  chord != EdgeCaptureShortcut(preset: preferences.searchShortcut) else { return "与现有甲板或搜索快捷键冲突。" }
+            let system = UserDefaults(suiteName: "com.apple.symbolichotkeys")?.dictionary(forKey: "AppleSymbolicHotKeys")
+            guard !EdgeNativeScreenshotShortcut.configuredCaptureShortcuts(in: system).contains(chord) else { return "与 macOS 截图快捷键冲突。" }
+        }
+        let wasEditing = isEditingRecordingShortcut
+        endRecordingShortcutEdit(preferences: preferences)
+        let oldPreset = preferences.recordShortcut
+        let oldCustom = preferences.customRecordShortcut
+        if chord == preferences.effectiveRecordShortcut && (chord == nil || status.recordRegistered) { return nil }
+        // Register before writing preferences. The prior key is restored on failure.
+        if let ref = recordHotKeyRef { UnregisterEventHotKey(ref); recordHotKeyRef = nil }
+        if let chord, !register(chord: chord, id: Self.recordHotKeyID, targetRef: &recordHotKeyRef) {
+            reregister(drawer: preferences.drawerShortcut, search: preferences.searchShortcut, record: oldPreset, customRecord: oldCustom)
+            if wasEditing { beginRecordingShortcutEdit() }
+            return "该快捷键可能已被系统或其他 App 占用，原快捷键已保留。"
+        }
+        if let chord {
+            if let preset = EdgeHotkeyPreset.recordPresets.first(where: { EdgeCaptureShortcut(preset: $0) == chord }) {
+                preferences.recordShortcut = preset
+            } else {
+                preferences.setCustomRecordShortcut(chord)
+            }
+        } else {
+            preferences.recordShortcut = .disabled
+        }
+        // Covers changes that did not emit a new preset/override value.
+        reregister(drawer: preferences.drawerShortcut, search: preferences.searchShortcut, record: preferences.recordShortcut, customRecord: preferences.customRecordShortcut)
+        if chord != nil && !status.recordRegistered {
+            preferences.recordShortcut = oldPreset
+            preferences.setCustomRecordShortcut(oldCustom)
+            reregister(drawer: preferences.drawerShortcut, search: preferences.searchShortcut, record: oldPreset, customRecord: oldCustom)
+            if wasEditing { beginRecordingShortcutEdit() }
+            return "快捷键注册失败，已恢复原设置。"
+        }
+        return nil
+    }
+
     public func stop() {
+        isEditingRecordingShortcut = false
         cancellables.removeAll()
         unregisterAllHotKeys()
         if let handler = eventHandlerRef {
@@ -183,12 +243,16 @@ public final class EdgeGlobalHotkeyManager {
         id: UInt32,
         targetRef: inout EventHotKeyRef?
     ) -> Bool {
-        guard let keyCode = preset.carbonKeyCode else { return false }
+        guard let chord = EdgeCaptureShortcut(preset: preset) else { return false }
+        return register(chord: chord, id: id, targetRef: &targetRef)
+    }
+
+    private func register(chord: EdgeCaptureShortcut, id: UInt32, targetRef: inout EventHotKeyRef?) -> Bool {
         let hotKeyID = EventHotKeyID(signature: Self.hotKeySignature, id: id)
         var ref: EventHotKeyRef?
         let result = RegisterEventHotKey(
-            keyCode,
-            preset.carbonModifiers,
+            chord.keyCode,
+            chord.modifiers,
             hotKeyID,
             GetApplicationEventTarget(),
             0,
@@ -217,6 +281,7 @@ public final class EdgeGlobalHotkeyManager {
     }
 
     private func dispatchHotKey(id: UInt32) {
+        guard !isEditingRecordingShortcut else { return }
         switch id {
         case Self.drawerHotKeyID:
             onToggleDrawer?()

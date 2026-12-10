@@ -11,7 +11,7 @@ final class EdgeFolderCoverPipelineTests: XCTestCase {
     private var store: EdgeFolderCoverStore!
 
     override func setUp() async throws {
-        try await super.setUp()
+        // XCTestCase has no custom asynchronous setup; keep fixture creation on the main actor.
         tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("edgedeck-folder-cover-tests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
@@ -27,7 +27,6 @@ final class EdgeFolderCoverPipelineTests: XCTestCase {
         }
         store = nil
         memoryRegistry = nil
-        try await super.tearDown()
     }
 
     // MARK: - Helpers

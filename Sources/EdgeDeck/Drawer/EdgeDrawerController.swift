@@ -1488,6 +1488,32 @@ public final class EdgeDrawerController: NSObject {
         applyLiveAppearance()
     }
 
+    /// Do not discard an open embedded workbench or interrupt a drag.
+    var canExchangeVerticalRole: Bool {
+        activeWorkbenchItemID == nil && !isDragging && !isDropTargeted && !isInternalOrOutboundDragActive()
+    }
+
+    func prepareVerticalRoleExchange() {
+        captureCurrentScrollOffset()
+        requestedInitialRailMode = .list
+        railInstanceNonce &+= 1
+        focusCoordinator.resetForDrawerHide()
+        appDropCoordinator.endDragSession()
+        dropDestinationCoordinator.endDragSession()
+        resetRetractEngineAndStopTimers()
+    }
+
+    func finishVerticalRoleExchange() {
+        guard !isVisualCheckMode, isVisible else { return }
+        animationGeneration += 1
+        perimeterVenomController.detach()
+        realignPanelFrame(animated: false)
+        panel?.alphaValue = 1
+        updateRootView(forcedColorScheme: resolvedColorScheme(), paddedSnapshotBackdrop: false)
+        attachOrSyncPerimeterVenom(welcomePulse: false)
+        resetRetractEngineAndStopTimers()
+    }
+
     private func resolvedColorScheme() -> ColorScheme? {
         Self.colorScheme(for: resolvedAppearance())
     }

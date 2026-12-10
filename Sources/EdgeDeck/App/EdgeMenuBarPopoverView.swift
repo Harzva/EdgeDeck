@@ -275,27 +275,20 @@ struct EdgeMenuBarPopoverView: View {
             }
             .padding(.bottom, 2)
 
-            let leftOpen = coordinator.isDrawerVisible(on: .left)
-            let leftCount = pinnedStore.items(for: .left).count
-            menuRowButton(
-                title: leftOpen ? "收起左侧工作台甲板" : "展开左侧工作台甲板",
-                symbol: "sidebar.left",
-                trailingText: leftCount > 0 ? "\(leftCount) 项" : "工作台"
-            ) {
-                coordinator.toggleDrawer(on: .left)
-            }
-
-            let rightOpen = coordinator.isDrawerVisible(on: .right)
-            menuRowButton(
-                title: rightOpen ? "收起右侧组件甲板" : "展开右侧组件甲板",
-                symbol: "sidebar.right",
-                trailingText: preferences.drawerShortcut == .disabled ? nil : preferences.drawerShortcut.displayName
-            ) {
-                coordinator.toggleDrawer(on: .right)
+            ForEach([EdgeDockSide.left, .right]) { side in
+                let isOpen = coordinator.isDrawerVisible(on: side)
+                let role = preferences.config(for: side).role
+                let count = pinnedStore.items(for: side).count
+                let roleName = role == .workspaceDock ? "工作台甲板" : "组件甲板"
+                menuRowButton(
+                    title: "\(isOpen ? "收起" : "展开")\(side.displayName)\(roleName)",
+                    symbol: side.symbolName,
+                    trailingText: role == .workspaceDock ? "\(count) 项" : "组件"
+                ) { coordinator.toggleDrawer(on: side) }
             }
 
             menuRowButton(
-                title: "左侧截图暂存架",
+                title: "截图暂存架",
                 symbol: "photo.on.rectangle.angled",
                 trailingText: nil
             ) {
@@ -309,7 +302,7 @@ struct EdgeMenuBarPopoverView: View {
             menuRowButton(
                 title: isRecordingNow ? "停止窗口录屏" : "点选窗口录屏",
                 symbol: isRecordingNow ? "stop.circle.fill" : "record.circle",
-                trailingText: preferences.recordShortcut == .disabled ? nil : preferences.recordShortcut.displayName
+                trailingText: preferences.effectiveRecordShortcut == nil ? nil : preferences.recordShortcutDisplayName
             ) {
                 coordinator.toggleQuickWindowRecording()
             }

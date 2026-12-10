@@ -363,6 +363,7 @@ public struct EdgeScreenshotShelfView: View {
                 recorderNavigationBar
             } else {
                 headerActionStrip
+                EdgeCaptureShortcutRows(preferences: preferences, recordingActive: recorder.state.isActiveSession)
             }
 
             if !isShowingRecorder && selectedFilter != .recordings && store.requiresSystemFolderAuthorization {
@@ -613,7 +614,7 @@ public struct EdgeScreenshotShelfView: View {
                 )
             }
             .buttonStyle(.plain)
-            .help("打开窗口/终端录屏面板（或按 \(preferences.recordShortcut.displayName) 直接点选窗口开录）")
+            .help("打开窗口/终端录屏面板（或按 \(preferences.recordShortcutDisplayName) 直接点选窗口开录）")
             .accessibilityIdentifier("edgedeck.screenshots.recordToggle")
 
             Spacer(minLength: 2)
@@ -741,7 +742,7 @@ public struct EdgeScreenshotShelfView: View {
                     if case .recording = recorder.state { return true }
                     return false
                 }()
-                Button(isRecNow ? "停止窗口录屏" : "点选窗口录屏 (\(preferences.recordShortcut.displayName))") {
+                Button(isRecNow ? "停止窗口录屏" : "点选窗口录屏 (\(preferences.recordShortcutDisplayName))") {
                     launchInteractiveWindowPicker()
                 }
                 Menu("录屏时长上限") {

@@ -298,6 +298,7 @@ public final class EdgeDeckPreferences: ObservableObject {
         static let drawerShortcut = "EdgeDeck.drawerShortcut"
         static let searchShortcut = "EdgeDeck.searchShortcut"
         static let recordShortcut = "EdgeDeck.recordShortcut"
+        static let customRecordShortcut = "EdgeDeck.customRecordShortcut.v1"
         static let recordingMaxDurationSeconds = "EdgeDeck.recordingMaxDurationSeconds"
         static let recordingCaptureSystemAudio = "EdgeDeck.recordingCaptureSystemAudio"
         static let recordingCaptureMicrophone = "EdgeDeck.recordingCaptureMicrophone"
@@ -1187,7 +1188,34 @@ public final class EdgeDeckPreferences: ObservableObject {
     }
 
     @Published public var recordShortcut: EdgeHotkeyPreset {
-        didSet { persistIfReady { defaults.set(recordShortcut.rawValue, forKey: Keys.recordShortcut) } }
+        didSet {
+            persistIfReady {
+                defaults.set(recordShortcut.rawValue, forKey: Keys.recordShortcut)
+                if customRecordShortcut != nil { customRecordShortcut = nil }
+            }
+        }
+    }
+
+    @Published public private(set) var customRecordShortcut: EdgeCaptureShortcut? {
+        didSet {
+            persistIfReady {
+                if let customRecordShortcut, let data = try? JSONEncoder().encode(customRecordShortcut) {
+                    defaults.set(data, forKey: Keys.customRecordShortcut)
+                } else { defaults.removeObject(forKey: Keys.customRecordShortcut) }
+            }
+        }
+    }
+
+    public var effectiveRecordShortcut: EdgeCaptureShortcut? {
+        customRecordShortcut ?? EdgeCaptureShortcut(preset: recordShortcut)
+    }
+
+    public var recordShortcutDisplayName: String { effectiveRecordShortcut?.displayName ?? "已关闭" }
+
+    public func setCustomRecordShortcut(_ shortcut: EdgeCaptureShortcut?) {
+        guard shortcut == nil || shortcut?.isValidRecordingShortcut == true else { return }
+        guard customRecordShortcut != shortcut else { return }
+        customRecordShortcut = shortcut
     }
 
     @Published public var recordingMaxDurationSeconds: Int {
@@ -1504,6 +1532,9 @@ public final class EdgeDeckPreferences: ObservableObject {
         self.drawerShortcut = storedDrawerKey
         self.searchShortcut = storedSearchKey
         self.recordShortcut = storedRecordKey
+        self.customRecordShortcut = defaults.data(forKey: Keys.customRecordShortcut)
+            .flatMap { try? JSONDecoder().decode(EdgeCaptureShortcut.self, from: $0) }
+            .flatMap { $0.isValidRecordingShortcut ? $0 : nil }
         self.recordingMaxDurationSeconds = storedRecMaxDuration
         self.recordingCaptureSystemAudio = storedRecSystemAudio
         self.recordingCaptureMicrophone = storedRecMicrophone
@@ -1786,6 +1817,35 @@ public final class EdgeDeckPreferences: ObservableObject {
 
     public func setSideRole(_ side: EdgeDockSide, role: EdgeSideRole) {
         updateSideConfig(side) { $0.role = role }
+    }
+
+    /// Exchange the functional decks in one published mutation. Physical edge
+    /// settings (enabled, trigger, pinned, display binding and skin) stay put.
+    public func swapVerticalDeckRoles() {
+        let left = config(for: .left)
+        let right = config(for: .right)
+        var nextLeft = left
+        var nextRight = right
+        nextLeft.role = right.role
+        nextRight.role = left.role
+        nextLeft.expandedWidth = right.expandedWidth
+        nextRight.expandedWidth = left.expandedWidth
+        nextLeft.railWidth = right.railWidth
+        nextRight.railWidth = left.railWidth
+        var next = sideConfigs
+        next[.left] = nextLeft.clamped(for: .left)
+        next[.right] = nextRight.clamped(for: .right)
+        guard next != sideConfigs else { return }
+        sideConfigs = next
+        persistIfReady { persistSideConfigs() }
+    }
+
+    /// Feature entry points should resolve the current functional role rather
+    /// than assume the workbench is physically on the left.
+    public func preferredWorkspaceSide() -> EdgeDockSide? {
+        if config(for: .left).enabled && config(for: .left).role == .workspaceDock { return .left }
+        if config(for: .right).enabled && config(for: .right).role == .workspaceDock { return .right }
+        return enabledSides.first { config(for: $0).role == .workspaceDock }
     }
 
     public var visibleWidgetOrder: [EdgeStarterWidgetID] {

@@ -61,7 +61,7 @@ internal struct EdgeDockDeduplicateActionStrip: View {
                 }
                 .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
                 .disabled(isWorking)
-                .help("将已收纳至左侧甲板的应用从 macOS 底部 Dock 安全移出（自动保留恢复备份）")
+                .help("将已收纳至工作台甲板的应用从 macOS 底部 Dock 安全移出（自动保留恢复备份）")
                 .accessibilityIdentifier("edgedeck.dock.deduplicate.trigger")
             }
 
@@ -233,6 +233,7 @@ internal struct EdgeDockAppsDiscoveryCard: View {
     @Environment(\.edgeActiveSkin) private var activeSkin
 
     @ObservedObject var pinnedStore: EdgePinnedDockStore
+    var side: EdgeDockSide = .left
     let dockApps: [EdgeDiscoveredDockApp]
     @ObservedObject var runningAppsMonitor: EdgeRunningAppsMonitor
     let isPinned: (EdgeDiscoveredDockApp) -> Bool
@@ -341,7 +342,7 @@ internal struct EdgeDockAppsDiscoveryCard: View {
                 }
 
                 EdgeDockDeduplicateActionStrip(
-                    pinnedLeftApps: pinnedStore.items(for: .left),
+                    pinnedLeftApps: pinnedStore.items(for: side),
                     dockApps: dockApps,
                     onRefreshDockApps: onRefresh,
                     onStatusNotice: onStatusNotice

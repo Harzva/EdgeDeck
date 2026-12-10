@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>EdgeDeck — 桌面三边，一触即达</title>
-  <meta name="description" content="EdgeDeck 是一款贴合 macOS 屏幕左、右、顶三边的原生桌面壳层：初始极简轻盈，通过插件市场自由拼装成你的专属工作台。" />
+  <meta name="description" content="EdgeDeck 是一款贴合 macOS 屏幕左、右、顶三边的原生桌面壳层：原生三边工作台，支持左右互换、多显示器布局、截图录屏和按需扩展。" />
   <link rel="icon" type="image/svg+xml" href="./assets/edgedeck-logo.svg" />
-  <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="./style.css?v=095-native" />
 </head>
 <body>
   <!-- Perimeter Venom Liquid Edge Canvas (Auto-sleeps when idle) -->
@@ -54,6 +54,7 @@
           <span class="island-status-pill" id="island-stash-count">已暂存 2 项</span>
           <nav class="island-nav" aria-label="页面导航">
             <a href="#edges">三边</a>
+            <a href="#native-layout">原生能力</a>
             <a href="#skins">皮肤</a>
             <a href="#widgets">市场</a>
             <a href="./docs.html">文档</a>
@@ -61,7 +62,7 @@
         </div>
         <div class="island-peek-actions">
           <button type="button" class="island-ghost-btn" id="island-expand-btn" data-action="expand-island">空投带</button>
-          <a class="island-dl-btn" href="https://github.com/Harzva/EdgeDeck/releases" target="_blank" rel="noopener">下载</a>
+          <a class="island-dl-btn" href="https://github.com/Harzva/EdgeDeck/releases/latest" target="_blank" rel="noopener">下载</a>
         </div>
       </div>
 
@@ -474,16 +475,17 @@
           桌面三边，<br />
           <span class="hero-accent">一触即达。</span>
         </h1>
-        <p class="hero-sub">初始极简零负担，装上插件市场，自由拼装你的三边工作台。</p>
+        <p class="hero-sub">工作台、组件甲板、顶部灵动岛。按你的屏幕和习惯排列，再按需扩展。</p>
         <div class="hero-ctas">
-          <a class="btn-primary" href="https://github.com/Harzva/EdgeDeck/releases" target="_blank" rel="noopener">免费下载 macOS 版</a>
+          <a class="btn-primary" href="https://github.com/Harzva/EdgeDeck/releases/latest" target="_blank" rel="noopener">免费下载 macOS 版</a>
           <a class="btn-secondary" href="https://github.com/Harzva/EdgeDeck" target="_blank" rel="noopener">GitHub</a>
         </div>
         <ul class="hero-facts">
-          <li>✓ 仅占 17 MB</li>
-          <li>✓ 静止 0% CPU</li>
-          <li>✓ 插件按需拼装</li>
+          <li>原生三边</li>
+          <li>按需授权</li>
+          <li>可选组件</li>
         </ul>
+        <p class="release-status" id="release-status" aria-live="polite" data-preview-version="v0.9.5">新功能预览 · 实际功能以 <a href="https://github.com/Harzva/EdgeDeck/releases/latest">GitHub 正式发行</a> 为准</p>
       </div>
 
       <!-- Authentic Interactive Simulated macOS Desktop Stage -->
@@ -599,8 +601,8 @@
           </div>
         </div>
         <div class="act-copy">
-          <h2>向左滑，接管应用与截图。</h2>
-          <p>常用应用、网页、文件软链与截图架，伸手即达。</p>
+          <h2>工作台，接管应用与素材。</h2>
+          <p>应用、网页、文件软链与素材架，默认放在左缘，也可一键换到右缘。</p>
           <button type="button" class="act-link" data-action="open-left">体验左侧工作台 →</button>
         </div>
       </article>
@@ -617,8 +619,8 @@
           </div>
         </div>
         <div class="act-copy">
-          <h2>向右滑，按需拼装小组件。</h2>
-          <p>开箱极简清爽，从插件市场自由加装你的效率面板。</p>
+          <h2>组件甲板，按需拼装。</h2>
+          <p>默认放在右缘。首启可选推荐组件，更多连接器由你自行安装。</p>
           <button type="button" class="act-link" data-action="open-right">体验右侧官方示例 →</button>
         </div>
       </article>
@@ -638,10 +640,96 @@
       </article>
     </section>
 
+    <!-- Native functions: role exchange, physical display routing and capture -->
+    <section id="native-layout" class="native-section">
+      <div class="container native-section-head">
+        <p class="native-kicker">原生能力 · 无需插件</p>
+        <h2>边缘不变，<br class="native-mobile-break" />工作方式自由交换。</h2>
+        <p>从单屏到双屏，工作台和组件甲板不再被固定的左右位置限制。</p>
+      </div>
+      <article class="container native-layout-story">
+        <div class="native-layout-preview" id="native-layout-preview" data-swapped="false" aria-label="双显示器布局示意">
+          <div class="native-preview-top"><span>桌面布局</span><span class="native-preview-note">交互示意</span></div>
+          <div class="native-monitors">
+            <div class="native-monitor native-monitor-left">
+              <div class="native-monitor-chrome"><i></i><i></i><i></i><span>主显示器</span></div>
+              <div class="native-island">空投</div>
+              <div class="native-demo-deck" id="native-left-deck">
+                <strong class="native-deck-name">工作台</strong>
+                <div class="native-deck-line"></div><div class="native-deck-line"></div><div class="native-deck-line"></div>
+                <small class="native-deck-description">应用 · 文件</small>
+              </div>
+              <div class="native-desktop-lines" aria-hidden="true"><i></i><i></i><i></i></div>
+            </div>
+            <div class="native-monitor native-monitor-right">
+              <div class="native-monitor-chrome"><i></i><i></i><i></i><span>副显示器</span></div>
+              <div class="native-demo-deck" id="native-right-deck">
+                <strong class="native-deck-name">组件甲板</strong>
+                <div class="native-deck-line"></div><div class="native-deck-line"></div><div class="native-deck-line"></div>
+                <small class="native-deck-description">系统 · 工具</small>
+              </div>
+              <div class="native-desktop-lines" aria-hidden="true"><i></i><i></i><i></i></div>
+            </div>
+          </div>
+          <div class="native-preview-bottom">
+            <span class="native-preview-note" id="native-swap-status" aria-live="polite">左：工作台 · 右：组件甲板</span>
+            <button type="button" class="native-swap-button" id="native-swap-button" aria-pressed="false" title="左右互换">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h16m-5-5 5 5-5 5M20 16H4m5-5-5 5 5 5"/></svg>
+              左右互换
+            </button>
+          </div>
+        </div>
+        <div class="native-layout-copy">
+          <span class="native-kicker">01 / 布局</span>
+          <h3>一键互换左右甲板。</h3>
+          <p>固定项、工作台宽度随内容迁移。显示器绑定、皮肤和边缘开关保持原样，顶部灵动岛不受影响。</p>
+          <h3>多屏默认走外边缘。</h3>
+          <p>左右甲板自动落在整个桌面的外侧，跨屏通道不设普通悬停热区。也可独立绑定每一条边。</p>
+          <a class="native-text-link" href="./docs.html?doc=user">查看多屏与互换设置 →</a>
+        </div>
+      </article>
+      <div class="container native-feature-pair">
+        <article class="native-feature">
+          <span class="native-kicker">02 / 素材</span>
+          <h3>截图与录屏，各有自己的入口。</h3>
+          <p>素材只分全部、图片、视频；录屏独立设置。系统截图键与自定义录屏键集中展示。</p>
+          <div class="native-capture-preview" aria-label="快捷键界面示意">
+            <div class="native-capture-row"><div><strong>区域截图</strong><small>macOS 原生 · 系统设置</small></div><kbd>⇧⌘4</kbd></div>
+            <div class="native-capture-row"><div><strong>窗口录屏</strong><small>开始 / 停止 · 可自定义</small></div><kbd>⌃⌥R</kbd></div>
+            <div class="native-duration-head"><strong>录制时长</strong><span>预设与自定义</span></div>
+            <div class="native-duration-pills" role="group" aria-label="时长预设演示">
+              <button type="button" data-native-duration="自动" aria-pressed="true">自动</button><button type="button" data-native-duration="15 秒" aria-pressed="false">15s</button><button type="button" data-native-duration="30 秒" aria-pressed="false">30s</button><button type="button" data-native-duration="60 秒" aria-pressed="false">60s</button><button type="button" data-native-duration="3 分钟" aria-pressed="false">3m</button>
+            </div>
+            <p class="native-inline-note" id="native-duration-status" aria-live="polite">支持的播放器在确认归零后读取时长，定时停止。</p>
+          </div>
+          <p class="native-footnote">示意为默认组合键；录屏及播放器自动控制需要相应的系统授权。</p>
+        </article>
+        <article class="native-feature">
+          <span class="native-kicker">03 / 上手</span>
+          <h3>第一组组件，由你决定。</h3>
+          <p>首次引导先选工具，再按需授权。推荐五件套可逐项取消，也可以全部跳过。</p>
+          <div class="native-onboarding-preview" aria-label="首次组件选择示意">
+            <div class="native-onboarding-head"><strong>推荐组件</strong><span>1 / 2</span></div>
+            <label><input type="checkbox" data-native-starter checked /><span>系统快捷控制</span></label>
+            <label><input type="checkbox" data-native-starter checked /><span>剪贴板历史</span></label>
+            <label><input type="checkbox" data-native-starter checked /><span>任务管理器</span></label>
+            <label><input type="checkbox" data-native-starter checked /><span>多屏与窗口速切</span></label>
+            <label><input type="checkbox" data-native-starter checked /><span>Mac 活跃热力图</span></label>
+            <div class="native-onboarding-foot"><button id="native-starter-skip" type="button">取消全选</button><span id="native-starter-count" aria-live="polite">已选择 5 项</span></div>
+          </div>
+          <p class="native-footnote">这里只演示选择，不会在浏览器安装任何组件。Bot Studio 等可选连接器需单独从市场添加。</p>
+        </article>
+      </div>
+      <div class="container native-author-note">
+        <div><strong>UP 主的 AI 开发与创作方案</strong><p>从通用五件套开始，按自己的工具、项目和工作流搭配 Agent 会话、工程发现、录后交付等进阶能力。</p></div>
+        <a class="native-text-link" href="./docs.html?doc=user">查看使用手册 →</a>
+      </div>
+    </section>
+
     <!-- ACT 3: 52 SKINS & 10 TRI-EDGE UNIVERSES (Full-Bleed Obsidian Cinema) -->
     <section id="skins" class="skins-cinema">
       <div class="container skins-head">
-        <h2>52 款皮肤，三边同频换装。</h2>
+        <h2>主题皮肤，三边同频换装。</h2>
         <p>点选任意套装，当前网页的三条边缘立刻同步换肤。</p>
       </div>
 
@@ -731,8 +819,8 @@
     <!-- ACT 4: PLUGIN MARKET & STUDIO -->
     <section id="widgets" class="studio-section">
       <div class="container studio-head">
-        <h2>下载极简，装上插件才完整。</h2>
-        <p>内置 18 款官方小组件，像搭积木一样打造你的官方示例。</p>
+        <h2>核心原生，扩展按需。</h2>
+        <p>左右互换、截图录屏与多屏布局不需要插件。五款推荐组件可选安装，更多官方工具与连接器从市场单独添加。</p>
         <div class="studio-tabs" role="tablist" aria-label="工作台视图">
           <button type="button" class="studio-tab is-active" role="tab" aria-selected="true" data-img-target="studio-stage-img" data-img-src="./assets/showcase-widget-market.png">插件市场</button>
           <button type="button" class="studio-tab" role="tab" aria-selected="false" data-img-target="studio-stage-img" data-img-src="./assets/showcase-skin-studio.png">皮肤工坊</button>
@@ -754,7 +842,7 @@
         <img class="closing-mark" src="./assets/edgedeck-logo.svg" alt="EdgeDeck" width="60" height="60" />
         <h2>把桌面还给画面，<br />把工具留给边缘。</h2>
         <div class="hero-ctas">
-          <a class="btn-primary" href="https://github.com/Harzva/EdgeDeck/releases" target="_blank" rel="noopener">免费下载 macOS 版</a>
+          <a class="btn-primary" href="https://github.com/Harzva/EdgeDeck/releases/latest" target="_blank" rel="noopener">免费下载 macOS 版</a>
           <a class="btn-secondary" href="https://github.com/Harzva/EdgeDeck" target="_blank" rel="noopener">GitHub</a>
         </div>
       </div>
@@ -767,7 +855,7 @@
       <div class="footer-links">
         <a href="./docs.html?doc=user">使用者文档</a>
         <a href="./docs.html?doc=dev">开发者文档</a>
-        <a href="https://github.com/Harzva/EdgeDeck/releases" target="_blank" rel="noopener">下载</a>
+        <a href="https://github.com/Harzva/EdgeDeck/releases/latest" target="_blank" rel="noopener">下载</a>
         <a href="https://github.com/Harzva/EdgeDeck" target="_blank" rel="noopener">源码</a>
       </div>
     </div>
@@ -791,6 +879,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="./skins-data.js"></script>
-  <script src="./app.js"></script>
+  <script src="./app.js?v=095-native"></script>
 </body>
 </html>

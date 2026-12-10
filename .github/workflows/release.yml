@@ -280,6 +280,11 @@ jobs:
             "dist/appcast.xml"
           )
 
+          EXISTING_TAG_SHA="$(git rev-list -n 1 "$TAG" 2>/dev/null || true)"
+          if [ -n "$EXISTING_TAG_SHA" ] && [ "$EXISTING_TAG_SHA" != "$GITHUB_SHA" ]; then
+            echo "::error::Existing release tag does not identify the tested revision."
+            exit 1
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
@@ -289,6 +294,7 @@ jobs:
             fi
             gh release create "$TAG" "${ASSETS[@]}" \
               --title "EdgeDeck ${TAG}" \
+              --target "$GITHUB_SHA" \
               --generate-notes \
               "${EXTRA_FLAGS[@]}"
           fi

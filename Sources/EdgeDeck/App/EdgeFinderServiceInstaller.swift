@@ -3,11 +3,11 @@ import Foundation
 /// Installs and keeps up to date the macOS Finder context-menu Service
 /// (`~/Library/Services/发送到 EdgeDeck 工作台.workflow`) so users can right-click
 /// any file, local HTML workbench, folder, or app in Finder and send it directly
-/// to EdgeDeck's Left Dock.
+/// to the current EdgeDeck Workspace Dock.
 public enum EdgeFinderServiceInstaller {
     public static let serviceMenuTitle = "发送到 EdgeDeck 工作台"
     public static let workflowBundleName = "\(serviceMenuTitle).workflow"
-    private static let workflowVersionMarker = "edgedeck-finder-service-v1"
+    private static let workflowVersionMarker = "edgedeck-finder-service-v2"
 
     public static var defaultServicesDirectoryURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -57,7 +57,7 @@ public enum EdgeFinderServiceInstaller {
           [[ -z "$f" ]] &amp;&amp; continue
           encoded=$(/usr/bin/python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$f")
           [[ -z "$encoded" ]] &amp;&amp; continue
-          /usr/bin/open -g "edgedeck://workbench/pin?path=${encoded}&amp;side=left"
+          /usr/bin/open -g "edgedeck://workbench/pin?path=${encoded}"
         done
         """
     }

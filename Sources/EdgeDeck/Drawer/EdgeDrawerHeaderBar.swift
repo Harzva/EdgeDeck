@@ -46,7 +46,7 @@ internal struct EdgeDrawerHeaderBar: View {
 
     var body: some View {
         let tokens = self.tokens
-        return HStack(spacing: 7) {
+        return HStack(spacing: 4) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(headerTitle)
                     .font(.system(size: 12.5, weight: .semibold))
@@ -54,20 +54,15 @@ internal struct EdgeDrawerHeaderBar: View {
                     .foregroundStyle(tokens.secondaryText)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                EdgeAppVersionCaption(color: tokens.tertiaryText)
-            }
-
-            if !isCustomizing && !isDetailFocused && itemCount > 0 {
-                Text("\(itemCount)")
-                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(tokens.tertiaryText)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1.5)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(tokens.subtleSurface)
-                    )
-                    .fixedSize()
+                HStack(spacing: 4) {
+                    EdgeAppVersionCaption(color: tokens.tertiaryText)
+                    if !isCustomizing && !isDetailFocused && itemCount > 0 {
+                        Text("· \(itemCount)")
+                            .font(.system(size: 9).monospacedDigit())
+                            .foregroundStyle(tokens.tertiaryText)
+                            .lineLimit(1)
+                    }
+                }
             }
 
             Spacer(minLength: 4)
@@ -132,6 +127,10 @@ internal struct EdgeDrawerHeaderBar: View {
                 .buttonStyle(EdgeIconButtonStyle(size: 24))
                 .help("打开 Agent 创造工坊")
                 .accessibilityIdentifier("edgedeck.drawer.hub.agentStudio")
+            }
+
+            if side.isVertical && !isCustomizing && !isDetailFocused {
+                EdgeSwapVerticalDeckButton(preferences: preferences)
             }
 
             Button(action: onTogglePin) {

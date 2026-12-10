@@ -119,10 +119,14 @@ final class EdgeDeckAGSetRuntime {
                 activation: hotkeyActivation(preferences, \.searchShortcut, hotkeys, \.searchRegistered)
             ),
             preferenceChoice(
-                "shortcuts.record", "录屏快捷键", preferences, \.recordShortcut, preferences.$recordShortcut,
+                "shortcuts.record", "录屏快捷键预设（设置后替换自定义按键）", preferences, \.recordShortcut, preferences.$recordShortcut,
                 options: EdgeHotkeyPreset.recordPresets,
-                activation: hotkeyActivation(preferences, \.recordShortcut, hotkeys, \.recordRegistered)
+                activation: {
+                    guard preferences.customRecordShortcut == nil else { return .unknown }
+                    return hotkeyActivation(preferences, \.recordShortcut, hotkeys, \.recordRegistered)()
+                }
             ),
+            readOnly("shortcuts.record-effective", "当前录屏快捷键") { preferences.recordShortcutDisplayName },
         ]
 
         for side in EdgeDockSide.allCases {

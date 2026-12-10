@@ -57,6 +57,7 @@ internal struct EdgeWorkspaceInlineAddView: View {
 
                 EdgeDockAppsDiscoveryCard(
                     pinnedStore: pinnedStore,
+                    side: side,
                     dockApps: dockApps,
                     runningAppsMonitor: runningAppsMonitor,
                     isPinned: isDockAppPinned,
