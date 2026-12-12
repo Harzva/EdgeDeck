@@ -72,7 +72,7 @@ internal struct EdgeMediaLocationSettingsCardView: View {
                 }
                 .foregroundStyle(isAvailable ? tokens.secondaryText : tokens.tertiaryText)
 
-                Text("配置后，截图、剪贴板图片、导入图片、收藏图片、录屏、GIF 和净版视频会保存在这里。系统截图的保存方式和位置仍由 macOS 决定。")
+                Text("截图、导入图片、录屏与导出文件保存在这里。系统截图位置仍由 macOS 管理。")
                     .font(.system(size: 10))
                     .foregroundStyle(tokens.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -84,7 +84,7 @@ internal struct EdgeMediaLocationSettingsCardView: View {
                             Text("自动保存系统截图")
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(tokens.primaryText)
-                            Text("系统截图目标为剪贴板时，EdgeDeck 运行中会在系统截图完成后识别新截图并存入媒体位置。普通复制图片不会保存；关闭后，系统剪贴板照常可用。")
+                            Text("目标设为剪贴板时自动保存系统截图。普通复制的图片不会保存；关闭开关不影响剪贴板。")
                                 .font(.system(size: 10))
                                 .foregroundStyle(tokens.secondaryText)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -102,37 +102,7 @@ internal struct EdgeMediaLocationSettingsCardView: View {
                     .foregroundStyle(tokens.tertiaryText)
                     .fixedSize(horizontal: false, vertical: true)
 
-                HStack(spacing: 7) {
-                    Button(paths.hasMediaLocation ? "更改位置…" : "选择位置…") {
-                        chooseMediaLocation()
-                    }
-                    .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
-                    .accessibilityIdentifier("edgedeck.media.chooseLocation")
-
-                    Button("打开目录") {
-                        NSWorkspace.shared.open(paths.mediaRootURL)
-                    }
-                    .buttonStyle(EdgeTextActionButtonStyle())
-                    .disabled(!isAvailable && paths.hasMediaLocation)
-                    .accessibilityIdentifier("edgedeck.media.openLocation")
-                }
-
-                HStack(spacing: 7) {
-                    Spacer(minLength: 0)
-                    Button {
-                        migrateHistory()
-                    } label: {
-                        if isMigrating {
-                            ProgressView().controlSize(.small).scaleEffect(0.8)
-                        } else {
-                            Text("迁移历史素材…")
-                        }
-                    }
-                    .buttonStyle(EdgeTextActionButtonStyle())
-                    .disabled(!isAvailable || isMigrating)
-                    .help("复制并核验旧素材，完成前会保留旧文件")
-                    .accessibilityIdentifier("edgedeck.media.migrateHistory")
-                }
+                mediaLocationActions
 
                 if let feedbackMessage {
                     Text(feedbackMessage)
@@ -151,6 +121,68 @@ internal struct EdgeMediaLocationSettingsCardView: View {
                 refreshStatus()
             }
         }
+    }
+
+    @ViewBuilder
+    private var mediaLocationActions: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 5) {
+                chooseLocationButton
+                openLocationButton
+                migrateHistoryButton
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    chooseLocationButton
+                    openLocationButton
+                }
+                migrateHistoryButton
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                chooseLocationButton
+                openLocationButton
+                migrateHistoryButton
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var chooseLocationButton: some View {
+        Button(paths.hasMediaLocation ? "更改位置…" : "选择位置…") {
+            chooseMediaLocation()
+        }
+        .buttonStyle(EdgeTextActionButtonStyle(prominent: true))
+        .accessibilityIdentifier("edgedeck.media.chooseLocation")
+    }
+
+    private var openLocationButton: some View {
+        Button("打开目录") {
+            NSWorkspace.shared.open(paths.mediaRootURL)
+        }
+        .buttonStyle(EdgeTextActionButtonStyle())
+        .disabled(!isAvailable && paths.hasMediaLocation)
+        .accessibilityIdentifier("edgedeck.media.openLocation")
+    }
+
+    private var migrateHistoryButton: some View {
+        Button {
+            migrateHistory()
+        } label: {
+            HStack(spacing: 4) {
+                if isMigrating {
+                    ProgressView().controlSize(.small).scaleEffect(0.8)
+                    Text("迁移中…")
+                } else {
+                    Text("迁移历史…")
+                }
+            }
+        }
+        .buttonStyle(EdgeTextActionButtonStyle())
+        .disabled(!isAvailable || isMigrating)
+        .help("复制并核验旧素材，完成前会保留旧文件")
+        .accessibilityIdentifier("edgedeck.media.migrateHistory")
     }
 
     private func refreshStatus() {

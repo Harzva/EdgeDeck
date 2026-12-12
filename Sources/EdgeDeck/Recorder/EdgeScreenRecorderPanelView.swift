@@ -773,175 +773,81 @@ internal struct EdgeScreenRecorderPanelView: View {
 
     private func recordedClipRow(_ item: EdgeRecordingItem) -> some View {
         let isExporting = exportingItemIDs.contains(item.id)
+
         return VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 7) {
+            HStack(spacing: 6) {
                 Button {
                     EdgeMediaPreviewWindowController.shared.preview(url: item.videoURL, title: item.title)
                 } label: {
                     EdgeMediaThumbnailView(url: item.videoURL, cornerRadius: 7, showPlayBadge: true, badgeLabel: item.formattedDuration)
-                        .frame(width: 80, height: 50)
+                        .frame(width: 68, height: 44)
                 }
                 .buttonStyle(.plain)
                 .help("点击播放预览")
+                .accessibilityLabel("播放 \(item.title)")
+                .accessibilityIdentifier("edgedeck.recorder.previewVideo")
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(item.title)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(tokens.primaryText)
-                        .lineLimit(1)
-                    Text("\(item.formattedDuration) · \(item.formattedDimensions) · \(item.formattedSize)")
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(tokens.tertiaryText)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 4)
-
-                Button {
-                    EdgeMediaPreviewWindowController.shared.preview(url: item.videoURL, title: item.title)
-                } label: {
-                    Image(systemName: "play.circle")
-                        .font(.system(size: 12))
-                }
-                .buttonStyle(EdgeIconButtonStyle(size: 22))
-                .help("QuickLook 预览 MP4")
-
-                Button {
-                    let pb = NSPasteboard.general
-                    pb.clearContents()
-                    pb.setString(item.videoPath, forType: .string)
-                    onStatusFeedback("已复制视频路径", "ok")
-                } label: {
-                    Image(systemName: "link")
-                        .font(.system(size: 10.5))
-                }
-                .buttonStyle(EdgeIconButtonStyle(size: 22))
-                .help("复制 MP4 路径")
-            }
-
-            HStack(spacing: 5) {
-                if let gifURL = item.gifURL {
-                    Button {
-                        EdgeMediaPreviewWindowController.shared.preview(url: gifURL, title: "\(item.title) (GIF)")
-                    } label: {
-                        Text("预览 GIF")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(EdgeChromePalette.toneColor("ok", for: tokens))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(EdgeChromePalette.toneColor("ok", for: tokens).opacity(tokens.isDark ? 0.16 : 0.10))
-                            )
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        let pb = NSPasteboard.general
-                        pb.clearContents()
-                        pb.setString(gifURL.path, forType: .string)
-                        onStatusFeedback("已复制 GIF 路径", "ok")
-                    } label: {
-                        Text("复制 GIF 路径")
-                            .font(.system(size: 9.5, weight: .medium))
-                            .foregroundStyle(tokens.secondaryText)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2.5)
-                            .background(Capsule(style: .continuous).fill(tokens.subtleSurface))
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    Button {
-                        exportGIF(for: item)
-                    } label: {
-                        HStack(spacing: 4) {
-                            if isExporting {
-                                ProgressView().controlSize(.mini).scaleEffect(0.65)
+                    HStack(spacing: 2) {
+                        Text(item.title)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(tokens.primaryText)
+                            .lineLimit(1)
+                            .help(item.title)
+                        Spacer(minLength: 1)
+                        HStack(spacing: 0) {
+                            Button {
+                                let pb = NSPasteboard.general
+                                pb.clearContents()
+                                pb.setString(item.videoPath, forType: .string)
+                                onStatusFeedback("已复制视频路径", "ok")
+                            } label: {
+                                Image(systemName: "link")
+                                    .font(.system(size: 10))
                             }
-                            Text(isExporting ? "生成中…" : "一键转 GIF")
-                                .font(.system(size: 9.5, weight: .semibold))
+                            .buttonStyle(EdgeIconButtonStyle(size: 22))
+                            .help("复制 MP4 路径")
+                            .accessibilityLabel("复制 MP4 路径")
+                            .accessibilityIdentifier("edgedeck.recorder.copyVideoPath")
+
+                            Button {
+                                NSWorkspace.shared.activateFileViewerSelecting([item.videoURL])
+                            } label: {
+                                Image(systemName: "folder")
+                                    .font(.system(size: 9.5))
+                            }
+                            .buttonStyle(EdgeIconButtonStyle(size: 22))
+                            .help("在访达中定位")
+                            .accessibilityLabel("在访达中定位")
+
+                            Button {
+                                recordingStore.deleteRecording(id: item.id, removeFiles: true)
+                                onStatusFeedback("已删除录制文件", "info")
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(EdgeChromePalette.toneColor("error", for: tokens))
+                            }
+                            .buttonStyle(EdgeIconButtonStyle(size: 22))
+                            .help("删除该录屏（含关联 GIF）")
+                            .accessibilityLabel("删除该录屏（含关联 GIF）")
                         }
-                        .foregroundStyle(tokens.accent)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(tokens.accent.opacity(tokens.isDark ? 0.16 : 0.10))
-                        )
+                        .fixedSize()
                     }
-                    .buttonStyle(.plain)
-                    .disabled(isExporting)
-                }
 
-                Spacer()
-
-                Button {
-                    NSWorkspace.shared.activateFileViewerSelecting([item.videoURL])
-                } label: {
-                    Image(systemName: "folder")
-                        .font(.system(size: 9.5))
+                    Text("\(item.formattedDuration) · \(item.formattedDimensions) · \(item.formattedSize)")
+                        .font(.system(size: 10))
                         .foregroundStyle(tokens.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.plain)
-                .help("在访达中定位")
-
-                Button {
-                    recordingStore.deleteRecording(id: item.id, removeFiles: true)
-                    onStatusFeedback("已删除录制文件", "info")
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(EdgeChromePalette.toneColor("error", for: tokens))
-                }
-                .buttonStyle(.plain)
-                .help("删除该录屏（含关联 GIF）")
             }
+
+            recordingPrimaryActionsRow(for: item, isExporting: isExporting)
 
             recordingCleanupControls(for: item)
         }
         .contextMenu {
-            if let cleanedURL = cleanupCenter.output(for: item.videoURL) {
-                Button("预览净版") {
-                    EdgeMediaPreviewWindowController.shared.preview(
-                        url: cleanedURL,
-                        title: "\(item.title)（净版）"
-                    )
-                }
-                Button("重新生成净版") {
-                    cleanupCenter.clean(item.videoURL, regenerate: true)
-                }
-                .disabled(cleanupCenter.isWorking(item.videoURL))
-            } else {
-                Button(cleanupCenter.isWorking(item.videoURL) ? "正在生成…" : "生成净版") {
-                    cleanupCenter.clean(item.videoURL)
-                }
-                .disabled(cleanupCenter.isWorking(item.videoURL))
-            }
-
-            Button("手动裁切…") {
-                manualCleanupSource = item.videoURL
-            }
-
-            Divider()
-
-            Menu("后续动作") {
-                ForEach(postActionStore.actions(for: .recording)) { action in
-                    Button {
-                        triggerRecordingPostAction(action, for: item)
-                    } label: {
-                        Label(
-                            cleanupCenter.output(for: item.videoURL) != nil ? "净版 · \(action.title)" : action.title,
-                            systemImage: action.symbolName
-                        )
-                    }
-                }
-                Divider()
-                Button {
-                    isPresentingRecordingActionEditor = true
-                } label: {
-                    Label("添加或管理动作…", systemImage: "plus.circle")
-                }
-            }
+            recordingOverflowActions(for: item)
         }
         .padding(8)
         .background(
@@ -950,100 +856,236 @@ internal struct EdgeScreenRecorderPanelView: View {
         )
     }
 
+    private func recordingPrimaryActionsRow(for item: EdgeRecordingItem, isExporting: Bool) -> some View {
+        let gifURL = item.gifURL
+        let cleanedURL = cleanupCenter.output(for: item.videoURL)
+        let isCleaning = cleanupCenter.isWorking(item.videoURL)
+        let cleanupError = cleanupCenter.error(for: item.videoURL)
+        let recordingActions = postActionStore.actions(for: .recording)
+        let primaryAction = postActionStore.selectedAction(for: .recording) ?? recordingActions.first
+        let isDelivering = postActionCoordinator.deliveringSourcePath == item.videoURL.standardizedFileURL.path
+        let isArmed = postActionCoordinator.isArmedForCleanup(item.videoURL)
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 1) {
+                gifActionButton(for: item, gifURL: gifURL, isExporting: isExporting)
+                Spacer(minLength: 0).frame(maxWidth: 10).layoutPriority(-1)
+                cleanActionButton(for: item, cleanedURL: cleanedURL, cleanupError: cleanupError, isCleaning: isCleaning)
+                Spacer(minLength: 0).frame(maxWidth: 10).layoutPriority(-1)
+                if let primaryAction {
+                    selectedPostActionButton(
+                        for: item,
+                        action: primaryAction,
+                        cleanedURL: cleanedURL,
+                        isDelivering: isDelivering,
+                        isArmed: isArmed
+                    )
+                }
+                Spacer(minLength: 0).frame(maxWidth: 10).layoutPriority(-1)
+                recordingMoreActionsButton(for: item)
+            }
+
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 1) {
+                    gifActionButton(for: item, gifURL: gifURL, isExporting: isExporting)
+                    cleanActionButton(for: item, cleanedURL: cleanedURL, cleanupError: cleanupError, isCleaning: isCleaning)
+                }
+                HStack(spacing: 1) {
+                    if let primaryAction {
+                        selectedPostActionButton(
+                            for: item,
+                            action: primaryAction,
+                            cleanedURL: cleanedURL,
+                            isDelivering: isDelivering,
+                            isArmed: isArmed
+                        )
+                    }
+                    recordingMoreActionsButton(for: item)
+                }
+            }
+        }
+    }
+
+    private func gifActionButton(
+        for item: EdgeRecordingItem,
+        gifURL: URL?,
+        isExporting: Bool
+    ) -> some View {
+        Button {
+            if let gifURL {
+                EdgeMediaPreviewWindowController.shared.preview(url: gifURL, title: "\(item.title) (GIF)")
+            } else {
+                exportGIF(for: item)
+            }
+        } label: {
+            HStack(spacing: 3) {
+                if isExporting { ProgressView().controlSize(.mini).scaleEffect(0.65) }
+                Text(gifURL == nil ? (isExporting ? "生成中…" : "一键转 GIF") : "预览 GIF")
+            }
+        }
+        .buttonStyle(EdgeRecorderCompactActionButtonStyle(accent: tokens.accent, hover: tokens.hoverSurface))
+        .disabled(isExporting)
+        .help(gifURL == nil ? "将当前录屏转换为 GIF" : "预览已生成 GIF；复制路径可从省略号菜单打开")
+        .accessibilityIdentifier(gifURL == nil ? "edgedeck.recorder.exportGIF" : "edgedeck.recorder.previewGIF")
+    }
+
+    private func cleanActionButton(
+        for item: EdgeRecordingItem,
+        cleanedURL: URL?,
+        cleanupError: String?,
+        isCleaning: Bool
+    ) -> some View {
+        Button {
+            if let cleanedURL {
+                EdgeMediaPreviewWindowController.shared.preview(url: cleanedURL, title: "\(item.title)（净版）")
+            } else {
+                cleanupCenter.clean(item.videoURL)
+            }
+        } label: {
+            HStack(spacing: 3) {
+                if isCleaning { ProgressView().controlSize(.mini).scaleEffect(0.65) }
+                Text(isCleaning ? "生成中…" : (cleanedURL == nil ? (cleanupError == nil ? "生成净版" : "重试净屏") : "预览净版"))
+            }
+        }
+        .buttonStyle(EdgeRecorderCompactActionButtonStyle(accent: tokens.accent, hover: tokens.hoverSurface))
+        .disabled(isCleaning)
+        .help(cleanedURL == nil ? "保留原录屏并生成净版" : "预览已生成的净版视频；重新生成和手动裁切见省略号菜单")
+        .accessibilityIdentifier(cleanedURL == nil ? "edgedeck.recorder.generateCleanedVideo" : "edgedeck.recorder.previewCleanedVideoPrimary")
+    }
+
+    private func selectedPostActionButton(
+        for item: EdgeRecordingItem,
+        action: EdgePostCaptureAction,
+        cleanedURL: URL?,
+        isDelivering: Bool,
+        isArmed: Bool
+    ) -> some View {
+        Button {
+            triggerRecordingPostAction(action, for: item)
+        } label: {
+            HStack(spacing: 3) {
+                if isDelivering { ProgressView().controlSize(.mini).scaleEffect(0.65) }
+                Text(isDelivering ? "交接中…" : (isArmed ? "等待净版…" : (cleanedURL != nil ? "净版 · 交给 \(action.targetLabel)" : "交给 \(action.targetLabel)")))
+            }
+        }
+        .buttonStyle(EdgeRecorderCompactActionButtonStyle(accent: tokens.accent, hover: tokens.hoverSurface))
+        .disabled(isDelivering)
+        .help(cleanedURL != nil
+              ? "\(action.title)：唤醒 \(action.targetLabel)，交接净版视频与提示词"
+              : "\(action.title)：唤醒 \(action.targetLabel)，交接当前录屏与提示词")
+        .accessibilityLabel(action.title)
+        .accessibilityIdentifier("edgedeck.recorder.sendToAntigravityFlow")
+    }
+
+    private func recordingMoreActionsButton(for item: EdgeRecordingItem) -> some View {
+        Menu {
+            recordingOverflowActions(for: item)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(tokens.secondaryText)
+                .frame(width: 20, height: 24)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("更多录屏操作")
+        .accessibilityIdentifier("edgedeck.recorder.clipPostActionMenu")
+    }
+
+    @ViewBuilder
+    private func recordingOverflowActions(for item: EdgeRecordingItem) -> some View {
+        let gifURL = item.gifURL
+        let cleanedURL = cleanupCenter.output(for: item.videoURL)
+        let isCleaning = cleanupCenter.isWorking(item.videoURL)
+        let recordingActions = postActionStore.actions(for: .recording)
+
+        if let gifURL {
+            Button("预览 GIF") {
+                EdgeMediaPreviewWindowController.shared.preview(url: gifURL, title: "\(item.title) (GIF)")
+            }
+            Button("复制 GIF 路径") {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(gifURL.path, forType: .string)
+                onStatusFeedback("已复制 GIF 路径", "ok")
+            }
+            .accessibilityIdentifier("edgedeck.recorder.copyGIFPath")
+            Divider()
+        }
+
+        if let cleanedURL {
+            Button("预览净版") {
+                EdgeMediaPreviewWindowController.shared.preview(url: cleanedURL, title: "\(item.title)（净版）")
+            }
+            .accessibilityIdentifier("edgedeck.recorder.previewCleanedVideo")
+            Button("重新生成净版") {
+                cleanupCenter.clean(item.videoURL, regenerate: true)
+            }
+            .disabled(isCleaning)
+            .accessibilityIdentifier("edgedeck.recorder.regenerateCleanedVideo")
+        } else {
+            Button(isCleaning ? "正在生成…" : "生成净版") {
+                cleanupCenter.clean(item.videoURL)
+            }
+            .disabled(isCleaning)
+            .accessibilityIdentifier("edgedeck.recorder.generateCleanedVideo.menu")
+        }
+
+        Button("手动裁切…") {
+            manualCleanupSource = item.videoURL
+        }
+        .accessibilityIdentifier("edgedeck.recorder.manualCleanCrop")
+
+        Divider()
+
+        Menu("后续动作") {
+            ForEach(recordingActions) { action in
+                Button {
+                    triggerRecordingPostAction(action, for: item)
+                } label: {
+                    Label(
+                        cleanedURL != nil ? "净版 · \(action.title)" : action.title,
+                        systemImage: action.symbolName
+                    )
+                }
+            }
+            Divider()
+            Button {
+                isPresentingRecordingActionEditor = true
+            } label: {
+                Label("添加或管理动作…", systemImage: "plus.circle")
+            }
+        }
+    }
+
     private func recordingCleanupControls(for item: EdgeRecordingItem) -> some View {
         let isWorking = cleanupCenter.isWorking(item.videoURL)
         let cleanedURL = cleanupCenter.output(for: item.videoURL)
         let cleanupError = cleanupCenter.error(for: item.videoURL)
         let cleanupSummary = cleanupCenter.summary(for: item.videoURL)
 
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                if isWorking {
+        return Group {
+            if isWorking {
+                Label {
+                    Text("正在生成净版…")
+                        .font(.system(size: 9.5, weight: .medium))
+                } icon: {
                     ProgressView()
                         .controlSize(.mini)
                         .scaleEffect(0.72)
-                    Text("正在生成净版…")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(tokens.secondaryText)
-                        .accessibilityIdentifier("edgedeck.recorder.cleanupProgress")
-                } else if let cleanedURL {
-                    Button {
-                        EdgeMediaPreviewWindowController.shared.preview(
-                            url: cleanedURL,
-                            title: "\(item.title)（净版）"
-                        )
-                    } label: {
-                        Label("预览净版", systemImage: "play.rectangle.fill")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(EdgeChromePalette.toneColor("ok", for: tokens))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(EdgeChromePalette.toneColor("ok", for: tokens).opacity(tokens.isDark ? 0.16 : 0.10))
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .help("播放已生成的净版视频")
-                    .accessibilityIdentifier("edgedeck.recorder.previewCleanedVideo")
-
-                    Spacer(minLength: 2)
-
-                    Button {
-                        cleanupCenter.clean(item.videoURL, regenerate: true)
-                    } label: {
-                        Text("重新生成")
-                            .font(.system(size: 9.5, weight: .medium))
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(tokens.secondaryText)
-                    .help("按当前清理规则重新生成净版")
-                    .accessibilityIdentifier("edgedeck.recorder.regenerateCleanedVideo")
-
-                    Button("手动裁切…") {
-                        manualCleanupSource = item.videoURL
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(tokens.secondaryText)
-                    .accessibilityIdentifier("edgedeck.recorder.manualCleanCrop")
-                } else {
-                    Button {
-                        cleanupCenter.clean(item.videoURL)
-                    } label: {
-                        Label(cleanupError == nil ? "生成净版" : "重试净屏", systemImage: "sparkles.rectangle.stack")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(tokens.accent)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(tokens.accent.opacity(tokens.isDark ? 0.16 : 0.10))
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .help("保留原录屏，在原视频旁生成净版")
-                    .accessibilityIdentifier("edgedeck.recorder.generateCleanedVideo")
                 }
-
-                if cleanupError != nil && cleanedURL == nil && !isWorking {
-                    Button("手动裁切…") {
-                        manualCleanupSource = item.videoURL
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(tokens.secondaryText)
-                    .accessibilityIdentifier("edgedeck.recorder.manualCleanCrop")
-                }
-            }
-
-            if let cleanupError, !isWorking {
+                .foregroundStyle(tokens.secondaryText)
+                .accessibilityIdentifier("edgedeck.recorder.cleanupProgress")
+            } else if let cleanupError {
                 Label(cleanupError, systemImage: "exclamationmark.circle.fill")
                     .font(.system(size: 9))
                     .foregroundStyle(EdgeChromePalette.toneColor("warn", for: tokens))
                     .lineLimit(2)
+                    .help(cleanupError)
                     .accessibilityIdentifier("edgedeck.recorder.cleanupError")
-            } else if let cleanupSummary, cleanedURL != nil, !isWorking {
+            } else if let cleanupSummary, cleanedURL != nil {
                 Label(cleanupSummary, systemImage: "checkmark.seal.fill")
                     .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(EdgeChromePalette.toneColor("ok", for: tokens))
@@ -1051,84 +1093,8 @@ internal struct EdgeScreenRecorderPanelView: View {
                     .help(cleanupSummary)
                     .accessibilityIdentifier("edgedeck.recorder.cleanupSummary")
             }
-
-            HStack(spacing: 5) {
-                let recordingActions = postActionStore.actions(for: .recording)
-                if let primaryAction = postActionStore.selectedAction(for: .recording) ?? recordingActions.first {
-                    let isDelivering = postActionCoordinator.deliveringSourcePath == item.videoURL.standardizedFileURL.path
-                    let isArmed = postActionCoordinator.isArmedForCleanup(item.videoURL)
-                    Button {
-                        triggerRecordingPostAction(primaryAction, for: item)
-                    } label: {
-                        HStack(spacing: 4) {
-                            if isDelivering {
-                                ProgressView().controlSize(.mini).scaleEffect(0.65)
-                            } else {
-                                Image(systemName: isArmed ? "clock.arrow.circlepath" : primaryAction.symbolName)
-                                    .font(.system(size: 9.5, weight: .semibold))
-                            }
-                            Text(
-                                isDelivering
-                                    ? "正在交接 \(primaryAction.targetLabel)…"
-                                    : (isArmed
-                                        ? "等待净版完成后执行…"
-                                        : (cleanedURL != nil ? "净版 · \(primaryAction.title)" : primaryAction.title))
-                            )
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .lineLimit(1)
-                        }
-                        .foregroundStyle(tokens.accent)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(tokens.accent.opacity(tokens.isDark ? 0.16 : 0.10))
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isDelivering)
-                    .help(
-                        cleanedURL != nil
-                            ? "唤醒 \(primaryAction.targetLabel) 并填入净版视频与提示词"
-                            : "唤醒 \(primaryAction.targetLabel) 并填入当前录屏与提示词"
-                    )
-                    .accessibilityIdentifier("edgedeck.recorder.sendToAntigravityFlow")
-                }
-
-                Menu {
-                    ForEach(recordingActions) { action in
-                        Button {
-                            triggerRecordingPostAction(action, for: item)
-                        } label: {
-                            Label(
-                                cleanedURL != nil ? "净版 · \(action.title)" : action.title,
-                                systemImage: action.symbolName
-                            )
-                        }
-                    }
-                    Divider()
-                    Button {
-                        isPresentingRecordingActionEditor = true
-                    } label: {
-                        Label("添加或管理动作…", systemImage: "plus.circle")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(tokens.secondaryText)
-                        .frame(width: 20, height: 20)
-                        .background(Circle().fill(tokens.subtleSurface))
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("选择其他后续动作或添加新动作")
-                .accessibilityIdentifier("edgedeck.recorder.clipPostActionMenu")
-
-                Spacer(minLength: 2)
-            }
         }
-        .padding(.top, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: - Helpers
@@ -1253,5 +1219,33 @@ internal struct EdgeScreenRecorderPanelView: View {
     private func formatTime(_ seconds: Int) -> String {
         let clamped = max(0, seconds)
         return String(format: "%02d:%02d", clamped / 60, clamped % 60)
+    }
+}
+
+private struct EdgeRecorderCompactActionButtonStyle: ButtonStyle {
+    let accent: Color
+    let hover: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        EdgeRecorderCompactActionButtonBody(configuration: configuration, accent: accent, hover: hover)
+    }
+}
+
+private struct EdgeRecorderCompactActionButtonBody: View {
+    let configuration: ButtonStyle.Configuration
+    let accent: Color
+    let hover: Color
+    @State private var isHovered = false
+
+    var body: some View {
+        configuration.label
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(accent)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 3)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 4).fill(configuration.isPressed || isHovered ? hover : .clear))
+            .contentShape(Rectangle())
+            .onHover { isHovered = $0 }
     }
 }

@@ -3,6 +3,33 @@ import EdgeDeckCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct EdgeAdaptivePairLayout<Content: View>: View {
+    private let alignment: VerticalAlignment
+    private let spacing: CGFloat
+    private let content: Content
+
+    init(
+        alignment: VerticalAlignment = .center,
+        spacing: CGFloat = 12,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.alignment = alignment
+        self.spacing = spacing
+        self.content = content()
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: alignment, spacing: spacing) {
+                content
+            }
+            VStack(alignment: .leading, spacing: spacing) {
+                content
+            }
+        }
+    }
+}
+
 public struct EdgeDrawerDragCallbacks {
     public let onDragBegan: @MainActor () -> Void
     public let onDragChanged: @MainActor (_ pointerScreenLocation: CGPoint, _ velocity: CGVector, _ translation: CGSize) -> Void
@@ -2252,26 +2279,17 @@ public struct EdgeDrawerView: View {
                 Divider()
                     .overlay(EdgeChromePalette.hairline(for: colorScheme))
 
-                HStack {
-                    Text("边缘贴边呼出")
-                        .font(.system(size: 12))
-                        .foregroundStyle(EdgeChromePalette.primaryText(for: colorScheme))
-                    Spacer()
-                    Toggle("", isOn: $preferences.edgeTriggerEnabled)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                }
-
-                HStack {
-                    Text("边缘微光提示")
-                        .font(.system(size: 12))
-                        .foregroundStyle(tokens.primaryText)
-                    Spacer()
-                    Toggle("", isOn: $preferences.ambientEdgeIndicator)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
+                EdgeAdaptivePairLayout(spacing: 14) {
+                    compactSettingsToggle(
+                        "边缘贴边呼出",
+                        isOn: $preferences.edgeTriggerEnabled,
+                        identifier: "edgedeck.drawer.edgeTrigger"
+                    )
+                    compactSettingsToggle(
+                        "边缘微光提示",
+                        isOn: $preferences.ambientEdgeIndicator,
+                        identifier: "edgedeck.drawer.ambientEdgeIndicator"
+                    )
                 }
 
                 HStack {
@@ -2288,31 +2306,54 @@ public struct EdgeDrawerView: View {
                 Divider()
                     .overlay(EdgeChromePalette.hairline(for: colorScheme))
 
-                hotkeyMenuRow(
-                    title: "抽屉快捷键",
-                    selection: $preferences.drawerShortcut,
-                    presets: EdgeHotkeyPreset.drawerPresets
-                )
-
-                hotkeyMenuRow(
-                    title: "快搜快捷键",
-                    selection: $preferences.searchShortcut,
-                    presets: EdgeHotkeyPreset.searchPresets
-                )
+                EdgeAdaptivePairLayout(alignment: .top, spacing: 12) {
+                    hotkeyMenuRow(
+                        title: "抽屉快捷键",
+                        selection: $preferences.drawerShortcut,
+                        presets: EdgeHotkeyPreset.drawerPresets,
+                        identifier: "edgedeck.drawer.shortcut.drawer"
+                    )
+                    hotkeyMenuRow(
+                        title: "快搜快捷键",
+                        selection: $preferences.searchShortcut,
+                        presets: EdgeHotkeyPreset.searchPresets,
+                        identifier: "edgedeck.drawer.shortcut.search"
+                    )
+                }
             }
+        }
+    }
+
+    private func compactSettingsToggle(
+        _ title: String,
+        isOn: Binding<Bool>,
+        identifier: String
+    ) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundStyle(tokens.primaryText)
+                .fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: 4)
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .accessibilityLabel(title)
+                .accessibilityIdentifier(identifier)
         }
     }
 
     private func hotkeyMenuRow(
         title: String,
         selection: Binding<EdgeHotkeyPreset>,
-        presets: [EdgeHotkeyPreset]
+        presets: [EdgeHotkeyPreset],
+        identifier: String
     ) -> some View {
-        HStack {
+        VStack(alignment: .leading, spacing: 5) {
             Text(title)
                 .font(.system(size: 12))
                 .foregroundStyle(EdgeChromePalette.primaryText(for: colorScheme))
-            Spacer()
             Menu {
                 ForEach(presets) { preset in
                     Button {
@@ -2343,7 +2384,13 @@ public struct EdgeDrawerView: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
+            .help("\(title)：\(selection.wrappedValue.displayName)")
+            .accessibilityLabel(title)
+            .accessibilityValue(selection.wrappedValue.displayName)
+            .accessibilityHint("更改\(title)")
+            .accessibilityIdentifier(identifier)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var widgetOrderSettingsCard: some View {

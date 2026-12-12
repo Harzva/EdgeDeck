@@ -18,36 +18,44 @@ struct EdgeCaptureShortcutRows: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("快捷键").font(.system(size: 11, weight: .semibold))
-                Spacer()
-                Text("按需修改").font(.system(size: 10))
-                    .foregroundStyle(tokens.tertiaryText)
-            }
-            .padding(.bottom, 7)
-            shortcutRow(icon: "camera.viewfinder", name: "区域截图", detail: "macOS 原生", keys: native.displayName) {
-                Button("修改") {
-                    // The system is the authority for native screenshot shortcuts.
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension?Shortcuts") {
-                        NSWorkspace.shared.open(url)
+        VStack(alignment: .leading, spacing: 6) {
+            Text("快捷键")
+                .font(.system(size: 11, weight: .semibold))
+
+            HStack(alignment: .top, spacing: 8) {
+                shortcutGroup(
+                    icon: "camera.viewfinder",
+                    name: "区域截图",
+                    detail: "macOS 原生",
+                    keys: native.displayName
+                ) {
+                    Button("修改") {
+                        // The system is the authority for native screenshot shortcuts.
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension?Shortcuts") {
+                            NSWorkspace.shared.open(url)
+                        }
                     }
-                }
-                .buttonStyle(EdgeTextActionButtonStyle())
-                .help("系统设置 → 键盘 → 键盘快捷键 → 截屏。修改后返回 EdgeDeck 即刷新。")
-                .accessibilityIdentifier("edgedeck.capture.nativeShortcut.edit")
-            }
-            Divider().overlay(tokens.hairline).padding(.vertical, 7)
-            shortcutRow(icon: "record.circle", name: "窗口录屏", detail: "开始 / 停止", keys: preferences.recordShortcutDisplayName) {
-                Button("修改") { showEditor = true }
                     .buttonStyle(EdgeTextActionButtonStyle())
-                    .disabled(recordingActive)
-                    .accessibilityIdentifier("edgedeck.capture.recordShortcut.edit")
-                    .popover(isPresented: $showEditor, arrowEdge: .trailing) {
-                        EdgeRecordingShortcutEditor(preferences: preferences, onClose: { showEditor = false })
-                            .environment(\.edgeAppearanceMode, appearanceMode)
-                            .environment(\.edgeActiveSkin, activeSkin)
-                    }
+                    .help("系统设置 → 键盘 → 键盘快捷键 → 截屏。修改后返回 EdgeDeck 即刷新。")
+                    .accessibilityIdentifier("edgedeck.capture.nativeShortcut.edit")
+                }
+
+                shortcutGroup(
+                    icon: "record.circle",
+                    name: "窗口录屏",
+                    detail: "开始 / 停止",
+                    keys: preferences.recordShortcutDisplayName
+                ) {
+                    Button("修改") { showEditor = true }
+                        .buttonStyle(EdgeTextActionButtonStyle())
+                        .disabled(recordingActive)
+                        .accessibilityIdentifier("edgedeck.capture.recordShortcut.edit")
+                        .popover(isPresented: $showEditor, arrowEdge: .trailing) {
+                            EdgeRecordingShortcutEditor(preferences: preferences, onClose: { showEditor = false })
+                                .environment(\.edgeAppearanceMode, appearanceMode)
+                                .environment(\.edgeActiveSkin, activeSkin)
+                        }
+                }
             }
         }
         .foregroundStyle(tokens.primaryText)
@@ -59,21 +67,61 @@ struct EdgeCaptureShortcutRows: View {
         .accessibilityIdentifier("edgedeck.capture.shortcuts")
     }
 
-    private func shortcutRow<Edit: View>(icon: String, name: String, detail: String, keys: String, @ViewBuilder edit: () -> Edit) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: icon)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(tokens.secondaryText)
-                .frame(width: 20)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name).font(.system(size: 12, weight: .medium)).lineLimit(1)
-                Text(detail).font(.system(size: 10)).foregroundStyle(tokens.tertiaryText).lineLimit(1)
+    private func shortcutGroup<Edit: View>(
+        icon: String,
+        name: String,
+        detail: String,
+        keys: String,
+        @ViewBuilder edit: () -> Edit
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) {
+                    Image(systemName: icon)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(tokens.secondaryText)
+                        .frame(width: 16)
+                    Text(name)
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 1)
+                    EdgeShortcutKeycap(text: keys, tokens: tokens)
+                }
+
+                HStack(spacing: 4) {
+                    Text(name)
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 1)
+                    EdgeShortcutKeycap(text: keys, tokens: tokens)
+                }
+
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 4) {
+                        Image(systemName: icon)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(tokens.secondaryText)
+                        Text(name)
+                            .font(.system(size: 12, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    EdgeShortcutKeycap(text: keys, tokens: tokens)
+                }
             }
-            Spacer(minLength: 3)
-            EdgeShortcutKeycap(text: keys, tokens: tokens)
-            edit().fixedSize(horizontal: true, vertical: false)
+
+            HStack(spacing: 3) {
+                Text(detail)
+                    .font(.system(size: 10))
+                    .foregroundStyle(tokens.tertiaryText)
+                    .lineLimit(1)
+                Spacer(minLength: 1)
+                edit().fixedSize(horizontal: true, vertical: false)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
     }
+
 }
 
 private struct EdgeShortcutKeycap: View {
@@ -84,12 +132,11 @@ private struct EdgeShortcutKeycap: View {
         Text(text)
             .font(.system(size: 12, weight: .semibold, design: .monospaced))
             .foregroundStyle(tokens.primaryText)
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 4)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 3)
             .background(RoundedRectangle(cornerRadius: 5).fill(tokens.subtleSurface))
-            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(tokens.hairline, lineWidth: 0.75))
             .accessibilityLabel(text)
     }
 }

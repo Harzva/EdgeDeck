@@ -734,25 +734,56 @@ private struct EdgeWorkbenchView: View {
 
             Divider()
 
-            VStack(alignment: .leading, spacing: 4) {
-                sidebarActionButton(title: "热重载全部扩展", symbol: "arrow.clockwise") {
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(minimum: 0), spacing: 8, alignment: .topLeading),
+                    GridItem(.flexible(minimum: 0), spacing: 8, alignment: .topLeading),
+                ],
+                alignment: .leading,
+                spacing: 6
+            ) {
+                sidebarActionButton(
+                    title: "重载全部",
+                    accessibilityLabel: "热重载全部扩展",
+                    symbol: "arrow.clockwise",
+                    identifier: "edgedeck.workbench.sidebar.reloadAll",
+                    detail: "重新扫描并热重载全部已安装扩展，同时刷新扩展卡片。快捷键：⌘R。"
+                ) {
                     manager.reload()
                     Task { await manager.refreshAllCards() }
                     selection.manualReloadNonce &+= 1
                 }
                 .keyboardShortcut("r", modifiers: .command)
 
-                sidebarActionButton(title: "新建示例扩展", symbol: "plus.square.on.square") {
+                sidebarActionButton(
+                    title: "新建示例",
+                    accessibilityLabel: "新建示例扩展",
+                    symbol: "plus.square.on.square",
+                    identifier: "edgedeck.workbench.sidebar.createExample",
+                    detail: "在扩展目录中创建示例扩展，并自动选中该扩展。"
+                ) {
                     if let dir = try? manager.scaffoldStarterExtension(openFinder: false) {
                         selection.selectedExtensionID = dir.lastPathComponent
                     }
                 }
 
-                sidebarActionButton(title: "复制 AI 生成提示词", symbol: "sparkles") {
+                sidebarActionButton(
+                    title: "复制提示词",
+                    accessibilityLabel: "复制 AI 生成提示词",
+                    symbol: "sparkles",
+                    identifier: "edgedeck.workbench.sidebar.copyPrompt",
+                    detail: "把用于生成 EdgeDeck 扩展的 AI 提示词复制到剪贴板。"
+                ) {
                     manager.copyAIExtensionPromptToPasteboard()
                 }
 
-                sidebarActionButton(title: "打开扩展目录", symbol: "folder") {
+                sidebarActionButton(
+                    title: "扩展目录",
+                    accessibilityLabel: "打开扩展目录",
+                    symbol: "folder",
+                    identifier: "edgedeck.workbench.sidebar.openFolder",
+                    detail: "在 Finder 中打开 EdgeDeck 扩展目录。"
+                ) {
                     manager.openExtensionsDirectory()
                 }
             }
@@ -764,25 +795,33 @@ private struct EdgeWorkbenchView: View {
 
     private func sidebarActionButton(
         title: String,
+        accessibilityLabel: String,
         symbol: String,
+        identifier: String,
+        detail: String,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Image(systemName: symbol)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(EdgeChromePalette.accent(for: colorScheme))
-                    .frame(width: 16)
+                    .frame(width: 14)
                 Text(title)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.primary)
-                Spacer()
+                    .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(detail)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityHint(detail)
+        .accessibilityIdentifier(identifier)
     }
 
     private func sidebarRow(_ item: EdgeExtensionItem) -> some View {

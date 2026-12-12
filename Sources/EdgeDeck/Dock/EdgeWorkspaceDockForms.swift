@@ -745,15 +745,16 @@ internal struct EdgeWorkspaceInlineSettingsView: View {
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(tokens.primaryText)
 
-                            settingsToggleRow("启用\(side.displayName)甲板", tokens: tokens, isOn: Binding(
-                                get: { sideConfig.enabled },
-                                set: { preferences.setSideEnabled(side, enabled: $0) }
-                            ))
-
-                            settingsToggleRow("边缘贴边呼出", tokens: tokens, isOn: Binding(
-                                get: { sideConfig.edgeTriggerEnabled },
-                                set: { preferences.setSideEdgeTriggerEnabled(side, enabled: $0) }
-                            ))
+                            EdgeAdaptivePairLayout(spacing: 14) {
+                                settingsToggleRow("启用\(side.displayName)甲板", tokens: tokens, isOn: Binding(
+                                    get: { sideConfig.enabled },
+                                    set: { preferences.setSideEnabled(side, enabled: $0) }
+                                ))
+                                settingsToggleRow("边缘贴边呼出", tokens: tokens, isOn: Binding(
+                                    get: { sideConfig.edgeTriggerEnabled },
+                                    set: { preferences.setSideEdgeTriggerEnabled(side, enabled: $0) }
+                                ))
+                            }
 
                             settingsToggleRow("固定甲板（移开不收起）", tokens: tokens, isOn: Binding(
                                 get: { sideConfig.pinned },
@@ -762,12 +763,13 @@ internal struct EdgeWorkspaceInlineSettingsView: View {
 
                             Divider().overlay(tokens.hairline)
 
-                            settingsToggleRow("按分类分组显示", tokens: tokens, isOn: $preferences.pinnedGroupedView)
-
-                            settingsToggleRow("按复制频率自动置顶", tokens: tokens, isOn: Binding(
-                                get: { preferences.pinnedSortMode == .frequency },
-                                set: { preferences.pinnedSortMode = $0 ? .frequency : .manual }
-                            ))
+                            EdgeAdaptivePairLayout(spacing: 14) {
+                                settingsToggleRow("按分类分组显示", tokens: tokens, isOn: $preferences.pinnedGroupedView)
+                                settingsToggleRow("按复制频率自动置顶", tokens: tokens, isOn: Binding(
+                                    get: { preferences.pinnedSortMode == .frequency },
+                                    set: { preferences.pinnedSortMode = $0 ? .frequency : .manual }
+                                ))
+                            }
 
                             settingsToggleRow("进入文件栏自动收藏剪贴板路径", tokens: tokens, isOn: $preferences.autoPinClipboardPathsInFilesTab)
                         }
@@ -787,9 +789,10 @@ internal struct EdgeWorkspaceInlineSettingsView: View {
                                     .fixedSize(horizontal: false, vertical: true)
                             }
 
-                            settingsToggleRow("毒液边缘液态交互", tokens: tokens, isOn: $preferences.venomEdgeEnabled)
-
-                            settingsToggleRow("面板外沿三边毒液效果", tokens: tokens, isOn: $preferences.perimeterVenomEnabled)
+                            EdgeAdaptivePairLayout(spacing: 14) {
+                                settingsToggleRow("毒液边缘液态交互", tokens: tokens, isOn: $preferences.venomEdgeEnabled)
+                                settingsToggleRow("面板外沿三边毒液效果", tokens: tokens, isOn: $preferences.perimeterVenomEnabled)
+                            }
 
                             if preferences.venomEdgeEnabled && preferences.perimeterVenomEnabled {
                                 EdgePerimeterVenomTuningControlsView(
@@ -864,11 +867,13 @@ internal struct EdgeWorkspaceInlineSettingsView: View {
             Text(title)
                 .font(.system(size: 12))
                 .foregroundStyle(tokens.primaryText)
+                .fixedSize(horizontal: true, vertical: false)
             Spacer()
             Toggle("", isOn: isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
+                .accessibilityLabel(title)
         }
     }
 }
