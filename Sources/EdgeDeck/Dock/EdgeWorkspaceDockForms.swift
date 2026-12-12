@@ -797,10 +797,13 @@ internal struct EdgeWorkspaceInlineSettingsView: View {
                                 .padding(.vertical, 4)
                             }
 
-                            settingsToggleRow("顶部极薄空投灵动岛（28pt 单行）", tokens: tokens, isOn: $preferences.dynamicIslandEnabled)
+                            settingsToggleRow("顶部空投灵动岛（贴合菜单栏）", tokens: tokens, isOn: $preferences.dynamicIslandEnabled)
 
                             if preferences.dynamicIslandEnabled {
-                                settingsToggleRow("无刘海屏静默折叠为 6pt 极窄条", tokens: tokens, isOn: $preferences.dynamicIslandAutoHideOnNonNotch)
+                                Text("顶到屏幕上沿并停留 \(preferences.edgeTriggerDwellMs) 毫秒预览，点击或拖入文件直接展开。")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(tokens.secondaryText)
+                                settingsToggleRow("无刘海屏空闲时收起为 8pt 窄条", tokens: tokens, isOn: $preferences.dynamicIslandAutoHideOnNonNotch)
 
                                 HStack(spacing: 8) {
                                     VStack(alignment: .leading, spacing: 2) {

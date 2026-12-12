@@ -12,6 +12,7 @@ private final class EdgeDynamicIslandPanel: NSPanel {
 @MainActor
 private final class EdgeDynamicIslandContainerView: NSView {
     var onMouseEntered: (@MainActor () -> Void)?
+    var onMouseMoved: (@MainActor () -> Void)?
     var onMouseExited: (@MainActor () -> Void)?
     var onDragEnteredOrUpdated: (@MainActor (CGPoint) -> Void)?
     var onDragExitedOrEnded: (@MainActor () -> Void)?
@@ -61,7 +62,7 @@ private final class EdgeDynamicIslandContainerView: NSView {
         }
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
@@ -71,6 +72,10 @@ private final class EdgeDynamicIslandContainerView: NSView {
 
     override func mouseEntered(with event: NSEvent) {
         onMouseEntered?()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        onMouseMoved?()
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -111,7 +116,7 @@ private final class EdgeDynamicIslandContainerView: NSView {
 }
 
 /// Top-Pinned 3-State Dynamic Island Controller:
-/// `.compact` (`36–40pt` circular character avatar badge) -> `.peek` (`88–100pt` hover top skin banner reveal)
+/// `.compact` (menu bar) -> `.peek` (`88–100pt` after dwelling at the bezel)
 /// -> `.expanded` (`128–144pt` full skin banner, staged files list, quick-send targets & Top Shelf),
 /// with live tri-edge skin sync and 3-side outer-perimeter Venom liquid linkage.
 @MainActor
@@ -142,8 +147,7 @@ public final class EdgeDynamicIslandController: NSObject {
 
     private var cancellables: Set<AnyCancellable> = []
     private var screenObserver: NSObjectProtocol?
-    private var globalDragProximityMonitor: Any?
-    private var localDragProximityMonitor: Any?
+    private var edgeDwell = EdgeIslandDwell()
     private var globalClickOutsideMonitor: Any?
 
     private var hoverExpandTask: Task<Void, Never>?
@@ -217,15 +221,22 @@ public final class EdgeDynamicIslandController: NSObject {
 
     public func stop() {
         isStarted = false
-        hoverExpandTask?.cancel()
-        hoverExpandTask = nil
-        hoverCollapseTask?.cancel()
-        hoverCollapseTask = nil
+        hideIsland()
         noticeClearTask?.cancel()
         noticeClearTask = nil
         cancellables.removeAll()
         removeScreenObserver()
-        removeDragProximityMonitors()
+        hostingView?.removeFromSuperview()
+        hostingView = nil
+        containerView = nil
+        panel = nil
+    }
+
+    private func hideIsland() {
+        isMouseInside = false
+        cancelTopDwell()
+        hoverCollapseTask?.cancel()
+        hoverCollapseTask = nil
         removeGlobalClickOutsideMonitor()
         perimeterVenomController.detach()
         model.appDropCoordinator.resetAll()
@@ -239,10 +250,6 @@ public final class EdgeDynamicIslandController: NSObject {
         }
 
         panel?.orderOut(nil)
-        hostingView?.removeFromSuperview()
-        hostingView = nil
-        containerView = nil
-        panel = nil
     }
 
     public func setSuppressedByTopDrawer(_ suppressed: Bool) {
@@ -277,6 +284,8 @@ public final class EdgeDynamicIslandController: NSObject {
 
     public func transition(to nextState: EdgeDynamicIslandExpansionState, animated: Bool = true) {
         guard model.state != nextState else { return }
+        cancelTopDwell()
+        if nextState == .compact { perimeterVenomController.detach() }
         model.state = nextState
         if nextState == .expanded {
             installGlobalClickOutsideMonitor()
@@ -551,19 +560,13 @@ public final class EdgeDynamicIslandController: NSObject {
               let preferences,
               preferences.dynamicIslandEnabled,
               !isSuppressedByTopDrawer else {
-            perimeterVenomController.detach()
-            removeDragProximityMonitors()
-            removeGlobalClickOutsideMonitor()
-            panel?.orderOut(nil)
+            hideIsland()
             return
         }
 
         guard let placement = EdgeDisplayTopologyManager.shared.placement(for: .top, preferences: preferences),
               let targetScreen = activeTargetScreen() else {
-            perimeterVenomController.detach()
-            removeDragProximityMonitors()
-            removeGlobalClickOutsideMonitor()
-            panel?.orderOut(nil)
+            hideIsland()
             return
         }
         let notch = EdgeNotchSpec.resolve(for: targetScreen)
@@ -582,10 +585,7 @@ public final class EdgeDynamicIslandController: NSObject {
         // with the interactive island. Retain its enabled preference so it
         // automatically returns on reconnect or a new binding.
         guard placement.permitsTopStrip(nextLayout.frame) else {
-            perimeterVenomController.detach()
-            removeDragProximityMonitors()
-            removeGlobalClickOutsideMonitor()
-            panel?.orderOut(nil)
+            hideIsland()
             return
         }
         liveHorizontalOffset = nextLayout.effectiveHorizontalOffset(relativeTo: notch)
@@ -597,7 +597,6 @@ public final class EdgeDynamicIslandController: NSObject {
         islandPanel.appearance = resolvedAppearance()
         updateRootView()
         installScreenObserverIfNeeded()
-        installDragProximityMonitorsIfNeeded()
 
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if !islandPanel.isVisible {
@@ -622,8 +621,8 @@ public final class EdgeDynamicIslandController: NSObject {
     }
 
     private func syncPerimeterVenom(welcomePulse: Bool) {
-        guard let panel,
-              panel.isVisible,
+        guard model.state != .compact,
+              let panel, panel.isVisible,
               let preferences,
               preferences.venomEdgeEnabled,
               preferences.perimeterVenomEnabled,
@@ -658,6 +657,7 @@ public final class EdgeDynamicIslandController: NSObject {
             backing: .buffered,
             defer: false
         )
+        created.acceptsMouseMovedEvents = true
         created.isOpaque = false
         created.backgroundColor = .clear
         created.hasShadow = false
@@ -670,6 +670,9 @@ public final class EdgeDynamicIslandController: NSObject {
         container.autoresizingMask = [.width, .height]
         container.onMouseEntered = { [weak self] in
             self?.handleMouseEntered()
+        }
+        container.onMouseMoved = { [weak self] in
+            self?.trackTopDwell()
         }
         container.onMouseExited = { [weak self] in
             self?.handleMouseExited()
@@ -775,8 +778,7 @@ public final class EdgeDynamicIslandController: NSObject {
         if !isRepositioningDrag {
             isRepositioningDrag = true
             model.isRepositioning = true
-            hoverExpandTask?.cancel()
-            hoverExpandTask = nil
+            cancelTopDwell()
             hoverCollapseTask?.cancel()
             hoverCollapseTask = nil
             dragStartScreenX = mouseX
@@ -853,20 +855,57 @@ public final class EdgeDynamicIslandController: NSObject {
         isMouseInside = true
         hoverCollapseTask?.cancel()
         hoverCollapseTask = nil
-        guard model.state == .compact else { return }
+        trackTopDwell()
+    }
 
+    private func cancelTopDwell() {
+        edgeDwell.reset()
         hoverExpandTask?.cancel()
-        hoverExpandTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 110_000_000)
-            guard !Task.isCancelled, let self, self.isMouseInside, self.model.state == .compact else { return }
-            self.transition(to: .peek, animated: true)
+        hoverExpandTask = nil
+    }
+
+    private var canPreview: Bool {
+        isStarted && isVisible && isMouseInside && !isSuppressedByTopDrawer
+            && preferences?.dynamicIslandEnabled == true && model.state == .compact
+            && !model.isDropTargeted && !isRepositioningDrag && NSEvent.pressedMouseButtons == 0
+    }
+
+    private func trackTopDwell() {
+        guard canPreview, let preferences else {
+            cancelTopDwell()
+            return
+        }
+        let frame = model.layout.frame
+        let action = edgeDwell.move(to: NSEvent.mouseLocation, in: frame, delayMs: preferences.edgeTriggerDwellMs)
+        switch action {
+        case let .scheduleDwell(generation, delayMs):
+            hoverExpandTask?.cancel()
+            hoverExpandTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(delayMs))
+                guard !Task.isCancelled, let self else { return }
+                self.hoverExpandTask = nil
+                guard self.canPreview, self.model.layout.frame == frame else {
+                    self.edgeDwell.reset()
+                    return
+                }
+                // Recheck even if AppKit coalesced the last mouseMoved event.
+                _ = self.edgeDwell.move(to: NSEvent.mouseLocation, in: frame, delayMs: delayMs)
+                if self.edgeDwell.complete(generation: generation) {
+                    self.transition(to: .peek, animated: true)
+                }
+            }
+        case .cancelDwell:
+            // Keep the cancelled contact until the pointer leaves the bezel.
+            hoverExpandTask?.cancel()
+            hoverExpandTask = nil
+        case .none, .fire:
+            break
         }
     }
 
     private func handleMouseExited() {
         isMouseInside = false
-        hoverExpandTask?.cancel()
-        hoverExpandTask = nil
+        cancelTopDwell()
         guard !model.isDropTargeted && !isRepositioningDrag else { return }
         switch model.state {
         case .peek:
@@ -897,6 +936,7 @@ public final class EdgeDynamicIslandController: NSObject {
     }
 
     private func handleDragEnteredOrUpdated(_ topLeftPoint: CGPoint) {
+        cancelTopDwell()
         hoverCollapseTask?.cancel()
         hoverCollapseTask = nil
         if !model.isDropTargeted {
@@ -924,28 +964,6 @@ public final class EdgeDynamicIslandController: NSObject {
         }
     }
 
-    /// Lightweight zero-TCC `.leftMouseDragged` proximity wake: when dragging a file/image within `72pt`
-    /// of the top center of the screen, pre-expands the razor strip horizontally to `.peek` so it's effortless to drop!
-    private func evaluateSystemDragProximity(mouseLocation: CGPoint) {
-        guard isStarted,
-              !isRepositioningDrag,
-              NSEvent.pressedMouseButtons != 0,
-              let screen = activeTargetScreen() else { return }
-        let distFromTop = screen.frame.maxY - mouseLocation.y
-        let islandCenterX = panel?.frame.midX ?? model.layout.frame.midX
-        let proximityHalfWidth = max(240, model.layout.frame.width * 0.5 + 140)
-        let distFromIsland = abs(mouseLocation.x - islandCenterX)
-        if distFromTop >= -4 && distFromTop <= 72 && distFromIsland <= proximityHalfWidth {
-            let dragPB = NSPasteboard(name: .drag)
-            let hasPayload = EdgePasteboardDropExtractor.canAccept(dragPB)
-                || EdgeAppDropPayloadExtractor.hasRawImageOrFilePromise(in: dragPB)
-            if hasPayload && model.state == .compact {
-                transition(to: .peek, animated: true)
-                perimeterVenomController.setDragBoosted(true, screenLocation: mouseLocation)
-            }
-        }
-    }
-
     // MARK: - Dependency Observation & Target App Discovery
 
     private func observeDependencies(
@@ -960,7 +978,10 @@ public final class EdgeDynamicIslandController: NSObject {
             .removeDuplicates()
             .dropFirst()
             .sink { [weak self] _ in
-                Task { @MainActor [weak self] in self?.syncVisibilityAndLayout(animated: false) }
+                Task { @MainActor [weak self] in
+                    self?.hideIsland()
+                    self?.syncVisibilityAndLayout(animated: false)
+                }
             }
             .store(in: &cancellables)
 
@@ -970,6 +991,7 @@ public final class EdgeDynamicIslandController: NSObject {
             .sink { [weak self] _, _, _ in
                 Task { @MainActor [weak self] in
                     guard let self, !self.isRepositioningDrag else { return }
+                    self.cancelTopDwell()
                     self.syncVisibilityAndLayout(animated: true)
                 }
             }
@@ -991,7 +1013,7 @@ public final class EdgeDynamicIslandController: NSObject {
                     guard let self, let prefs = self.preferences else { return }
                     self.perimeterVenomController.updateTuning(
                         prefs.perimeterVenomTuning,
-                        previewPulse: self.isVisible && !self.model.layout.isMinimizedBreathingStrip
+                        previewPulse: self.isVisible && self.model.state != .compact
                     )
                 }
             }
@@ -1159,6 +1181,7 @@ public final class EdgeDynamicIslandController: NSObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
+                self?.hideIsland()
                 self?.syncVisibilityAndLayout(animated: false)
             }
         }
@@ -1168,35 +1191,6 @@ public final class EdgeDynamicIslandController: NSObject {
         if let screenObserver {
             NotificationCenter.default.removeObserver(screenObserver)
             self.screenObserver = nil
-        }
-    }
-
-    private func installDragProximityMonitorsIfNeeded() {
-        if globalDragProximityMonitor == nil {
-            globalDragProximityMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged]) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.evaluateSystemDragProximity(mouseLocation: NSEvent.mouseLocation)
-                }
-            }
-        }
-        if localDragProximityMonitor == nil {
-            localDragProximityMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged]) { [weak self] event in
-                Task { @MainActor [weak self] in
-                    self?.evaluateSystemDragProximity(mouseLocation: NSEvent.mouseLocation)
-                }
-                return event
-            }
-        }
-    }
-
-    private func removeDragProximityMonitors() {
-        if let globalDragProximityMonitor {
-            NSEvent.removeMonitor(globalDragProximityMonitor)
-            self.globalDragProximityMonitor = nil
-        }
-        if let localDragProximityMonitor {
-            NSEvent.removeMonitor(localDragProximityMonitor)
-            self.localDragProximityMonitor = nil
         }
     }
 
@@ -1250,14 +1244,19 @@ extension EdgeDynamicIslandController {
             colorSpaceName: .deviceRGB,
             bytesPerRow: 0,
             bitsPerPixel: 0
-        ), let gCtx = NSGraphicsContext(bitmapImageRep: rep) else {
+        ) else {
             throw EdgeVenomSnapshotError.bitmapCreationFailed
         }
+        // Set the logical size before AppKit determines the bitmap's drawing scale.
         rep.size = canvasSize
+        guard let gCtx = NSGraphicsContext(bitmapImageRep: rep) else {
+            throw EdgeVenomSnapshotError.bitmapCreationFailed
+        }
 
+        let menuHeight: CGFloat = hasHardwareNotch ? 32 : EdgeDynamicIslandGeometry.defaultCompactRazorHeight
         let notchSpec = EdgeNotchSpec(
             screenFrame: CGRect(origin: .zero, size: canvasSize),
-            visibleFrame: CGRect(x: 0, y: 0, width: canvasSize.width, height: canvasSize.height - 28),
+            visibleFrame: CGRect(x: 0, y: 0, width: canvasSize.width, height: canvasSize.height - menuHeight),
             safeAreaTopInset: hasHardwareNotch ? 32 : 0,
             auxiliaryLeftWidth: hasHardwareNotch ? 364 : nil,
             auxiliaryRightWidth: hasHardwareNotch ? 364 : nil,
@@ -1278,7 +1277,7 @@ extension EdgeDynamicIslandController {
         snapModel.isDropTargeted = false
         snapModel.activeTopSkin = cleanSkin
         snapModel.activeTriEdgeSetName = triEdgeSetName ?? skinStore.triEdgeSet(containing: cleanSkin.id)?.setName
-        snapModel.stashedDrops = [
+        snapModel.stashedDrops = state == .compact ? [] : [
             EdgeIslandDropItem(kind: .image, title: "Design-Spec.png", target: "/tmp/Design-Spec.png"),
             EdgeIslandDropItem(kind: .file, title: "Prompt.md", target: "/tmp/Prompt.md"),
         ]
@@ -1342,7 +1341,7 @@ extension EdgeDynamicIslandController {
 
         // 2. Subtle Menu Bar Strip
         NSColor.black.withAlphaComponent(0.22).setFill()
-        CGRect(x: 0, y: desktopRect.maxY - 28, width: canvasSize.width, height: 28).fill()
+        CGRect(x: 0, y: desktopRect.maxY - menuHeight, width: canvasSize.width, height: menuHeight).fill()
 
         let islandDestRect = CGRect(
             x: layout.frame.minX,

@@ -5,6 +5,56 @@ import XCTest
 
 final class EdgePerimeterVenomAndIslandTests: XCTestCase {
 
+    func testIslandWaitsForTheTopEdgeAndUsesSideDwell() {
+        let frame = CGRect(x: -1080, y: 1175, width: 300, height: 25)
+        var gate = EdgeIslandDwell()
+        for point in [CGPoint(x: -900, y: 1185), CGPoint(x: -900, y: 1197),
+                      CGPoint(x: -1100, y: 1199), CGPoint(x: -900, y: 1201)] {
+            XCTAssertEqual(gate.move(to: point, in: frame, delayMs: 240), .none)
+        }
+        let top = CGPoint(x: -900, y: 1199)
+        guard case let .scheduleDwell(generation, ms) = gate.move(to: top, in: frame, delayMs: 240) else {
+            return XCTFail("Moving from the menu bar to the bezel should arm the preview")
+        }
+        XCTAssertEqual(ms, 240)
+        XCTAssertEqual(gate.move(to: CGPoint(x: -895, y: 1200), in: frame, delayMs: 240), .none)
+        XCTAssertTrue(gate.complete(generation: generation))
+        XCTAssertFalse(gate.complete(generation: generation))
+    }
+
+    func testIslandCancelsHorizontalPassUntilTheNextContact() {
+        let frame = CGRect(x: 50, y: 875, width: 300, height: 25)
+        var gate = EdgeIslandDwell()
+        let top = CGPoint(x: 65, y: 899)
+        guard case let .scheduleDwell(old, _) = gate.move(to: top, in: frame, delayMs: 180) else {
+            return XCTFail("Expected first contact")
+        }
+        XCTAssertEqual(gate.move(to: CGPoint(x: 90, y: 900), in: frame, delayMs: 180), .cancelDwell)
+        XCTAssertEqual(gate.move(to: CGPoint(x: 180, y: 899), in: frame, delayMs: 180), .none)
+        XCTAssertFalse(gate.complete(generation: old))
+        XCTAssertEqual(gate.move(to: CGPoint(x: 180, y: 890), in: frame, delayMs: 180), .none)
+        guard case let .scheduleDwell(new, _) = gate.move(to: top, in: frame, delayMs: 180) else {
+            return XCTFail("Expected re-entry to rearm the preview")
+        }
+        XCTAssertFalse(gate.complete(generation: old))
+        XCTAssertEqual(gate.move(to: CGPoint(x: 65, y: 895), in: frame, delayMs: 180), .cancelDwell)
+        XCTAssertFalse(gate.complete(generation: new))
+    }
+
+    func testCompactIslandFitsMenuBarAcrossDisplaysAndHiddenMenu() {
+        let frame = CGRect(x: -1600, y: 40, width: 1600, height: 900)
+        for height: CGFloat in [0, 22, 24, 25, 32, 38] {
+            let visible = CGRect(x: frame.minX, y: frame.minY + 70, width: frame.width,
+                                 height: frame.height - height - 70)
+            let screen = EdgeNotchSpec(screenFrame: frame, visibleFrame: visible)
+            let layout = EdgeDynamicIslandGeometry.resolveLayout(state: .compact, notch: screen, horizontalOffset: -80)
+            XCTAssertEqual(layout.frame.maxY, frame.maxY)
+            XCTAssertEqual(layout.frame.height, height == 0 ? 2 : height)
+            XCTAssertEqual(layout.isMinimizedBreathingStrip, height == 0)
+            XCTAssertLessThanOrEqual(layout.flareHeight + layout.cornerRadius, layout.frame.height)
+        }
+    }
+
     func testPerimeterContourTableNormalsAndBezelTaperAcrossLeftRightTop() {
         let panelRect = CGRect(x: 38, y: 38, width: 280, height: 540)
 
@@ -209,6 +259,7 @@ final class EdgePerimeterVenomAndIslandTests: XCTestCase {
         XCTAssertEqual(notchScreen.notchCenterX, 756)
 
         let notchCompact = EdgeDynamicIslandGeometry.resolveLayout(state: .compact, notch: notchScreen)
+        XCTAssertEqual(notchCompact.frame.minY, notchScreen.visibleFrame.maxY)
         let notchPeek = EdgeDynamicIslandGeometry.resolveLayout(state: .peek, notch: notchScreen)
         let notchExpanded = EdgeDynamicIslandGeometry.resolveLayout(state: .expanded, notch: notchScreen)
 
@@ -219,7 +270,7 @@ final class EdgePerimeterVenomAndIslandTests: XCTestCase {
             XCTAssertEqual(layout.notchCutoutHeight, notchScreen.razorCompactHeight)
             XCTAssertTrue(layout.singleSideWingWidth >= 50)
         }
-        // Strictly increasing tiered heights within target bands (36–40pt < 88–100pt < 128–144pt)
+        // Strictly increasing tiered heights within target bands (menu bar < 88–100pt < 128–144pt)
         XCTAssertTrue(EdgeDynamicIslandGeometry.compactHeightRange.contains(notchCompact.frame.height))
         XCTAssertTrue(EdgeDynamicIslandGeometry.peekHeightRange.contains(notchPeek.frame.height))
         XCTAssertTrue(EdgeDynamicIslandGeometry.expandedHeightRange.contains(notchExpanded.frame.height))
@@ -256,7 +307,7 @@ final class EdgePerimeterVenomAndIslandTests: XCTestCase {
         XCTAssertTrue(EdgeDynamicIslandGeometry.compactHeightRange.contains(extCompact.frame.height))
         XCTAssertTrue(EdgeDynamicIslandGeometry.peekHeightRange.contains(extPeek.frame.height))
         XCTAssertTrue(EdgeDynamicIslandGeometry.expandedHeightRange.contains(extExpanded.frame.height))
-        XCTAssertEqual(extCompact.frame.height, 38)
+        XCTAssertEqual(extCompact.frame.height, 25)
         XCTAssertEqual(extPeek.frame.height, 94)
         XCTAssertEqual(extExpanded.frame.height, 138)
         XCTAssertLessThan(extCompact.frame.height, extPeek.frame.height)
@@ -285,7 +336,7 @@ final class EdgePerimeterVenomAndIslandTests: XCTestCase {
             autoHideOnNonNotch: true
         )
         XCTAssertFalse(wokenByStash.isMinimizedBreathingStrip)
-        XCTAssertEqual(wokenByStash.frame.height, 38)
+        XCTAssertEqual(wokenByStash.frame.height, 25)
     }
 
     func testDynamicIslandHorizontalOffsetClampingMagneticSnapAndNotchDetachment() {

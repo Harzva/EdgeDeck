@@ -11,7 +11,7 @@ private struct EdgeIslandDropFramesPreferenceKey: PreferenceKey {
 }
 
 /// Observable runtime model backing EdgeDeck's 3-state tiered Top Dynamic Island:
-/// `.compact` (36–40pt circular character avatar pill) -> `.peek` (88–100pt hover skin banner reveal)
+/// `.compact` (menu-bar height circular character avatar pill) -> `.peek` (88–100pt top-edge skin banner reveal)
 /// -> `.expanded` (128–144pt full top skin banner, staged files list, quick-send & Top Shelf).
 @MainActor
 public final class EdgeDynamicIslandModel: ObservableObject {
@@ -40,7 +40,7 @@ public final class EdgeDynamicIslandModel: ObservableObject {
 ///
 /// Architectural guarantees:
 /// - Flush `0pt` against the top screen bezel with G2 continuous concave flared shoulders (`EdgeArchitecturalCurveShape(side: .top)`).
-/// - Tiered heights: `.compact` (`36–40pt`) < `.peek` (`88–100pt`) < `.expanded` (`128–144pt`).
+/// - Tiered heights: `.compact` (`menu-bar height`) < `.peek` (`88–100pt`) < `.expanded` (`128–144pt`).
 /// - Hardware-Notch aware: on MacBook Notch displays (`layout.notchCutoutWidth > 0`), `.compact` and the upper header band
 ///   of `.peek`/`.expanded` split cleanly around the physical camera notch while lower bands sit below `notchCutoutHeight`.
 /// - Live Tri-Edge Skin showcase: `.compact` renders a circular character avatar badge with neon ring; `.peek`/`.expanded`
@@ -458,7 +458,7 @@ struct EdgeDynamicIslandView: View {
         }
     }
 
-    // MARK: - 1. Compact State (36–40pt Restrained Pill with Circular Character Avatar Badge)
+    // MARK: - 1. Compact menu bar row
 
     @ViewBuilder
     private var compactRow: some View {
@@ -477,7 +477,7 @@ struct EdgeDynamicIslandView: View {
             HStack(spacing: 8) {
                 dragGripHandle
 
-                characterAvatarBadge(size: 25, showLiveDot: true)
+                characterAvatarBadge(size: min(25, model.layout.frame.height - 5), showLiveDot: true)
 
                 Text(compactTitleText)
                     .font(.system(size: 12.5, weight: .semibold))
@@ -500,7 +500,7 @@ struct EdgeDynamicIslandView: View {
 
     private var compactLeftEar: some View {
         HStack(spacing: 6) {
-            characterAvatarBadge(size: 24, showLiveDot: true)
+            characterAvatarBadge(size: min(24, model.layout.frame.height - 5), showLiveDot: true)
 
             Text(shortSkinTitle ?? "空投")
                 .font(.system(size: 11.5, weight: .semibold))
@@ -862,7 +862,7 @@ struct EdgeDynamicIslandView: View {
                 ? tokens.accent
                 : (isHoveringGrip ? tokens.accent.opacity(0.95) : Color.white.opacity(0.45))
         )
-        .frame(width: 16, height: 24)
+        .frame(width: 16, height: min(24, model.layout.frame.height - 2))
         .background(
             RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .fill(
