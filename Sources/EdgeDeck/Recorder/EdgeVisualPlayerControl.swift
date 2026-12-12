@@ -119,6 +119,38 @@ struct EdgeVisualPlayerControls: Equatable, Sendable {
     }
 }
 
+/// Only evaluated after a verified, paused 00:00 and a successful Play click.
+/// When the time label fades during the first seconds, require two consistent
+/// late readings. A single seek, unrelated motion or a stale frame cannot pass.
+struct EdgePlaybackProgressCheck {
+    let total: Int
+    private var previous: EdgePlayerTime?
+    private var previousAt: TimeInterval = 0
+
+    init(total: Int) { self.total = total }
+
+    mutating func confirms(_ sample: EdgePlayerTime, after seconds: TimeInterval) -> Bool {
+        guard sample.total == total, sample.elapsed > 0, sample.elapsed <= total,
+              seconds.isFinite, seconds >= 0 else { return false }
+        if sample.elapsed <= 5 { return true }
+        guard Double(sample.elapsed) <= seconds + 1 else { return false }
+        guard let previous else {
+            self.previous = sample
+            previousAt = seconds
+            return false
+        }
+        guard seconds > previousAt, sample.elapsed > previous.elapsed else { return false }
+        let gap = seconds - previousAt
+        self.previous = sample
+        previousAt = seconds
+        return gap <= 3 && abs(Double(sample.elapsed - previous.elapsed) - gap) <= 1
+    }
+
+    var timeoutDescription: String {
+        previous == nil ? "未能读到播放时间推进" : "未能连续确认播放进度"
+    }
+}
+
 /// Only used for a user-selected window with autoplay enabled. No global polling,
 /// no permission prompt, no action on chat windows or unverified hit targets.
 @MainActor
@@ -210,7 +242,8 @@ final class EdgeWeChatVisualPlayback {
         // Source duration is read once, before issuing Play. No end-of-video OCR.
         guard beforePlay(total) else { return failure("录制流或定时时长未准备好") }
         guard click(controls.button) else { return failure("播放控件失去有效命中：\(hitFailure)") }
-        let baseline = controls.time.elapsed
+        let playStarted = ProcessInfo.processInfo.systemUptime
+        var progress = EdgePlaybackProgressCheck(total: total)
         // A click may hide the controls immediately. Re-expose the strip with
         // verified hover, without toggling playback again.
         var hoverRetries = 0
@@ -218,7 +251,7 @@ final class EdgeWeChatVisualPlayback {
             try? await Task.sleep(for:.milliseconds(220))
             if let next = await clock() {
                 guard next.total == total else { return failure("视频内容已切换") }
-                if next.elapsed > baseline, next.elapsed <= baseline + 5 {
+                if progress.confirms(next, after: ProcessInfo.processInfo.systemUptime - playStarted) {
                     return EdgePlaybackAutoStartOutcome(tier:.visualWindowControl,didRestartFromBeginning:true,didConfirmPlayback:true,knownDurationSeconds:total,notice:"已确认从头播放 · 视频时长 \(EdgePlayerTime.format(total))")
                 }
             } else if hoverRetries < 3 {
@@ -226,7 +259,7 @@ final class EdgeWeChatVisualPlayback {
                 guard hover(CGPoint(x:0.50,y:0.72)) else { return failure("播放验证期间窗口或指针已变化") }
             }
         }
-        return failure("播放时间未推进")
+        return failure(progress.timeoutDescription)
     }
 
     private func raiseExactWindow() -> Bool {

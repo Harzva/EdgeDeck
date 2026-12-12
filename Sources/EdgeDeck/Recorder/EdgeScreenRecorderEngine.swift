@@ -678,6 +678,42 @@ final class EdgeSCAssetWriterPipeline: NSObject, SCStreamOutput, SCStreamDelegat
     }
 }
 
+/// One failed *interactive* start. Never retry a stale screen region: the
+/// contents under a crop may have changed while the user read the notice.
+@MainActor
+struct EdgeRecordingStartFailure {
+    struct DirectWindow {
+        let window: EdgeRecordableWindow
+        let duration: Int
+        let preferences: EdgeDeckPreferences
+        let store: EdgeScreenRecordingStore
+    }
+
+    let id = UUID()
+    let message: String
+    let retry: DirectWindow?
+
+    init(_ reason: String, retry: DirectWindow? = nil) {
+        self.retry = retry
+        guard let retry else {
+            message = reason
+            return
+        }
+        let stop = retry.duration > 0
+            ? "最多录制 \(EdgePlayerTime.format(retry.duration))"
+            : "需手动停止"
+        message = reason + "。直接录制将从当前画面开始，" + stop + "。"
+    }
+
+    static func playbackReason(_ outcome: EdgePlaybackAutoStartOutcome) -> String {
+        if outcome.isConfirmedRestart { return "播放器已启动，但未收到可写入的首帧" }
+        guard let notice = outcome.notice, !notice.isEmpty,
+              notice != EdgePlaybackAutoStarter.passiveWaitNotice,
+              outcome.tier != .genericSemanticAX else { return "未能确认视频从头播放" }
+        return notice
+    }
+}
+
 // MARK: - Main Screen Recorder Engine
 
 @MainActor
@@ -714,6 +750,7 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
     private var activeStopTask: Task<Void, Never>?
     private var isStartingRecording = false
     private var startupCaptureError: Error?
+    private(set) var startFailure: EdgeRecordingStartFailure?
 
     public init() {}
 
@@ -729,11 +766,33 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
 
     public func clearError() {
         lastError = nil
+        if startFailure != nil {
+            startFailure = nil
+            // The HUD observes the recorder state, including dismissal of an idle notice.
+            if state == .idle { state = .idle }
+        }
+    }
+
+    func dismissStartFailure(_ id: UUID) {
+        guard startFailure?.id == id else { return }
+        clearError()
+    }
+
+    @discardableResult
+    func recordDirectly(after id: UUID) async -> Bool {
+        if let activeStopTask { await activeStopTask.value }
+        guard state == .idle, !isStartingRecording, startFailure?.id == id,
+              let retry = startFailure?.retry else { return false }
+        return await startRecording(
+            target: .window(retry.window), preferences: retry.preferences, store: retry.store,
+            agentOptions: nil, directWindowDuration: retry.duration
+        )
     }
 
     public func setPicking(_ picking: Bool) {
         if picking {
             if case .idle = state, !isStartingRecording {
+                startFailure = nil
                 state = .picking
             }
         } else {
@@ -780,14 +839,9 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
             }
             EdgeWindowPickerOverlayController.shared.present(
                 windows: self.pickerWindows,
-                onSelectTarget: { target in
-                    Task { @MainActor in
-                        await self.startRecording(
-                            target: target,
-                            preferences: preferences,
-                            store: store
-                        )
-                    }
+                offersDirectRecording: preferences.defaults.bool(forKey: EdgePlaybackAutoStarter.userDefaultsKey),
+                onPick: { target, direct in
+                    self.startPickedTarget(target, direct: direct, preferences: preferences, store: store)
                 },
                 onCancel: {
                     self.setPicking(false)
@@ -839,14 +893,9 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
             EdgeWindowPickerOverlayController.shared.present(
                 windows: self.pickerWindows,
                 initialHighlightedWindow: weChatWindow,
-                onSelectTarget: { target in
-                    Task { @MainActor in
-                        await self.startRecording(
-                            target: target,
-                            preferences: preferences,
-                            store: store
-                        )
-                    }
+                offersDirectRecording: preferences.defaults.bool(forKey: EdgePlaybackAutoStarter.userDefaultsKey),
+                onPick: { target, direct in
+                    self.startPickedTarget(target, direct: direct, preferences: preferences, store: store)
                 },
                 onCancel: {
                     self.setPicking(false)
@@ -974,12 +1023,36 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
         }
     }
 
+    private func startPickedTarget(
+        _ target: EdgeRecordingTarget, direct: Bool, preferences: EdgeDeckPreferences, store: EdgeScreenRecordingStore
+    ) {
+        Task { @MainActor in
+            guard state == .picking else { return }
+            await startRecording(
+                target: target, preferences: preferences, store: store, agentOptions: nil,
+                directWindowDuration: direct ? preferences.recordingMaxDurationSeconds : nil
+            )
+        }
+    }
+
     @discardableResult
     public func startRecording(
         target: EdgeRecordingTarget,
         preferences: EdgeDeckPreferences = .shared,
         store: EdgeScreenRecordingStore = .shared,
         agentOptions: EdgeAgentRecordingOptions? = nil
+    ) async -> Bool {
+        await startRecording(
+            target: target, preferences: preferences, store: store, agentOptions: agentOptions, directWindowDuration: nil
+        )
+    }
+
+    // A direct start is local to one particular click. It must not rewrite
+    // autoplay preferences, opt into agent permissions, or retarget a display.
+    @discardableResult
+    private func startRecording(
+        target: EdgeRecordingTarget, preferences: EdgeDeckPreferences, store: EdgeScreenRecordingStore,
+        agentOptions: EdgeAgentRecordingOptions?, directWindowDuration: Int?
     ) async -> Bool {
         guard !isStartingRecording, activeStopTask == nil,
               (agentOptions == nil ? stateOrPickingIdle : state) == .idle else {
@@ -997,16 +1070,16 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
                 return reportStartFailure("录制区域须位于窗口内，宽高至少为 16 点", agentOptions: agentOptions)
             }
         }
+        startFailure = nil
         guard Self.hasScreenRecordingPermission() else {
-            state = .idle
-            if let agentOptions {
-                return reportStartFailure("尚未开启「录屏与系统录音」权限，请授权后重试", agentOptions: agentOptions)
+            if agentOptions == nil {
+                EdgePermissionManager.shared.authorizeScreenRecording(preferences: preferences)
             }
-            EdgePermissionManager.shared.authorizeScreenRecording(preferences: preferences)
-            return false
+            return failStartup("尚未开启「录屏与系统录音」权限，请授权后重试", agentOptions: agentOptions)
         }
 
         isStartingRecording = true
+        if state == .idle, agentOptions == nil { state = .picking }
         defer {
             isStartingRecording = false
             startupCaptureError = nil
@@ -1029,11 +1102,12 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
                 guard let scWindow = content.windows.first(where: { $0.windowID == win.windowID }),
                       scWindow.owningApplication?.processID == win.pid,
                       (win.bundleIdentifier == nil || scWindow.owningApplication?.bundleIdentifier == win.bundleIdentifier),
-                      (agentOptions == nil || (scWindow.isOnScreen && scWindow.windowLayer == 0 && win.pid != ProcessInfo.processInfo.processIdentifier)) else {
+                      (agentOptions == nil && directWindowDuration == nil)
+                        || (scWindow.isOnScreen && scWindow.windowLayer == 0 && win.pid != ProcessInfo.processInfo.processIdentifier) else {
                     throw NSError(
                         domain: "EdgeDeckRecorder",
                         code: 201,
-                        userInfo: [NSLocalizedDescriptionKey: "所选窗口已关闭，请刷新窗口列表"]
+                        userInfo: [NSLocalizedDescriptionKey: "所选窗口已关闭或不可见，请重新选择窗口"]
                     )
                 }
                 filter = SCContentFilter(desktopIndependentWindow: scWindow)
@@ -1117,8 +1191,9 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
                 config.includeChildWindows = false
             }
 
-            let maxDuration = agentOptions?.durationSeconds ?? max(0, preferences.recordingMaxDurationSeconds)
-            let autoPlayEnabled = agentOptions == nil && preferences.defaults.bool(forKey: EdgePlaybackAutoStarter.userDefaultsKey)
+            let maxDuration = agentOptions?.durationSeconds ?? max(0, directWindowDuration ?? preferences.recordingMaxDurationSeconds)
+            let autoPlayEnabled = agentOptions == nil && directWindowDuration == nil
+                && preferences.defaults.bool(forKey: EdgePlaybackAutoStarter.userDefaultsKey)
             if autoPlayEnabled { config.showsCursor = false }
             let captureAudio = agentOptions?.capturesSystemAudio ?? preferences.recordingCaptureSystemAudio
             config.capturesAudio = captureAudio
@@ -1181,7 +1256,9 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
                         self.startupCaptureError = error
                         return
                     }
-                    if let error {
+                    if case .arming = self.state {
+                        self.setStartFailure(.init(error.map { "准备录屏时采集中断：\($0.localizedDescription)" } ?? "准备录屏时采集中断"))
+                    } else if let error {
                         self.lastError = "录屏意外中断：\(error.localizedDescription)"
                     }
                     await self.stopRecording(cancelled: false)
@@ -1222,6 +1299,12 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
                     while probe.receivedFrameCount == 0 && !Task.isCancelled && ProcessInfo.processInfo.systemUptime < readyDeadline {
                         try? await Task.sleep(for: .milliseconds(25))
                     }
+                    guard !Task.isCancelled, self.activePipeline === pipeline, case .arming = self.state else { return }
+                    guard probe.receivedFrameCount > 0 else {
+                        self.setStartFailure(.init("未捕获到有效首帧，请确认所选窗口可见后重试"))
+                        await self.stopRecording(cancelled: true)
+                        return
+                    }
                     let budget = EdgePlaybackAutoStarter.classify(armingWindow) == .wechatVisual
                         ? EdgePlaybackAutoStarter.visualArmBudgetSeconds : EdgePlaybackAutoStarter.defaultArmBudgetSeconds
                     let outcome = await EdgePlaybackAutoStarter.prepareAndStartPlayback(
@@ -1251,14 +1334,13 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
                     self.activePrepareTask = nil
                     pipeline.stopObservingPreRoll()
                     guard outcome.isConfirmedRestart, pipeline.hasStartedSession, let writerStart = pipeline.startedAtUptime else {
-                        let detail = outcome.notice.map { "（\($0)）" } ?? ""
-                        self.lastError = "未同时确认归零和开播，本次自动录屏未保存" + detail
+                        self.failPlayback(EdgeRecordingStartFailure.playbackReason(outcome), duration: maxDuration)
                         await self.stopRecording(cancelled: true)
                         return
                     }
                     guard let effectiveDuration = EdgeRecordingDurationPlan.resolve(configured: maxDuration, source: outcome.knownDurationSeconds, automaticPlayback: true),
                           pipeline.setDurationLimit(effectiveDuration) else {
-                        self.lastError = "无法确定视频时长，请先设置录制秒数后重试；本次自动录屏未保存"
+                        self.failPlayback("无法确定视频时长，可设置录制秒数后重试", duration: maxDuration)
                         await self.stopRecording(cancelled: true)
                         return
                     }
@@ -1281,8 +1363,7 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
             return true
         } catch {
             await cleanupActiveSession()
-            state = .idle
-            return reportStartFailure("无法启动录屏：\(error.localizedDescription)", agentOptions: agentOptions)
+            return failStartup("无法启动录屏：\(error.localizedDescription)", agentOptions: agentOptions)
         }
     }
 
@@ -1487,6 +1568,29 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
         case .arming, .recording, .finishing, .exportingGIF:
             return state
         }
+    }
+
+    private func failPlayback(_ reason: String, duration: Int) {
+        guard case let .window(window) = activeTarget, let activePreferences, let activeStore else {
+            setStartFailure(.init(reason + "。请重新框选录制区域。"))
+            return
+        }
+        let retry = EdgeRecordingStartFailure.DirectWindow(
+            window: window, duration: duration, preferences: activePreferences, store: activeStore
+        )
+        setStartFailure(.init(reason, retry: retry))
+    }
+
+    private func setStartFailure(_ failure: EdgeRecordingStartFailure) {
+        startFailure = failure
+        lastError = failure.message
+    }
+
+    private func failStartup(_ message: String, agentOptions: EdgeAgentRecordingOptions?) -> Bool {
+        if agentOptions == nil { setStartFailure(.init(message)) }
+        state = .idle
+        agentOptions?.onFinish(.failed(message))
+        return false
     }
 
     private func reportStartFailure(_ message: String, agentOptions: EdgeAgentRecordingOptions?) -> Bool {

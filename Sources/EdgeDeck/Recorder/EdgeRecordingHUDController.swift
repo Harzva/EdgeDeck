@@ -8,6 +8,11 @@ public final class EdgeRecordingHUDController {
     public static let shared = EdgeRecordingHUDController()
 
     private var panel: NSPanel?
+    private var recoveryPanel: NSPanel?
+
+    private final class RecoveryPanel: NSPanel {
+        override var canBecomeKey: Bool { true }
+    }
 
     public init() {}
 
@@ -19,7 +24,12 @@ public final class EdgeRecordingHUDController {
         switch engine.state {
         case .arming, .recording, .finishing, .exportingGIF:
             show(engine: engine, onStop: onStop, onCancel: onCancel)
-        case .idle, .picking:
+        case .idle:
+            hide()
+            if let failure = engine.startFailure {
+                showFailure(failure, engine: engine)
+            }
+        case .picking:
             hide()
         }
     }
@@ -29,6 +39,7 @@ public final class EdgeRecordingHUDController {
         onStop: @escaping @MainActor () -> Void,
         onCancel: @escaping @MainActor () -> Void
     ) {
+        hideFailure()
         if panel == nil {
             let hudPanel = NSPanel(
                 contentRect: NSRect(x: 0, y: 0, width: 296, height: 40),
@@ -57,7 +68,46 @@ public final class EdgeRecordingHUDController {
         panel?.orderFrontRegardless()
     }
 
+    private func showFailure(_ failure: EdgeRecordingStartFailure, engine: EdgeScreenRecorderEngine) {
+        guard let screen = panel?.screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
+        let id = failure.id
+        var retry: (@MainActor () -> Void)?
+        if failure.retry != nil {
+            retry = { [weak engine] in
+                Task { @MainActor in await engine?.recordDirectly(after: id) }
+            }
+        }
+        let view = EdgeRecordingRecoveryView(
+            message: failure.message, onRecordNow: retry,
+            onDismiss: { [weak engine] in engine?.dismissStartFailure(id) }
+        )
+        .frame(width: min(368, screen.visibleFrame.width - 24))
+        .fixedSize(horizontal: false, vertical: true)
+        let host = NSHostingView(rootView: view)
+        let size = host.fittingSize
+        let frame = NSRect(
+            x: screen.visibleFrame.midX - size.width / 2, y: screen.visibleFrame.maxY - size.height - 14,
+            width: size.width, height: size.height
+        )
+        let notice = RecoveryPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                                   backing: .buffered, defer: false)
+        notice.level = .floating
+        notice.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        notice.hidesOnDeactivate = false
+        notice.isOpaque = false
+        notice.backgroundColor = .clear
+        notice.contentView = host
+        recoveryPanel = notice
+        notice.orderFrontRegardless()
+    }
+
+    private func hideFailure() {
+        recoveryPanel?.orderOut(nil)
+        recoveryPanel = nil
+    }
+
     public func hide() {
+        hideFailure()
         panel?.orderOut(nil)
         panel?.contentView = nil
     }

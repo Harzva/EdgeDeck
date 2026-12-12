@@ -11,7 +11,7 @@ public final class EdgeWindowPickerOverlayController {
     private var panels: [NSPanel] = []
     private var keyMonitor: Any?
     private var windows: [EdgeRecordableWindow] = []
-    private var onSelectHandler: (@MainActor (EdgeRecordingTarget) -> Void)?
+    private var onSelectHandler: (@MainActor (EdgeRecordingTarget, Bool) -> Void)?
     private var onCancelHandler: (@MainActor () -> Void)?
     private var primaryDesktopHeight: CGFloat = 0
 
@@ -26,6 +26,10 @@ public final class EdgeWindowPickerOverlayController {
     /// Frontmost window (lowest zIndex) containing `point` (CG global, top-left origin).
     public nonisolated static func frontmostWindow(at point: CGPoint, in windows: [EdgeRecordableWindow]) -> EdgeRecordableWindow? {
         windows.filter { $0.frame.contains(point) }.min { $0.zIndex < $1.zIndex }
+    }
+
+    nonisolated static func requestsDirectRecording(available: Bool, modifiers: NSEvent.ModifierFlags) -> Bool {
+        available && modifiers.contains(.option)
     }
 
     /// Converts a bottom-left-origin (AppKit) view rect into a display-local top-left-origin rect.
@@ -49,6 +53,17 @@ public final class EdgeWindowPickerOverlayController {
         onSelectTarget: @escaping @MainActor (EdgeRecordingTarget) -> Void,
         onCancel: @escaping @MainActor () -> Void
     ) {
+        present(windows: windows, initialHighlightedWindow: initialHighlightedWindow,
+                offersDirectRecording: false, onPick: { target, _ in onSelectTarget(target) }, onCancel: onCancel)
+    }
+
+    func present(
+        windows: [EdgeRecordableWindow],
+        initialHighlightedWindow: EdgeRecordableWindow? = nil,
+        offersDirectRecording: Bool,
+        onPick: @escaping @MainActor (EdgeRecordingTarget, Bool) -> Void,
+        onCancel: @escaping @MainActor () -> Void
+    ) {
         dismiss(notifyCancel: false)
 
         let onScreenWindows = windows.filter { $0.isOnScreen && $0.frame.width >= 80 && $0.frame.height >= 60 }
@@ -59,7 +74,7 @@ public final class EdgeWindowPickerOverlayController {
             ?? 1080
         self.primaryDesktopHeight = primaryHeight
         self.windows = onScreenWindows
-        self.onSelectHandler = onSelectTarget
+        self.onSelectHandler = onPick
         self.onCancelHandler = onCancel
         self.isPresenting = true
 
@@ -97,11 +112,12 @@ public final class EdgeWindowPickerOverlayController {
             canvas.displayName = screen.localizedName
             canvas.initialHighlight = initialHighlightedWindow
             canvas.showBanner = (screen == NSScreen.main || screen == NSScreen.screens.first)
-            canvas.onSelect = { [weak self] target in
+            canvas.offersDirectRecording = offersDirectRecording
+            canvas.onSelect = { [weak self] target, direct in
                 guard let self else { return }
                 let select = self.onSelectHandler
                 self.dismiss(notifyCancel: false)
-                select?(target)
+                select?(target, direct)
             }
             canvas.onCancel = { [weak self] in
                 self?.dismiss(notifyCancel: true)
@@ -146,10 +162,11 @@ private final class EdgeWindowPickerCanvasView: NSView {
     var primaryDesktopHeight: CGFloat = 0
     var windows: [EdgeRecordableWindow] = []
     var showBanner: Bool = true
+    var offersDirectRecording = false
     var displayID: CGDirectDisplayID = CGMainDisplayID()
     var displayName: String = "Screen"
     var initialHighlight: EdgeRecordableWindow? { didSet { hoveredWindow = initialHighlight } }
-    var onSelect: (@MainActor (EdgeRecordingTarget) -> Void)?
+    var onSelect: (@MainActor (EdgeRecordingTarget, Bool) -> Void)?
     var onCancel: (@MainActor () -> Void)?
 
     private enum Interaction {
@@ -162,6 +179,7 @@ private final class EdgeWindowPickerCanvasView: NSView {
     private let accent = NSColor(calibratedRed: 0.22, green: 0.74, blue: 0.97, alpha: 1)
     private var trackingArea: NSTrackingArea?
     private var hoveredWindow: EdgeRecordableWindow?
+    private var invalidSelection = false
     private var selection: NSRect?
     private var adjusting = false
     private var interaction: Interaction = .none
@@ -224,6 +242,7 @@ private final class EdgeWindowPickerCanvasView: NSView {
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         downPoint = p
+        invalidSelection = false
         if adjusting, let sel = selection {
             for button in toolbarButtons where button.rect.contains(p) {
                 performToolbar(button.title)
@@ -240,7 +259,8 @@ private final class EdgeWindowPickerCanvasView: NSView {
             adjusting = false
             selection = nil
         }
-        updateHover(screenLocation: NSEvent.mouseLocation)
+        let click = event.window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
+        updateHover(screenLocation: click)
         interaction = .creating(origin: p)
     }
 
@@ -283,7 +303,10 @@ private final class EdgeWindowPickerCanvasView: NSView {
             if hypot(p.x - origin.x, p.y - origin.y) < 6 {
                 selection = nil
                 if let hoveredWindow {
-                    onSelect?(.window(hoveredWindow))
+                    let direct = EdgeWindowPickerOverlayController.requestsDirectRecording(
+                        available: offersDirectRecording, modifiers: event.modifierFlags
+                    )
+                    onSelect?(.window(hoveredWindow), direct)
                 } else {
                     onCancel?()
                 }
@@ -291,6 +314,7 @@ private final class EdgeWindowPickerCanvasView: NSView {
                 adjusting = true
             } else {
                 selection = nil
+                invalidSelection = true
             }
         case .moving, .resizing:
             if let sel = selection, sel.width < 16 || sel.height < 16 {
@@ -310,7 +334,7 @@ private final class EdgeWindowPickerCanvasView: NSView {
         case "开始录制":
             guard let sel = selection else { return }
             let crop = EdgeWindowPickerOverlayController.displayLocalRect(fromViewRect: sel, viewHeight: bounds.height)
-            onSelect?(.display(displayID: displayID, name: displayName, cropRect: crop))
+            onSelect?(.display(displayID: displayID, name: displayName, cropRect: crop), false)
         case "重选":
             selection = nil
             adjusting = false
@@ -353,9 +377,12 @@ private final class EdgeWindowPickerCanvasView: NSView {
         NSColor.white.withAlphaComponent(0.18).setStroke()
         path.lineWidth = 1
         path.stroke()
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        style.lineBreakMode = .byTruncatingTail
         (text as NSString).draw(
-            at: NSPoint(x: rect.minX + (rect.width - textSize.width) / 2, y: rect.minY + (rect.height - textSize.height) / 2),
-            withAttributes: attrs
+            in: rect.insetBy(dx: 16, dy: (rect.height - textSize.height) / 2),
+            withAttributes: attrs.merging([.paragraphStyle: style]) { _, new in new }
         )
     }
 
@@ -411,10 +438,14 @@ private final class EdgeWindowPickerCanvasView: NSView {
             drawScrim(hole: nil)
         }
 
-        if showBanner {
+        if showBanner || invalidSelection {
             let text: String
-            if let hoveredWindow {
-                text = "已瞄准：\(hoveredWindow.appName) · \(hoveredWindow.displayTitle) (\(hoveredWindow.formattedDimensions))  ·  单击录制窗口  ·  拖拽框选区域  ·  Esc 取消"
+            if invalidSelection {
+                text = "选区太小，请单击录制窗口，或框选至少 16 × 16 点的区域"
+            } else if let hoveredWindow {
+                let click = offersDirectRecording && EdgePlaybackAutoStarter.shouldArmPreRoll(for: hoveredWindow)
+                    ? "单击从头录制  ·  ⌥ 单击直接录制" : "单击录制窗口"
+                text = "\(click)  ·  拖拽框选  ·  Esc 取消  ·  \(hoveredWindow.appName) · \(hoveredWindow.displayTitle) (\(hoveredWindow.formattedDimensions))"
             } else {
                 text = "单击点选窗口，或拖拽框选任意区域录屏  ·  Esc 或右键取消"
             }

@@ -734,7 +734,11 @@ public enum EdgePlaybackAutoStarter {
                 case .jsDisabledInBrowser:
                     fallbackHintNotice = "浏览器未开启「允许来自 Apple 事件的 JavaScript」，无法自动确认归零"
                     onNotice(fallbackHintNotice!)
-                case .automationNotGranted, .noVideoFound, .failed:
+                case .automationNotGranted:
+                    fallbackHintNotice = "无法自动控制浏览器播放，请检查「自动化」权限"
+                case .noVideoFound:
+                    fallbackHintNotice = "没有找到可从头播放的网页视频"
+                case .failed:
                     break
                 }
             }
