@@ -117,10 +117,11 @@ base64 -i /path/to/AuthKey_XXXXXXXXXX.p8 | tr -d '\n' | pbcopy
 
 ## 第五步：发布首个支持一键自动更新的版本
 
-1. 确认主干工作区干净且通过本地自检：
+1. 确认 `packaging/release-version.json` 中的 `version` 与目标版本一致、`build` 已递增，主干工作区干净且通过本地自检。
 
 ```bash
 swift test -Xswiftc -warnings-as-errors
+python3 -B -m unittest discover -s scripts/tests -p 'test_publish_release*.py'
 ./scripts/verify-oss-gate.sh
 ```
 
@@ -138,6 +139,20 @@ git push origin v0.8.0
    - `SHA256SUMS.txt`
 
 4. 也可以在 GitHub Actions 页面通过 **Run workflow (`workflow_dispatch`)** 手动输入版本号触发构建。
+
+## 发布失败后如何恢复
+
+macOS 构建任务在签名、公证和装订成功后校验 Sparkle 更新信息，生成校验和，并将上面四个文件保存为同一次运行的构建产物，保留 30 天。独立的 **Publish GitHub Release** 任务按产物 ID 下载，核对构建时记录的清单摘要、文件内容与目标提交，无需 Apple 或 Sparkle 私钥。
+
+遇到 HTTP 500 等服务端错误、408、限流或连接中断，发布脚本会退避并加入随机延迟，含首次请求最多尝试 5 轮。若 GitHub 要求等待超过 120 秒，任务会停止，待限流解除后再重跑。
+
+每轮先查询远端状态。新版本先创建草稿，跳过大小和 SHA-256 一致的文件，补传缺失文件，最后上传 `appcast.xml`。四个文件全部核验后才公开草稿。若上次请求已成功但响应丢失，重试可直接确认结果。
+
+| 情况 | 处理方式 |
+|---|---|
+| 构建任务成功，只有发布任务因临时故障失败 | 在 **Actions** 打开原运行，选择 **Re-run failed jobs**。也可在仓库中执行 `gh run rerun RUN_ID --failed`，将 `RUN_ID` 换成原运行编号。选择 **Re-run all jobs** 会重新签名和公证。 |
+| 标签指向其他提交、预发布状态不符、同名附件摘要不符或无法核验 | 先核对标签、草稿和附件来源。脚本会停止并保留已有文件。仅允许清理上传中断留下的同名零字节 `starter` 占位。已发布版本需要更改内容时，请使用新版本号。 |
+| 旧工作流未保存产物、归档失败、产物已删除或过期 | 无法通过重跑发布任务取回原安装包。确认远端无冲突后，在包含新流程和目标版本清单的提交上重新发起完整构建。 |
 
 ---
 

@@ -17,38 +17,48 @@ on:
         type: boolean
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  build-sign-notarize-release:
-    name: Build, Sign, Notarize & Publish macOS Release
+  build:
+    name: Build, Sign & Notarize macOS Release
+    if: github.event_name != 'push' || !github.event.deleted
     runs-on: macos-15
     timeout-minutes: 120
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      commit: ${{ steps.meta.outputs.commit }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      sums_sha256: ${{ steps.prepare.outputs.sums_sha256 }}
+      artifact_id: ${{ steps.archive.outputs.artifact-id }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Resolve release version and build number
         id: meta
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            RAW_VERSION="${{ inputs.version }}"
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            RAW_VERSION="$INPUT_VERSION"
           else
             RAW_VERSION="${GITHUB_REF_NAME}"
           fi
-          VERSION="${RAW_VERSION#v}"
-          VERSION="${VERSION#V}"
+          VERSION="${RAW_VERSION#[vV]}"
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Invalid SemVer release version: ${RAW_VERSION}"
+            echo "::error::Invalid SemVer release version."
             exit 1
           fi
           TAG="v${VERSION}"
@@ -65,12 +75,13 @@ jobs:
           PYVERSION
           )"
           IS_PRERELEASE="false"
-          if [[ "$VERSION" == *"-"* ]] || [ "${{ inputs.prerelease }}" = "true" ]; then
+          if [[ "$VERSION" == *"-"* ]] || [ "$INPUT_PRERELEASE" = "true" ]; then
             IS_PRERELEASE="true"
           fi
           {
             echo "version=${VERSION}"
             echo "tag=${TAG}"
+            echo "commit=$(git rev-parse HEAD)"
             echo "build=${BUILD_NUMBER}"
             echo "prerelease=${IS_PRERELEASE}"
           } >> "$GITHUB_OUTPUT"
@@ -131,6 +142,9 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/verify-oss-gate.sh --tracked-only
+
+      - name: Test release recovery offline
+        run: python3 -B -m unittest discover -s scripts/tests -p 'test_publish_release*.py'
 
       - name: Import Apple Developer ID certificate into ephemeral keychain
         id: keychain
@@ -227,80 +241,23 @@ jobs:
             --create-dmg \
             --generate-appcast
 
-      - name: Verify appcast.xml and generate SHA256SUMS.txt
-        shell: bash
-        run: |
-          set -euo pipefail
-          VERSION="${{ steps.meta.outputs.version }}"
-          TAG="${{ steps.meta.outputs.tag }}"
-          ZIP_NAME="EdgeDeck-${VERSION}.zip"
-          DMG_NAME="EdgeDeck-${VERSION}.dmg"
+      - name: Verify Sparkle appcast and generate checksums
+        id: prepare
+        run: python3 -B scripts/publish_release.py prepare
 
-          test -f "dist/${ZIP_NAME}"
-          test -f "dist/${DMG_NAME}"
-          test -f "dist/appcast.xml"
-
-          # Validate appcast XML, EdDSA signature, and exact GitHub Release download URL.
-          python3 -B - "dist/appcast.xml" "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${ZIP_NAME}" <<'PYEOF'
-          import sys
-          import xml.etree.ElementTree as ET
-          from pathlib import Path
-
-          appcast_path = Path(sys.argv[1])
-          expected_url = sys.argv[2]
-          text = appcast_path.read_text(encoding="utf-8")
-          ET.fromstring(text)
-          if "edSignature=" not in text:
-              raise SystemExit("ERROR: appcast.xml is missing sparkle:edSignature attribute")
-          if expected_url not in text:
-              raise SystemExit(f"ERROR: appcast.xml does not contain expected enclosure URL: {expected_url}")
-          print("Verified appcast.xml XML validity, EdDSA signature, and enclosure URL.")
-          PYEOF
-
-          (
-            cd dist
-            shasum -a 256 "$ZIP_NAME" "$DMG_NAME" "appcast.xml" > SHA256SUMS.txt
-          )
-          cat dist/SHA256SUMS.txt
-
-      - name: Create or update GitHub Release with release artifacts
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          TAG="${{ steps.meta.outputs.tag }}"
-          VERSION="${{ steps.meta.outputs.version }}"
-          IS_PRERELEASE="${{ steps.meta.outputs.prerelease }}"
-
-          ASSETS=(
-            "dist/EdgeDeck-${VERSION}.zip"
-            "dist/EdgeDeck-${VERSION}.dmg"
-            "dist/SHA256SUMS.txt"
-            "dist/appcast.xml"
-          )
-
-          EXISTING_TAG_SHA="$(git rev-list -n 1 "$TAG" 2>/dev/null || true)"
-          if [ -n "$EXISTING_TAG_SHA" ] && [ "$EXISTING_TAG_SHA" != "$GITHUB_SHA" ]; then
-            echo "::error::Existing release tag does not identify the tested revision."
-            exit 1
-          fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${ASSETS[@]}" --clobber
-          else
-            # macOS ships Bash 3.2: under set -u, expanding an empty array
-            # is an error. Keep the command argument array nonempty.
-            RELEASE_ARGS=(
-              release create "$TAG" "${ASSETS[@]}"
-              --title "EdgeDeck ${TAG}"
-              --target "$GITHUB_SHA"
-              --generate-notes
-            )
-            if [ "$IS_PRERELEASE" = "true" ]; then
-              RELEASE_ARGS+=(--prerelease)
-            fi
-            gh "${RELEASE_ARGS[@]}"
-          fi
+      - name: Save signed release files for recovery
+        id: archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: EdgeDeck-${{ steps.meta.outputs.tag }}-signed-${{ github.run_attempt }}
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+          path: |
+            dist/EdgeDeck-${{ steps.meta.outputs.version }}.zip
+            dist/EdgeDeck-${{ steps.meta.outputs.version }}.dmg
+            dist/SHA256SUMS.txt
+            dist/appcast.xml
 
       - name: Clean up ephemeral signing keychain & temporary secrets
         if: always()
@@ -311,3 +268,55 @@ jobs:
           if [ -n "${{ steps.keychain.outputs.keychain_path }}" ] && [ -f "${{ steps.keychain.outputs.keychain_path }}" ]; then
             security delete-keychain "${{ steps.keychain.outputs.keychain_path }}" || true
           fi
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: write
+    # Manual dispatch and tag pushes can refer to the same release.
+    concurrency:
+      group: publish-edgedeck-${{ needs.build.outputs.tag }}
+      cancel-in-progress: false
+
+    steps:
+      - name: Require the signed artifact from this build
+        env:
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
+          RELEASE_COMMIT: ${{ needs.build.outputs.commit }}
+          SUMS_SHA256: ${{ needs.build.outputs.sums_sha256 }}
+        run: |
+          if ! [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ && "$SUMS_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Missing or invalid signed build outputs. Cannot recover this release."
+            exit 1
+          fi
+
+      - name: Checkout the tested revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.commit }}
+          persist-credentials: false
+
+      - name: Restore the signed files by immutable artifact ID
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          path: dist
+
+      - name: Verify files and resume publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ needs.build.outputs.commit }}
+          RELEASE_PRERELEASE: ${{ needs.build.outputs.prerelease }}
+          EXPECTED_SUMS_SHA256: ${{ needs.build.outputs.sums_sha256 }}
+        run: python3 -B scripts/publish_release.py publish
+
+      - name: Explain how to resume
+        if: failure()
+        run: |
+          echo 'For transient failures, choose **Re-run failed jobs** on this run to reuse the signed files. Check conflicts before retrying. See docs/RELEASE-SIGNING-SETUP.md.' >> "$GITHUB_STEP_SUMMARY"
