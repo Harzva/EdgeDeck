@@ -10,9 +10,8 @@ private struct EdgeIslandDropFramesPreferenceKey: PreferenceKey {
     }
 }
 
-/// Observable runtime model backing EdgeDeck's 3-state tiered Top Dynamic Island:
-/// `.compact` (menu-bar height circular character avatar pill) -> `.peek` (88–100pt top-edge skin banner reveal)
-/// -> `.expanded` (128–144pt full top skin banner, staged files list, quick-send & Top Shelf).
+/// A click opens the complete island from its menu-bar strip. The intermediate
+/// banner layout remains available for explicit skin preview snapshots.
 @MainActor
 public final class EdgeDynamicIslandModel: ObservableObject {
     @Published public var state: EdgeDynamicIslandExpansionState = .compact
@@ -451,6 +450,12 @@ struct EdgeDynamicIslandView: View {
         switch model.state {
         case .compact:
             compactRow
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("展开顶部灵动岛")
+                .accessibilityValue(compactTitleText)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { onPrimaryTap() }
+                .accessibilityIdentifier("edgedeck.island.expand")
         case .peek:
             peekContent
         case .expanded:
@@ -544,7 +549,7 @@ struct EdgeDynamicIslandView: View {
             .background(Capsule(style: .continuous).fill(tokens.accent))
     }
 
-    // MARK: - 2. Peek State (88–100pt Hover Skin Banner Reveal + Upper Identity Band + Lower Drop & Quick-Send Band)
+    // MARK: - 2. Peek State (88–100pt Skin Banner Preview + Upper Identity Band + Lower Drop & Quick-Send Band)
 
     private var peekContent: some View {
         VStack(alignment: .leading, spacing: isNotchDisplay ? 8 : 7) {
@@ -846,6 +851,8 @@ struct EdgeDynamicIslandView: View {
         }
         .buttonStyle(.plain)
         .help("收起回顶部极简头像条")
+        .accessibilityLabel("收起顶部灵动岛")
+        .accessibilityIdentifier("edgedeck.island.collapse")
     }
 
     private var dragGripHandle: some View {

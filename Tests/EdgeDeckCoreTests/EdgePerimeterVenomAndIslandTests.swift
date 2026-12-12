@@ -5,40 +5,11 @@ import XCTest
 
 final class EdgePerimeterVenomAndIslandTests: XCTestCase {
 
-    func testIslandWaitsForTheTopEdgeAndUsesSideDwell() {
-        let frame = CGRect(x: -1080, y: 1175, width: 300, height: 25)
-        var gate = EdgeIslandDwell()
-        for point in [CGPoint(x: -900, y: 1185), CGPoint(x: -900, y: 1197),
-                      CGPoint(x: -1100, y: 1199), CGPoint(x: -900, y: 1201)] {
-            XCTAssertEqual(gate.move(to: point, in: frame, delayMs: 240), .none)
-        }
-        let top = CGPoint(x: -900, y: 1199)
-        guard case let .scheduleDwell(generation, ms) = gate.move(to: top, in: frame, delayMs: 240) else {
-            return XCTFail("Moving from the menu bar to the bezel should arm the preview")
-        }
-        XCTAssertEqual(ms, 240)
-        XCTAssertEqual(gate.move(to: CGPoint(x: -895, y: 1200), in: frame, delayMs: 240), .none)
-        XCTAssertTrue(gate.complete(generation: generation))
-        XCTAssertFalse(gate.complete(generation: generation))
-    }
-
-    func testIslandCancelsHorizontalPassUntilTheNextContact() {
-        let frame = CGRect(x: 50, y: 875, width: 300, height: 25)
-        var gate = EdgeIslandDwell()
-        let top = CGPoint(x: 65, y: 899)
-        guard case let .scheduleDwell(old, _) = gate.move(to: top, in: frame, delayMs: 180) else {
-            return XCTFail("Expected first contact")
-        }
-        XCTAssertEqual(gate.move(to: CGPoint(x: 90, y: 900), in: frame, delayMs: 180), .cancelDwell)
-        XCTAssertEqual(gate.move(to: CGPoint(x: 180, y: 899), in: frame, delayMs: 180), .none)
-        XCTAssertFalse(gate.complete(generation: old))
-        XCTAssertEqual(gate.move(to: CGPoint(x: 180, y: 890), in: frame, delayMs: 180), .none)
-        guard case let .scheduleDwell(new, _) = gate.move(to: top, in: frame, delayMs: 180) else {
-            return XCTFail("Expected re-entry to rearm the preview")
-        }
-        XCTAssertFalse(gate.complete(generation: old))
-        XCTAssertEqual(gate.move(to: CGPoint(x: 65, y: 895), in: frame, delayMs: 180), .cancelDwell)
-        XCTAssertFalse(gate.complete(generation: new))
+    func testSingleClickOpensFullIslandWithoutPreviewAndNextClickClosesIt() {
+        let initial = EdgeDynamicIslandExpansionState.compact
+        XCTAssertEqual(initial.afterPrimaryClick, .expanded)
+        XCTAssertEqual(initial.afterPrimaryClick.afterPrimaryClick, initial)
+        XCTAssertEqual(EdgeDynamicIslandExpansionState.peek.afterPrimaryClick, .expanded)
     }
 
     func testCompactIslandFitsMenuBarAcrossDisplaysAndHiddenMenu() {

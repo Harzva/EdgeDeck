@@ -2,26 +2,31 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-/// Progressive 3-state tiered expansion lifecycle for EdgeDeck's top-pinned Dynamic Island:
+/// Layout states for EdgeDeck's top-pinned Dynamic Island:
 /// - `.compact` (menu-bar height): Restrained top razor pill with circular character avatar badge & neon ring.
-/// - `.peek` (`88–100pt`): Hover liquid expansion revealing the top character skin banner artwork,
+/// - `.peek` (`88–100pt`): Explicit skin preview showing the top character skin banner artwork,
 ///   current skin / tri-edge set header, drop slot & quick-send pills.
 /// - `.expanded` (`128–144pt`): Click / drag-in expansion revealing full top skin banner artwork,
 ///   staged files preview list, expanded quick-send targets & one-click `Top Shelf` trigger.
 public enum EdgeDynamicIslandExpansionState: String, CaseIterable, Codable, Identifiable, Sendable {
     /// Restrained top-pinned strip (menu-bar height) with circular character avatar badge & Drop indicator.
     case compact
-    /// Hover fluid liquid expansion (`88–100pt`) revealing top skin banner artwork, Drop slot & quick-send pills.
+    /// Skin preview (`88–100pt`) revealing top skin banner artwork, Drop slot & quick-send pills.
     case peek
     /// Click / drag-in full expansion (`128–144pt`) with top skin banner, staged files list, quick-send & Top Shelf button.
     case expanded
 
     public var id: String { rawValue }
 
+    /// A single click always bypasses the snapshot-only preview layout.
+    public var afterPrimaryClick: Self {
+        self == .expanded ? .compact : .expanded
+    }
+
     public var displayName: String {
         switch self {
         case .compact: return "贴顶灵动头像条"
-        case .peek: return "触顶预览"
+        case .peek: return "皮肤预览"
         case .expanded: return "完整空投皮肤工作带"
         }
     }
@@ -119,40 +124,6 @@ public struct EdgeNotchSpec: Equatable, Sendable {
             auxiliaryRightWidth: target.auxiliaryTopRightArea?.width,
             backingScaleFactor: target.backingScaleFactor
         )
-    }
-}
-
-/// A horizontal pass along the bezel cancels the entire contact. The pointer
-/// has to leave the top band before another dwell can start.
-public struct EdgeIslandDwell: Sendable {
-    private var dwell = EdgeDwellStateMachine()
-    private var contactX: CGFloat?
-
-    public init() {}
-
-    public mutating func move(to point: CGPoint, in frame: CGRect, delayMs: Int) -> EdgeDwellStateMachine.Action {
-        guard point.x >= frame.minX, point.x < frame.maxX,
-              point.y >= frame.maxY - 2, point.y <= frame.maxY else {
-            return reset()
-        }
-        if let contactX {
-            if abs(point.x - contactX) > 8 && dwell.isPointerInside {
-                return dwell.pointerExited()
-            }
-            return .none
-        }
-        contactX = point.x
-        return dwell.pointerEntered(delayMs: delayMs)
-    }
-
-    @discardableResult
-    public mutating func reset() -> EdgeDwellStateMachine.Action {
-        contactX = nil
-        return dwell.isPointerInside ? dwell.pointerExited() : .none
-    }
-
-    public mutating func complete(generation: UInt64) -> Bool {
-        dwell.dwellCompleted(generation: generation) == .fire
     }
 }
 
@@ -285,7 +256,7 @@ public struct EdgeDynamicIslandLayout: Equatable, Sendable {
 public enum EdgeDynamicIslandGeometry {
     /// Allowed height range for `.compact` (restrained avatar badge pill).
     public static let compactHeightRange: ClosedRange<CGFloat> = 18...40
-    /// Allowed height range for `.peek` (hover character skin banner reveal).
+    /// Allowed height range for `.peek` (skin banner preview).
     public static let peekHeightRange: ClosedRange<CGFloat> = 88...100
     /// Allowed height range for `.expanded` (full top skin banner + staged files + Top Shelf).
     public static let expandedHeightRange: ClosedRange<CGFloat> = 128...144
@@ -352,7 +323,7 @@ public enum EdgeDynamicIslandGeometry {
             )
 
         case .peek:
-            // Hover fluid liquid expansion (88–100pt tall) revealing top character skin banner artwork + 2-band controls
+            // Skin preview (88–100pt tall) revealing top character skin banner artwork + 2-band controls
             let flareH: CGFloat = 24
             let flareR: CGFloat = 18
             let notchW = useNotchCutout ? notch.physicalNotchWidth : 0

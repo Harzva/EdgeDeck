@@ -1,10 +1,27 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import EdgeDeck
 @testable import EdgeDeckCore
 
 @MainActor
 final class EdgeDynamicIslandTriEdgeTests: XCTestCase {
+
+    func testIslandTracksEntryAndExitWithoutArmingMotionPreview() throws {
+        _ = NSApplication.shared
+        let view = EdgeDynamicIslandContainerView(frame: NSRect(x: 0, y: 0, width: 320, height: 30))
+        view.updateTrackingAreas()
+        let tracking = try XCTUnwrap(view.trackingAreas.first { $0.owner === view })
+        XCTAssertTrue(tracking.options.contains(.mouseEnteredAndExited))
+        XCTAssertFalse(tracking.options.contains(.mouseMoved))
+        XCTAssertTrue(view.registeredDraggedTypes.contains(.fileURL))
+    }
+
+    func testIslandAcceptsTheFirstClickWhileAnotherAppIsActive() {
+        _ = NSApplication.shared
+        let view = EdgeDynamicIslandHostingView(rootView: AnyView(EmptyView()))
+        XCTAssertTrue(view.acceptsFirstMouse(for: nil))
+    }
 
     func testIslandFocalAvatarAndBannerCropsFollowAlignmentAcrossTriEdgeTopSkins() throws {
         let repoRoot = URL(fileURLWithPath: #filePath)

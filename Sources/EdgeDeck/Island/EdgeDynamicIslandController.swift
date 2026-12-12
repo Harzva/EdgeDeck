@@ -10,9 +10,15 @@ private final class EdgeDynamicIslandPanel: NSPanel {
 }
 
 @MainActor
-private final class EdgeDynamicIslandContainerView: NSView {
+final class EdgeDynamicIslandHostingView: NSHostingView<AnyView> {
+    // The island is a non-activating panel. The first click belongs to the
+    // island even when another application has keyboard focus.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+@MainActor
+final class EdgeDynamicIslandContainerView: NSView {
     var onMouseEntered: (@MainActor () -> Void)?
-    var onMouseMoved: (@MainActor () -> Void)?
     var onMouseExited: (@MainActor () -> Void)?
     var onDragEnteredOrUpdated: (@MainActor (CGPoint) -> Void)?
     var onDragExitedOrEnded: (@MainActor () -> Void)?
@@ -62,7 +68,7 @@ private final class EdgeDynamicIslandContainerView: NSView {
         }
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
@@ -72,10 +78,6 @@ private final class EdgeDynamicIslandContainerView: NSView {
 
     override func mouseEntered(with event: NSEvent) {
         onMouseEntered?()
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        onMouseMoved?()
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -115,10 +117,8 @@ private final class EdgeDynamicIslandContainerView: NSView {
     }
 }
 
-/// Top-Pinned 3-State Dynamic Island Controller:
-/// `.compact` (menu bar) -> `.peek` (`88–100pt` after dwelling at the bezel)
-/// -> `.expanded` (`128–144pt` full skin banner, staged files list, quick-send targets & Top Shelf),
-/// with live tri-edge skin sync and 3-side outer-perimeter Venom liquid linkage.
+/// A click or a supported drag entering the island opens the full shelf.
+/// Pointer tracking only manages dismissal after the pointer leaves.
 @MainActor
 public final class EdgeDynamicIslandController: NSObject {
     public static let shared = EdgeDynamicIslandController()
@@ -147,10 +147,8 @@ public final class EdgeDynamicIslandController: NSObject {
 
     private var cancellables: Set<AnyCancellable> = []
     private var screenObserver: NSObjectProtocol?
-    private var edgeDwell = EdgeIslandDwell()
     private var globalClickOutsideMonitor: Any?
 
-    private var hoverExpandTask: Task<Void, Never>?
     private var hoverCollapseTask: Task<Void, Never>?
     private var noticeClearTask: Task<Void, Never>?
     private var isMouseInside = false
@@ -234,7 +232,6 @@ public final class EdgeDynamicIslandController: NSObject {
 
     private func hideIsland() {
         isMouseInside = false
-        cancelTopDwell()
         hoverCollapseTask?.cancel()
         hoverCollapseTask = nil
         removeGlobalClickOutsideMonitor()
@@ -284,7 +281,6 @@ public final class EdgeDynamicIslandController: NSObject {
 
     public func transition(to nextState: EdgeDynamicIslandExpansionState, animated: Bool = true) {
         guard model.state != nextState else { return }
-        cancelTopDwell()
         if nextState == .compact { perimeterVenomController.detach() }
         model.state = nextState
         if nextState == .expanded {
@@ -558,7 +554,7 @@ public final class EdgeDynamicIslandController: NSObject {
         }
     }
 
-    // MARK: - Panel Layout, Hover Dwell & Outer-Perimeter Venom Linkage
+    // MARK: - Panel Layout & Outer-Perimeter Venom Linkage
 
     private func currentTelemetry() -> EdgeDynamicIslandTelemetrySnapshot {
         EdgeDynamicIslandTelemetrySnapshot(
@@ -671,7 +667,6 @@ public final class EdgeDynamicIslandController: NSObject {
             backing: .buffered,
             defer: false
         )
-        created.acceptsMouseMovedEvents = true
         created.isOpaque = false
         created.backgroundColor = .clear
         created.hasShadow = false
@@ -684,9 +679,6 @@ public final class EdgeDynamicIslandController: NSObject {
         container.autoresizingMask = [.width, .height]
         container.onMouseEntered = { [weak self] in
             self?.handleMouseEntered()
-        }
-        container.onMouseMoved = { [weak self] in
-            self?.trackTopDwell()
         }
         container.onMouseExited = { [weak self] in
             self?.handleMouseExited()
@@ -719,12 +711,7 @@ public final class EdgeDynamicIslandController: NSObject {
             model: model,
             onPrimaryTap: { [weak self] in
                 guard let self else { return }
-                switch self.model.state {
-                case .compact, .peek:
-                    self.transition(to: .expanded, animated: true)
-                case .expanded:
-                    self.transition(to: .compact, animated: true)
-                }
+                self.transition(to: self.model.state.afterPrimaryClick, animated: true)
             },
             onPasteClipboardDrop: { [weak self] in
                 self?.handlePasteClipboardDrop()
@@ -773,7 +760,7 @@ public final class EdgeDynamicIslandController: NSObject {
         if let hostingView {
             hostingView.rootView = root
         } else {
-            let host = NSHostingView(rootView: root)
+            let host = EdgeDynamicIslandHostingView(rootView: root)
             host.frame = container.bounds
             host.autoresizingMask = [.width, .height]
             container.addSubview(host)
@@ -792,7 +779,6 @@ public final class EdgeDynamicIslandController: NSObject {
         if !isRepositioningDrag {
             isRepositioningDrag = true
             model.isRepositioning = true
-            cancelTopDwell()
             hoverCollapseTask?.cancel()
             hoverCollapseTask = nil
             dragStartScreenX = mouseX
@@ -863,63 +849,16 @@ public final class EdgeDynamicIslandController: NSObject {
         flashNotice("已居中重置位置")
     }
 
-    // MARK: - Hover & Drag Wake Lifecycle
+    // MARK: - Pointer Exit & Drag Lifecycle
 
     private func handleMouseEntered() {
         isMouseInside = true
         hoverCollapseTask?.cancel()
         hoverCollapseTask = nil
-        trackTopDwell()
-    }
-
-    private func cancelTopDwell() {
-        edgeDwell.reset()
-        hoverExpandTask?.cancel()
-        hoverExpandTask = nil
-    }
-
-    private var canPreview: Bool {
-        isStarted && isVisible && isMouseInside && !isSuppressedByTopDrawer
-            && preferences?.dynamicIslandEnabled == true && model.state == .compact
-            && !model.isDropTargeted && !isRepositioningDrag && NSEvent.pressedMouseButtons == 0
-    }
-
-    private func trackTopDwell() {
-        guard canPreview, let preferences else {
-            cancelTopDwell()
-            return
-        }
-        let frame = model.layout.frame
-        let action = edgeDwell.move(to: NSEvent.mouseLocation, in: frame, delayMs: preferences.edgeTriggerDwellMs)
-        switch action {
-        case let .scheduleDwell(generation, delayMs):
-            hoverExpandTask?.cancel()
-            hoverExpandTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(delayMs))
-                guard !Task.isCancelled, let self else { return }
-                self.hoverExpandTask = nil
-                guard self.canPreview, self.model.layout.frame == frame else {
-                    self.edgeDwell.reset()
-                    return
-                }
-                // Recheck even if AppKit coalesced the last mouseMoved event.
-                _ = self.edgeDwell.move(to: NSEvent.mouseLocation, in: frame, delayMs: delayMs)
-                if self.edgeDwell.complete(generation: generation) {
-                    self.transition(to: .peek, animated: true)
-                }
-            }
-        case .cancelDwell:
-            // Keep the cancelled contact until the pointer leaves the bezel.
-            hoverExpandTask?.cancel()
-            hoverExpandTask = nil
-        case .none, .fire:
-            break
-        }
     }
 
     private func handleMouseExited() {
         isMouseInside = false
-        cancelTopDwell()
         guard !model.isDropTargeted && !isRepositioningDrag else { return }
         switch model.state {
         case .peek:
@@ -950,7 +889,6 @@ public final class EdgeDynamicIslandController: NSObject {
     }
 
     private func handleDragEnteredOrUpdated(_ topLeftPoint: CGPoint) {
-        cancelTopDwell()
         hoverCollapseTask?.cancel()
         hoverCollapseTask = nil
         if !model.isDropTargeted {
@@ -1005,7 +943,6 @@ public final class EdgeDynamicIslandController: NSObject {
             .sink { [weak self] _, _, _ in
                 Task { @MainActor [weak self] in
                     guard let self, !self.isRepositioningDrag else { return }
-                    self.cancelTopDwell()
                     self.syncVisibilityAndLayout(animated: true)
                 }
             }
