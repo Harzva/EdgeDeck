@@ -55,6 +55,10 @@ public struct EdgeAppPaths: Equatable, Sendable {
         screenshotsDirectory.appendingPathComponent("Staging", isDirectory: true)
     }
 
+    public var systemScreenshotsDirectory: URL {
+        screenshotsDirectory.appendingPathComponent("System", isDirectory: true)
+    }
+
     public var screenshotsImportedDirectory: URL {
         screenshotsDirectory.appendingPathComponent("Imported", isDirectory: true)
     }

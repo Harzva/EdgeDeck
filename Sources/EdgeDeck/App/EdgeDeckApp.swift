@@ -661,6 +661,7 @@ final class EdgeDeckCoordinator: ObservableObject {
     private(set) var drawerControllers: [EdgeDockSide: EdgeDrawerController]
     private(set) var venomControllers: [EdgeDockSide: EdgeVenomOverlayController]
     private var hoverSensors: [EdgeDockSide: EdgeHoverSensor]
+    private lazy var systemScreenshots = EdgeSystemScreenshotReceiver(store: screenshotStore)
     private lazy var imageDropArc = EdgeImageDropArcController(screenshotStore: screenshotStore, paths: paths)
     private let hotkeyManager = EdgeGlobalHotkeyManager()
     private var cancellables: Set<AnyCancellable> = []
@@ -895,6 +896,7 @@ final class EdgeDeckCoordinator: ObservableObject {
         }
 
         startFileWatchCoordinator()
+        systemScreenshots.start()
         EdgeMacActivityMonitor.shared.start()
         EdgeClipboardHistoryMonitor.shared.start()
         extensionManager.onBeforeInvoke = { extID, actionID in
@@ -1074,6 +1076,7 @@ final class EdgeDeckCoordinator: ObservableObject {
         cancellables.removeAll()
         screenshotHighlightClearTask?.cancel()
         screenshotHighlightClearTask = nil
+        systemScreenshots.stop()
         screenshotStore.onNewScreenshotsDetected = nil
         fileWatchCoordinator.stop()
         hotkeyManager.stop()
@@ -1267,7 +1270,11 @@ final class EdgeDeckCoordinator: ObservableObject {
 
         switch preferences.screenshotAutoCopyMode {
         case .image:
-            _ = EdgeScreenshotShelfStore.copyImagesToPasteboard(newItems)
+            // The OS put this screenshot on the clipboard already. In particular,
+            // never overwrite a newer copy while the volume is being indexed.
+            if screenshotStore.incomingSystemScreenshot == nil {
+                _ = EdgeScreenshotShelfStore.copyImagesToPasteboard(newItems)
+            }
         case .filePath:
             _ = EdgeScreenshotShelfStore.copyPathsToPasteboard(newItems)
         case .none:

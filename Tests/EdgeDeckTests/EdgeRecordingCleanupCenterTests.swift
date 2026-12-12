@@ -1,3 +1,4 @@
+import EdgeDeckCore
 import Foundation
 import XCTest
 @testable import EdgeDeck
@@ -23,7 +24,7 @@ final class EdgeRecordingCleanupCenterTests: XCTestCase {
         let source = folder.appendingPathComponent("样片.mp4")
         let original = Data("source".utf8)
         try original.write(to: source)
-        let center = EdgeRecordingCleanupCenter(defaults: defaults) { _, output, args in
+        let center = EdgeRecordingCleanupCenter(defaults: defaults, paths: EdgeAppPaths(baseURL: folder)) { _, output, args in
             try Data((args.isEmpty ? "auto" : args.joined(separator: " ")).utf8).write(to: output)
             return args.isEmpty ? "outer_frame" : "manual"
         }
@@ -40,7 +41,7 @@ final class EdgeRecordingCleanupCenterTests: XCTestCase {
         XCTAssertEqual(center.summary(for: source), "已按选区导出")
         XCTAssertEqual(try String(contentsOf: revised, encoding: .utf8), "--crop 5,3,200,100 --keep 0.25,1.75")
         XCTAssertEqual(try String(contentsOf: first, encoding: .utf8), "auto")
-        XCTAssertEqual(EdgeRecordingCleanupCenter(defaults: defaults).output(for: source), revised)
+        XCTAssertEqual(EdgeRecordingCleanupCenter(defaults: defaults, paths: EdgeAppPaths(baseURL: folder)).output(for: source), revised)
         center.clean(source, regenerate: true)
         try await waitForFinish(center, source)
         let third = try XCTUnwrap(center.output(for: source))
@@ -55,7 +56,10 @@ final class EdgeRecordingCleanupCenterTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let source = folder.appendingPathComponent("review.mp4")
         try Data([1]).write(to: source)
-        let center = EdgeRecordingCleanupCenter { _, output, args in
+        let suite = "io.edgedeck.test.manual-cleanup.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let center = EdgeRecordingCleanupCenter(defaults: defaults, paths: EdgeAppPaths(baseURL: folder)) { _, output, args in
             guard !args.isEmpty else { throw NSError(domain: "fixture", code: 1, userInfo: [NSLocalizedDescriptionKey: "请手选裁框"]) }
             try Data([2]).write(to: output)
             return nil

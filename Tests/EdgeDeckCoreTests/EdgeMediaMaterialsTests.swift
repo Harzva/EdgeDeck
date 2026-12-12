@@ -346,6 +346,7 @@ final class EdgeMediaMaterialsTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeScript.path)
 
         let downloader = EdgeMediaDownloader(
+            paths: EdgeAppPaths(baseURL: tempRoot, homeDirectoryURL: tempRoot),
             ytdlpLocator: { fakeScript.path },
             ffmpegLocator: { nil }
         )

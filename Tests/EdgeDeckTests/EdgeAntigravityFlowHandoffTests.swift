@@ -48,7 +48,7 @@ final class EdgeAntigravityFlowHandoffTests: XCTestCase {
         let source = folder.appendingPathComponent("clip.mp4")
         try Data("source-mp4".utf8).write(to: source)
 
-        let center = EdgeRecordingCleanupCenter(defaults: defaults) { _, output, _ in
+        let center = EdgeRecordingCleanupCenter(defaults: defaults, paths: EdgeAppPaths(baseURL: folder)) { _, output, _ in
             try Data("cleaned-mp4".utf8).write(to: output)
             return "outer_frame"
         }
@@ -113,7 +113,7 @@ final class EdgeAntigravityFlowHandoffTests: XCTestCase {
         let source = folder.appendingPathComponent("clip_fail.mp4")
         try Data("source-mp4".utf8).write(to: source)
 
-        let center = EdgeRecordingCleanupCenter(defaults: defaults) { _, _, _ in
+        let center = EdgeRecordingCleanupCenter(defaults: defaults, paths: EdgeAppPaths(baseURL: folder)) { _, _, _ in
             throw NSError(
                 domain: "fixture",
                 code: 1,

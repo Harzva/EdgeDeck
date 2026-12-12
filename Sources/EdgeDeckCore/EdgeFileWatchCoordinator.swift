@@ -214,6 +214,7 @@ public final class EdgeFileWatchCoordinator: ObservableObject {
             paths.screenshotsImportedDirectory,
         ]
         if paths.hasMediaLocation {
+            screenshotRoots.append(paths.systemScreenshotsDirectory)
             for directory in screenshotRoots {
                 try? paths.ensureMediaDirectory(directory)
             }

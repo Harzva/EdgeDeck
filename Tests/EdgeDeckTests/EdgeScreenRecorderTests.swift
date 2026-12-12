@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreGraphics
 import CoreVideo
+import EdgeDeckCore
 import Foundation
 import AppKit
 import ImageIO
@@ -27,7 +28,7 @@ final class EdgeScreenRecorderTests: XCTestCase {
         let mp4URL = tempRoot.appendingPathComponent("sample.mp4", isDirectory: false)
         try makeSyntheticMP4(at: mp4URL, width: 160, height: 120, frameCount: 6, fps: 6)
 
-        let gifURL = try await EdgeGIFExporter.exportGIF(from: mp4URL, fps: 8, maxWidth: 160)
+        let gifURL = try await EdgeGIFExporter.exportGIF(from: mp4URL, fps: 8, maxWidth: 160, paths: EdgeAppPaths(baseURL: tempRoot, homeDirectoryURL: tempRoot))
         XCTAssertTrue(FileManager.default.fileExists(atPath: gifURL.path))
 
         let data = try Data(contentsOf: gifURL)
@@ -42,7 +43,7 @@ final class EdgeScreenRecorderTests: XCTestCase {
     func testMediaThumbnailCacheExtractsImageFromMP4AndGIF() async throws {
         let mp4URL = tempRoot.appendingPathComponent("thumb.mp4", isDirectory: false)
         try makeSyntheticMP4(at: mp4URL, width: 160, height: 120, frameCount: 6, fps: 6)
-        let gifURL = try await EdgeGIFExporter.exportGIF(from: mp4URL, fps: 8, maxWidth: 160)
+        let gifURL = try await EdgeGIFExporter.exportGIF(from: mp4URL, fps: 8, maxWidth: 160, paths: EdgeAppPaths(baseURL: tempRoot, homeDirectoryURL: tempRoot))
 
         let mp4Thumb = await EdgeMediaThumbnailCache.shared.thumbnail(for: mp4URL, maxPixelSize: 120)
         XCTAssertNotNil(mp4Thumb)
@@ -218,7 +219,8 @@ final class EdgeScreenRecorderTests: XCTestCase {
             width: 160,
             height: 120,
             capturesAudio: false,
-            windowCrop: nil
+            windowCrop: nil,
+            paths: EdgeAppPaths(baseURL: tempRoot, homeDirectoryURL: tempRoot)
         )
         cancelPipeline.armGate { _, _ in }
         XCTAssertFalse(cancelPipeline.hasStartedSession)
@@ -232,7 +234,8 @@ final class EdgeScreenRecorderTests: XCTestCase {
             width: 160,
             height: 120,
             capturesAudio: false,
-            windowCrop: nil
+            windowCrop: nil,
+            paths: EdgeAppPaths(baseURL: tempRoot, homeDirectoryURL: tempRoot)
         )
         finishPipeline.armGate { _, _ in }
         XCTAssertFalse(finishPipeline.hasStartedSession)

@@ -372,6 +372,9 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
             (.staging, paths.screenshotsStagingDirectory),
             (.imported, effectiveImportedDirectory),
         ]
+        if paths.hasMediaLocation {
+            sources.append((.systemNonTCC, paths.systemScreenshotsDirectory))
+        }
         if paths.hasMediaLocation, let customImportedFolderURL {
             // The custom folder remains a readable source, never a second write destination.
             sources.append((.imported, customImportedFolderURL))
@@ -562,6 +565,38 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         customImportedFolderURL = nil
         lastStatusMessage = "已恢复默认图片导入目录"
         refreshNow()
+    }
+
+    /// Only the native capture completion path calls this. Manual pasteboard imports
+    /// remain separate and must never re-trigger a drawer or a post-capture action.
+    public private(set) var incomingSystemScreenshot: URL?
+
+    @discardableResult
+    public func saveSystemScreenshotPNG(_ data: Data) throws -> URL {
+        guard paths.hasMediaLocation else {
+            throw EdgeScreenshotError.io("请先选择媒体保存位置。")
+        }
+        let directory = paths.systemScreenshotsDirectory
+        try checkStorage(directory: directory, requiredBytes: Int64(data.count))
+        let date = DateFormatter()
+        date.locale = Locale(identifier: "en_US_POSIX")
+        date.dateFormat = "yyyy-MM-dd HH.mm.ss.SSS"
+        let file = directory.appendingPathComponent("截屏\(date.string(from: Date()))-\(UUID().uuidString.prefix(8)).png")
+        do {
+            try data.write(to: file, options: .atomic)
+        } catch {
+            let message = "截图仍在剪贴板，未能写入媒体目录。\(error.localizedDescription)"
+            lastErrorMessage = message
+            throw EdgeScreenshotError.io(message)
+        }
+        incomingSystemScreenshot = file
+        defer { incomingSystemScreenshot = nil }
+        let initial = !hasCompletedInitialScan
+        refreshNow()
+        if initial, let item = items.first(where: { $0.url.path == file.path }) {
+            onNewScreenshotsDetected?([item])
+        }
+        return file
     }
 
     /// Manually captures an image from `pasteboard` ONLY when explicitly triggered by user action.

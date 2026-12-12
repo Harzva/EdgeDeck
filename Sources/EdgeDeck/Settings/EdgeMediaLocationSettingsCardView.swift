@@ -11,9 +11,13 @@ internal struct EdgeMediaLocationSettingsCardView: View {
     @State private var isAvailable = false
     @State private var freeBytes: Int64 = 0
     @State private var statusMessage = "正在检查存储位置…"
+    @State private var systemScreenshotTargetIsClipboard = false
     @State private var isMigrating = false
     @State private var feedbackMessage: String?
     @State private var feedbackIsError = false
+
+    @AppStorage("EdgeDeck.saveSystemClipboardScreenshots")
+    private var saveSystemClipboardScreenshots = false
 
     private var paths: EdgeAppPaths { .shared }
 
@@ -68,10 +72,30 @@ internal struct EdgeMediaLocationSettingsCardView: View {
                 }
                 .foregroundStyle(isAvailable ? tokens.secondaryText : tokens.tertiaryText)
 
-                Text("配置后，截图、剪贴板图片、导入图片、收藏图片、录屏、GIF 和净版视频会保存在这里。系统截图仍由 macOS 决定保存位置，EdgeDeck 只读取你授权的目录。")
+                Text("配置后，截图、剪贴板图片、导入图片、收藏图片、录屏、GIF 和净版视频会保存在这里。系统截图的保存方式和位置仍由 macOS 决定。")
                     .font(.system(size: 10))
                     .foregroundStyle(tokens.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
+
+                if paths.hasMediaLocation,
+                   systemScreenshotTargetIsClipboard || saveSystemClipboardScreenshots {
+                    Toggle(isOn: $saveSystemClipboardScreenshots) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("自动保存系统截图")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(tokens.primaryText)
+                            Text("系统截图目标为剪贴板时，EdgeDeck 运行中会在系统截图完成后识别新截图并存入媒体位置。普通复制图片不会保存；关闭后，系统剪贴板照常可用。")
+                                .font(.system(size: 10))
+                                .foregroundStyle(tokens.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .accessibilityLabel("自动保存系统截图")
+                    .accessibilityHint("仅识别系统截屏，不保存普通复制的图片。关闭后不影响系统剪贴板。")
+                    .accessibilityIdentifier("edgedeck.media.saveSystemClipboardScreenshots")
+                }
 
                 Text("外置存储不可用时，相关写入会停止，不会改存到内置盘。")
                     .font(.system(size: 10, weight: .medium))
@@ -134,6 +158,9 @@ internal struct EdgeMediaLocationSettingsCardView: View {
         isAvailable = status.available
         freeBytes = status.freeBytes
         statusMessage = status.message
+        let screenshotDefaults = UserDefaults(suiteName: "com.apple.screencapture")
+        systemScreenshotTargetIsClipboard =
+            (screenshotDefaults?.string(forKey: "target-screenshot") ?? screenshotDefaults?.string(forKey: "target")) == "clipboard"
     }
 
     private func chooseMediaLocation() {

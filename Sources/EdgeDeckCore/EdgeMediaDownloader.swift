@@ -18,13 +18,16 @@ public final class EdgeMediaDownloader: ObservableObject {
 
     private var activeBoxes: [UUID: DownloadProcessBox] = [:]
 
+    private let mediaPaths: EdgeAppPaths
     private let ytdlpLocator: @Sendable () -> String?
     private let ffmpegLocator: @Sendable () -> String?
 
     public init(
+        paths: EdgeAppPaths = .shared,
         ytdlpLocator: @escaping @Sendable () -> String? = { EdgeMediaDownloader.locateYTDLP() },
         ffmpegLocator: @escaping @Sendable () -> String? = { EdgeMediaDownloader.locateFFmpeg() }
     ) {
+        self.mediaPaths = paths
         self.ytdlpLocator = ytdlpLocator
         self.ffmpegLocator = ffmpegLocator
     }
@@ -198,7 +201,7 @@ public final class EdgeMediaDownloader: ObservableObject {
             return
         }
 
-        let paths = EdgeAppPaths.shared
+        let paths = mediaPaths
         let targetDir = ((paths.hasMediaLocation ? nil : outputDirectory) ?? paths.mediaDownloadsDirectory).standardizedFileURL
         // Keep partial files and outdated downloads out of yt-dlp's output cache.
         let stagingDir = targetDir.appendingPathComponent(".edgedeck-\(UUID().uuidString)", isDirectory: true)

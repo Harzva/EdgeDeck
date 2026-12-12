@@ -163,7 +163,7 @@ final class EdgePostCaptureActionsTests: XCTestCase {
         let store = EdgePostCaptureActionStore(defaults: defaults)
         store.selectAction(id: EdgePostCaptureAction.builtInRecordingAntigravityFlowID, for: .recording)
 
-        let center = EdgeRecordingCleanupCenter(defaults: defaults) { _, output, _ in
+        let center = EdgeRecordingCleanupCenter(defaults: defaults, paths: EdgeAppPaths(baseURL: folder)) { _, output, _ in
             try Data("cleaned".utf8).write(to: output)
             return "outer_frame"
         }
