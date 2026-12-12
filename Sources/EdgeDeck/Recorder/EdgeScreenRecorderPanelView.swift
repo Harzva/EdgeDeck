@@ -263,20 +263,25 @@ internal struct EdgeScreenRecorderPanelView: View {
             .accessibilityIdentifier("edgedeck.recorder.refresh")
 
             Button {
-                chooseCustomOutputFolder()
+                if recordingStore.paths.hasMediaLocation {
+                    openRecordingDirectory()
+                } else {
+                    chooseCustomOutputFolder()
+                }
             } label: {
                 Image(systemName: "folder.badge.gearshape")
                     .font(.system(size: 10.5, weight: .semibold))
             }
             .buttonStyle(EdgeIconButtonStyle(size: 24))
-            .help("点击自定义录屏保存目录，右键打开当前目录\n当前：\(recordingStore.effectiveOutputDirectory.path)")
+            .help(recordingStore.paths.hasMediaLocation
+                ? "打开录屏保存目录\n当前：\(recordingStore.effectiveOutputDirectory.path)"
+                : "点击自定义录屏保存目录，右键打开当前目录\n当前：\(recordingStore.effectiveOutputDirectory.path)")
             .contextMenu {
-                Button("自定义保存目录…") { chooseCustomOutputFolder() }
-                Button("在访达打开录屏目录") {
-                    _ = try? recordingStore.ensureOutputDirectory()
-                    NSWorkspace.shared.open(recordingStore.effectiveOutputDirectory)
+                if !recordingStore.paths.hasMediaLocation {
+                    Button("自定义保存目录…") { chooseCustomOutputFolder() }
                 }
-                if recordingStore.customOutputFolderURL != nil {
+                Button("在访达打开录屏目录") { openRecordingDirectory() }
+                if !recordingStore.paths.hasMediaLocation, recordingStore.customOutputFolderURL != nil {
                     Button("恢复默认录屏目录") {
                         recordingStore.clearCustomOutputFolder()
                         onStatusFeedback("已恢复默认录屏目录", "info")
@@ -1157,6 +1162,7 @@ internal struct EdgeScreenRecorderPanelView: View {
     }
 
     private func chooseCustomOutputFolder() {
+        guard !recordingStore.paths.hasMediaLocation else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -1166,6 +1172,22 @@ internal struct EdgeScreenRecorderPanelView: View {
         if panel.runModal() == .OK, let url = panel.url {
             recordingStore.setCustomOutputFolder(url)
             onStatusFeedback("已设置录屏目录：\(url.lastPathComponent)", "ok")
+        }
+    }
+
+    private func openRecordingDirectory() {
+        if recordingStore.paths.hasMediaLocation {
+            let status = recordingStore.paths.mediaStatus()
+            guard status.available else {
+                onStatusFeedback(status.message, "warn")
+                return
+            }
+        }
+        do {
+            let directory = try recordingStore.ensureOutputDirectory()
+            NSWorkspace.shared.open(directory)
+        } catch {
+            onStatusFeedback(error.localizedDescription, "warn")
         }
     }
 

@@ -1228,7 +1228,14 @@ final class EdgeDeckCoordinator: ObservableObject {
         ].compactMap { $0 }
         fileWatchCoordinator.start(
             screenshotDirectories: nonTCC,
-            authorizedScreenshotDirectories: authorized
+            authorizedScreenshotDirectories: authorized,
+            currentScreenshotDirectories: { [weak self] in
+                guard let self else { return ([], []) }
+                return (
+                    self.nonTCCScreenshotWatchDirectories(),
+                    [self.screenshotStore.authorizedFolderURL, self.screenshotStore.customImportedFolderURL].compactMap { $0 }
+                )
+            }
         ) { [weak self] categories in
             guard let self else { return }
             if categories.contains(.skins) {

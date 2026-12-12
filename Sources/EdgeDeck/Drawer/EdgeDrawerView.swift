@@ -1888,6 +1888,7 @@ public struct EdgeDrawerView: View {
 
                     VStack(spacing: 10) {
                         permissionsSettingsCard
+                        EdgeMediaLocationSettingsCardView()
                         EdgeAppUpdateSettingsRow(
                             updateManager: appUpdater,
                             autoCheckEnabled: $preferences.autoCheckAppUpdates
@@ -1903,6 +1904,7 @@ public struct EdgeDrawerView: View {
             } else {
                 VStack(spacing: 10) {
                     permissionsSettingsCard
+                    EdgeMediaLocationSettingsCardView()
                     EdgeAppUpdateSettingsRow(
                         updateManager: appUpdater,
                         autoCheckEnabled: $preferences.autoCheckAppUpdates

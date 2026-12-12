@@ -1,6 +1,6 @@
 import Foundation
 
-/// Canonical directory layout rooted at `~/Library/Application Support/EdgeDeck/`.
+/// Lightweight app state stays local. Media follows the independently selected volume.
 /// Supports injectable `baseURL` and `homeDirectoryURL` for deterministic, isolated tests.
 public struct EdgeAppPaths: Equatable, Sendable {
     public static let shared = EdgeAppPaths()
@@ -48,7 +48,7 @@ public struct EdgeAppPaths: Equatable, Sendable {
     }
 
     public var screenshotsDirectory: URL {
-        baseURL.appendingPathComponent("Screenshots", isDirectory: true)
+        mediaRootURL.appendingPathComponent("Screenshots", isDirectory: true)
     }
 
     public var screenshotsStagingDirectory: URL {
@@ -64,21 +64,21 @@ public struct EdgeAppPaths: Equatable, Sendable {
     }
 
     public var recordingsDirectory: URL {
-        baseURL.appendingPathComponent("Recordings", isDirectory: true)
+        mediaRootURL.appendingPathComponent("Recordings", isDirectory: true)
     }
 
     public var mediaDownloadsDirectory: URL {
-        baseURL.appendingPathComponent("MediaDownloads", isDirectory: true)
+        mediaRootURL.appendingPathComponent("MediaDownloads", isDirectory: true)
     }
 
     public var dropRelayDirectory: URL {
-        baseURL.appendingPathComponent("DropRelay", isDirectory: true)
+        mediaRootURL.appendingPathComponent("DropRelay", isDirectory: true)
     }
 
-    /// Managed APFS-isolated Staging Shelf root (`~/Library/Application Support/EdgeDeck/Staging/`).
+    /// Managed Staging Shelf root on the active media volume.
     /// Each staged item receives its own `<item-uuid>/` sandbox folder so `WKWebView` read access is strictly scoped.
     public var stagingDirectory: URL {
-        baseURL.appendingPathComponent("Staging", isDirectory: true)
+        mediaRootURL.appendingPathComponent("Staging", isDirectory: true)
     }
 
     public func stagingItemDirectory(for itemID: UUID) -> URL {
@@ -127,15 +127,21 @@ public struct EdgeAppPaths: Equatable, Sendable {
             extensionConfigsDirectory,
             skinsDirectory,
             iconPacksDirectory,
+            schemasDirectory,
+        ]
+        for directory in directories {
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        // Starting the app and working with preferences must not require an attached drive.
+        guard !hasMediaLocation else { return }
+        for directory in [
             screenshotsStagingDirectory,
             screenshotsImportedDirectory,
             screenshotsPinnedDirectory,
             stagingDirectory,
             recordingsDirectory,
             mediaDownloadsDirectory,
-            schemasDirectory,
-        ]
-        for directory in directories {
+        ] {
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         }
     }
@@ -145,7 +151,7 @@ public struct EdgeAppPaths: Equatable, Sendable {
     public func systemScreencaptureLocation(
         defaults: UserDefaults? = UserDefaults(suiteName: "com.apple.screencapture")
     ) -> URL {
-        if let raw = defaults?.string(forKey: "location")?.trimmingCharacters(in: .whitespacesAndNewlines),
+        if let raw = (defaults?.string(forKey: "location-screenshot") ?? defaults?.string(forKey: "location"))?.trimmingCharacters(in: .whitespacesAndNewlines),
            !raw.isEmpty {
             let expanded = (raw as NSString).expandingTildeInPath
             return URL(fileURLWithPath: expanded, isDirectory: true).standardizedFileURL

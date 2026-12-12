@@ -1156,14 +1156,16 @@ public struct EdgeWorkspaceDockView: View {
                 }
 
                 Section("路径设置") {
-                    Button("自定义截图目录…") {
+                    Button("授权读取系统截图目录…") {
                         promptCustomScreenshotFolderFromPill()
                     }
-                    Button("自定义图片导入目录…") {
-                        promptCustomImportedFolderFromPill()
-                    }
-                    Button("自定义录屏保存目录…") {
-                        promptCustomRecordingFolderFromPill()
+                    if !screenshotStore.paths.hasMediaLocation {
+                        Button("自定义图片导入目录…") {
+                            promptCustomImportedFolderFromPill()
+                        }
+                        Button("自定义录屏保存目录…") {
+                            promptCustomRecordingFolderFromPill()
+                        }
                     }
                     Button("在访达打开导入目录") {
                         try? screenshotStore.paths.ensureCoreDirectories()
@@ -1174,14 +1176,14 @@ public struct EdgeWorkspaceDockView: View {
                         _ = try? recStore.ensureOutputDirectory()
                         NSWorkspace.shared.open(recStore.effectiveOutputDirectory)
                     }
-                    if screenshotStore.customImportedFolderURL != nil {
+                    if !screenshotStore.paths.hasMediaLocation, screenshotStore.customImportedFolderURL != nil {
                         Button("恢复默认导入目录") {
                             screenshotStore.clearCustomImportedFolder()
                             onScreenshotFolderChanged?()
                             flashStatus("已恢复默认图片导入目录")
                         }
                     }
-                    if EdgeScreenRecordingStore.shared.customOutputFolderURL != nil {
+                    if !screenshotStore.paths.hasMediaLocation, EdgeScreenRecordingStore.shared.customOutputFolderURL != nil {
                         Button("恢复默认录屏目录") {
                             EdgeScreenRecordingStore.shared.clearCustomOutputFolder()
                             flashStatus("已恢复默认录屏保存目录")
@@ -2259,7 +2261,8 @@ public struct EdgeWorkspaceDockView: View {
 
     private func promptCustomScreenshotFolderFromPill() {
         let panel = NSOpenPanel()
-        panel.title = "关联系统截图目录"
+        panel.title = "授权读取系统截图目录"
+        panel.message = "选择 macOS 当前截图保存目录。EdgeDeck 只会在你授权后读取其中的图片，不会修改 macOS 的截图保存位置。"
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false

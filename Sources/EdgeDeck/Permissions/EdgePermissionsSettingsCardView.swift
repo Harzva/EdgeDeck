@@ -252,7 +252,7 @@ public struct EdgePermissionsSettingsCardView: View {
                 screenshotStore: screenshotStore,
                 onChanged: onScreenshotFolderChanged
             ) {
-                onStatusNotice?("已关联截图目录：\(url.lastPathComponent)")
+                onStatusNotice?("已授权 EdgeDeck 读取截图目录：\(url.lastPathComponent)")
             }
         case .zeroTCCCore:
             break

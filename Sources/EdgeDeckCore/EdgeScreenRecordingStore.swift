@@ -104,6 +104,7 @@ public final class EdgeScreenRecordingStore: ObservableObject {
     public let paths: EdgeAppPaths
     public let preferences: EdgeDeckPreferences
     private let fileManager: FileManager
+    private var mediaChanges: AnyCancellable?
 
     public init(
         paths: EdgeAppPaths = .shared,
@@ -114,6 +115,9 @@ public final class EdgeScreenRecordingStore: ObservableObject {
         self.preferences = preferences
         self.fileManager = fileManager
         loadIndex()
+        mediaChanges = NotificationCenter.default.publisher(for: .edgeMediaLocationDidChange)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refresh() }
     }
 
     public var indexFileURL: URL {
@@ -121,17 +125,14 @@ public final class EdgeScreenRecordingStore: ObservableObject {
     }
 
     public var customOutputFolderURL: URL? {
-        guard let raw = preferences.recordingOutputFolderPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+        guard !paths.hasMediaLocation,
+              let raw = preferences.recordingOutputFolderPath?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty else {
             return nil
         }
-        let candidate = URL(fileURLWithPath: (raw as NSString).expandingTildeInPath, isDirectory: true)
+        // An offline selection must not silently become the local default.
+        return URL(fileURLWithPath: (raw as NSString).expandingTildeInPath, isDirectory: true)
             .standardizedFileURL
-        var isDir: ObjCBool = false
-        guard fileManager.fileExists(atPath: candidate.path, isDirectory: &isDir), isDir.boolValue else {
-            return nil
-        }
-        return candidate
     }
 
     public var effectiveOutputDirectory: URL {
@@ -139,9 +140,19 @@ public final class EdgeScreenRecordingStore: ObservableObject {
     }
 
     public func ensureOutputDirectory() throws -> URL {
-        let dir = effectiveOutputDirectory
-        try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
+        if let custom = customOutputFolderURL {
+            var isDirectory: ObjCBool = false
+            guard fileManager.fileExists(atPath: custom.path, isDirectory: &isDirectory),
+                  isDirectory.boolValue, fileManager.isWritableFile(atPath: custom.path) else {
+                throw NSError(domain: "EdgeDeckRecorder", code: 210, userInfo: [
+                    NSLocalizedDescriptionKey: "录屏保存位置不可用，请检查磁盘连接和写入权限。"
+                ])
+            }
+            return custom
+        }
+        let directory = paths.recordingsDirectory
+        try paths.ensureMediaDirectory(directory)
+        return directory
     }
 
     public func setCustomOutputFolder(_ url: URL) {
@@ -155,23 +166,12 @@ public final class EdgeScreenRecordingStore: ObservableObject {
 
     public func refresh() {
         loadIndex()
-        let filtered = items.filter { fileManager.fileExists(atPath: $0.videoPath) }.map { item in
-            var copy = item
-            if let gif = copy.gifPath, !fileManager.fileExists(atPath: gif) {
-                copy.gifPath = nil
-            }
-            return copy
-        }
-        if filtered != items {
-            items = filtered
-            saveIndex()
-        }
     }
 
     public func addRecording(_ item: EdgeRecordingItem) {
         var next = items.filter { $0.id != item.id && $0.videoPath != item.videoPath }
         next.insert(item, at: 0)
-        if next.count > Self.maxStoredItems {
+        if !paths.hasMediaLocation, next.count > Self.maxStoredItems {
             next = Array(next.prefix(Self.maxStoredItems))
         }
         items = next
@@ -190,7 +190,8 @@ public final class EdgeScreenRecordingStore: ObservableObject {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         let removed = items[idx]
         if removeFiles {
-            try? fileManager.removeItem(at: removed.videoURL)
+            guard (try? paths.validateMediaStorage()) != nil,
+                  (try? fileManager.removeItem(at: removed.videoURL)) != nil else { return }
             if let gifURL = removed.gifURL {
                 try? fileManager.removeItem(at: gifURL)
             }
@@ -206,7 +207,8 @@ public final class EdgeScreenRecordingStore: ObservableObject {
         windowTitle: String?,
         date: Date = Date()
     ) -> URL {
-        let dir = (try? ensureOutputDirectory()) ?? effectiveOutputDirectory
+        // Naming is side-effect free. The recorder must preflight the volume before opening a writer.
+        let dir = effectiveOutputDirectory
         let rawLabel = (appName?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
             ?? (windowTitle?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
             ?? "Screen"
@@ -235,7 +237,9 @@ public final class EdgeScreenRecordingStore: ObservableObject {
         guard let decoded = try? decoder.decode([EdgeRecordingItem].self, from: data) else {
             return
         }
-        items = decoded.filter { fileManager.fileExists(atPath: $0.videoPath) }
+        // An unavailable file is not evidence of deletion. Retain both the MP4 and GIF
+        // references so that a detached drive can be remounted without rebuilding the index.
+        items = decoded
     }
 
     private func saveIndex() {

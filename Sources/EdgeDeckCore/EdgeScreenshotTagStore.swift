@@ -86,16 +86,25 @@ public final class EdgeScreenshotTagStore: ObservableObject {
     }
 
     private var undoSnapshot: UndoSnapshot?
+    private var locationObserver: AnyCancellable?
 
     public init(storageURL: URL? = nil, paths: EdgeAppPaths = .shared) {
         if let storageURL {
             self.storageURL = storageURL.standardizedFileURL
         } else {
-            self.storageURL = paths.screenshotsDirectory
+            self.storageURL = paths.baseURL.appendingPathComponent("Screenshots", isDirectory: true)
                 .appendingPathComponent("screenshot-tags.json", isDirectory: false)
                 .standardizedFileURL
         }
         loadFromDisk()
+        locationObserver = NotificationCenter.default.publisher(for: .edgeMediaLocationDidChange)
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.undoSnapshot = nil
+                    self?.lastUndoDescription = nil
+                    self?.loadFromDisk()
+                }
+            }
     }
 
     // MARK: - Tag Lifecycle

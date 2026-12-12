@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import CoreGraphics
+import EdgeDeckCore
 
 /// Owns cleanup jobs independently of the recorder panel's lifetime.
 @MainActor
@@ -15,13 +16,15 @@ final class EdgeRecordingCleanupCenter: ObservableObject {
     private var completionObservers: [UUID: @MainActor (URL, Result<URL, Error>) -> Void] = [:]
     private let queue = DispatchQueue(label: "io.edgedeck.recording-cleanup", qos: .utility)
     private let runner: Runner
+    private let paths: EdgeAppPaths
     private let defaults: UserDefaults
     private static let summaryKey = "EdgeDeck.recordingCleanupSummaries"
     private static let editedOutputs = "EdgeDeck.manualCleanRecordingOutputs"
 
-    init(defaults: UserDefaults = .standard, runner: @escaping Runner = { try EdgeRecordingCleanupCenter.runBundledTool($0, $1, $2) }) {
-        self.runner = runner
+    init(defaults: UserDefaults = .standard, paths: EdgeAppPaths = .shared, runner: Runner? = nil) {
+        self.paths = paths
         self.defaults = defaults
+        self.runner = runner ?? { try EdgeRecordingCleanupCenter.runBundledTool($0, $1, $2, paths: paths) }
     }
 
     func isWorking(_ source: URL) -> Bool {
@@ -55,8 +58,14 @@ final class EdgeRecordingCleanupCenter: ObservableObject {
         let key = source.standardizedFileURL
         if case let .ready(url) = jobs[key], Self.isUsable(url, for: key) { return url }
         if let saved = defaults.dictionary(forKey: Self.editedOutputs)?[key.path] as? String {
-            let url = key.deletingLastPathComponent().appendingPathComponent(saved)
-            if url.lastPathComponent == saved, Self.isUsable(url, for: key) { return url }
+            if saved.hasPrefix("/") {
+                let url = URL(fileURLWithPath: saved)
+                if Self.isUsable(url, for: key) { return url }
+            } else {
+                // Previous releases kept the filename relative to its source movie.
+                let url = key.deletingLastPathComponent().appendingPathComponent(saved)
+                if url.lastPathComponent == saved, Self.isUsable(url, for: key) { return url }
+            }
         }
         let url = Self.destination(for: key)
         return Self.isUsable(url, for: key) ? url : nil
@@ -99,18 +108,34 @@ final class EdgeRecordingCleanupCenter: ObservableObject {
     private func enqueue(_ source: URL, arguments: [String]) {
         let key = source.standardizedFileURL
         guard !isWorking(key) else { return }
-        var destination = Self.destination(for: key)
-        var suffix = 2
-        while FileManager.default.fileExists(atPath: destination.path) {
-            destination = Self.destination(for: key, suffix: suffix)
-            suffix += 1
-        }
-        let resultURL = destination
         jobs[key] = .working
         let run = runner
+        let paths = self.paths
+        let folder = paths.hasMediaLocation ? paths.recordingCleanupDirectory : key.deletingLastPathComponent()
         queue.async { [weak self] in
             do {
-                let mode = try run(key, resultURL, arguments)
+                if paths.hasMediaLocation {
+                    try paths.validateMediaStorage()
+                    let size = try key.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                    try paths.ensureMediaDirectory(folder, requiredBytes: Int64(size))
+                }
+                // Resolve collisions inside the serial queue so simultaneous jobs
+                // with the same source filename never share an output.
+                var candidate = Self.destination(for: key, folder: folder)
+                var suffix = 2
+                while FileManager.default.fileExists(atPath: candidate.path) {
+                    candidate = Self.destination(for: key, folder: folder, suffix: suffix)
+                    suffix += 1
+                }
+                let resultURL = candidate
+                let mode: String?
+                do {
+                    mode = try run(key, resultURL, arguments)
+                } catch {
+                    try paths.validateMediaStorage()
+                    throw error
+                }
+                try paths.validateMediaStorage()
                 guard Self.isUsable(resultURL, for: key) else {
                     throw CleanupFailure("净版文件未完成，请重试。")
                 }
@@ -124,7 +149,7 @@ final class EdgeRecordingCleanupCenter: ObservableObject {
                     }
                     if resultURL != Self.destination(for: key) {
                         var saved = self.defaults.dictionary(forKey: Self.editedOutputs) ?? [:]
-                        saved[key.path] = resultURL.lastPathComponent
+                        saved[key.path] = resultURL.path
                         self.defaults.set(saved, forKey: Self.editedOutputs)
                     }
                     self.notifyCompletion(source: key, result: .success(resultURL))
@@ -141,10 +166,10 @@ final class EdgeRecordingCleanupCenter: ObservableObject {
         }
     }
 
-    private nonisolated static func destination(for source: URL, suffix: Int? = nil) -> URL {
+    private nonisolated static func destination(for source: URL, folder: URL? = nil, suffix: Int? = nil) -> URL {
         let number = suffix.map { "_\($0)" } ?? ""
         let name = source.deletingPathExtension().lastPathComponent + "_净版" + number + ".mp4"
-        return source.deletingLastPathComponent().appendingPathComponent(name)
+        return (folder ?? source.deletingLastPathComponent()).appendingPathComponent(name)
     }
 
     private nonisolated static func isUsable(_ url: URL, for source: URL) -> Bool {
@@ -161,7 +186,9 @@ final class EdgeRecordingCleanupCenter: ObservableObject {
         var errorDescription: String? { message }
     }
 
-    nonisolated static func runBundledTool(_ source: URL, _ output: URL, _ arguments: [String]) throws -> String? {
+    nonisolated static func runBundledTool(
+        _ source: URL, _ output: URL, _ arguments: [String], paths: EdgeAppPaths = .shared
+    ) throws -> String? {
         guard let resources = Bundle.main.resourceURL else { throw CleanupFailure("无法定位应用资源。") }
         let script = resources.appendingPathComponent("skills/edgedeck/scripts/recording-cleanup/run.py")
         guard FileManager.default.isReadableFile(atPath: script.path) else {
@@ -173,6 +200,16 @@ final class EdgeRecordingCleanupCenter: ObservableObject {
         var environment = ProcessInfo.processInfo.environment
         let localBin = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin").path
         environment["PATH"] = [localBin, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", environment["PATH"] ?? ""].joined(separator: ":")
+        if paths.hasMediaLocation {
+            let workspace = paths.mediaTemporaryDirectory
+            let cache = paths.recordingCleanupDirectory.appendingPathComponent("uv-cache", isDirectory: true)
+            try paths.ensureMediaDirectory(output.deletingLastPathComponent())
+            try paths.ensureMediaDirectory(workspace)
+            try paths.ensureMediaDirectory(cache)
+            environment["TMPDIR"] = workspace.path
+            environment["UV_CACHE_DIR"] = cache.path
+            environment["EDGEDECK_CLEANUP_WORK"] = workspace.path
+        }
         environment["UV_OFFLINE"] = "1"
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
         task.environment = environment

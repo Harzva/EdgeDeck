@@ -765,14 +765,16 @@ public struct EdgeScreenshotShelfView: View {
             }
 
             Section("路径设置") {
-                Button("自定义截图目录…") {
+                Button("授权读取系统截图目录…") {
                     promptSystemFolderAuthorization()
                 }
-                Button("自定义图片导入目录…") {
-                    promptCustomImportedFolderAuthorization()
-                }
-                Button("自定义录屏保存目录…") {
-                    promptCustomRecordingFolderAuthorization()
+                if !store.paths.hasMediaLocation {
+                    Button("自定义图片导入目录…") {
+                        promptCustomImportedFolderAuthorization()
+                    }
+                    Button("自定义录屏保存目录…") {
+                        promptCustomRecordingFolderAuthorization()
+                    }
                 }
                 Button("在访达打开导入目录") {
                     openImportedDirectory()
@@ -781,12 +783,12 @@ public struct EdgeScreenshotShelfView: View {
                     _ = try? recordingStore.ensureOutputDirectory()
                     NSWorkspace.shared.open(recordingStore.effectiveOutputDirectory)
                 }
-                if store.customImportedFolderURL != nil {
+                if !store.paths.hasMediaLocation, store.customImportedFolderURL != nil {
                     Button("恢复默认导入目录") {
                         resetCustomImportedFolder()
                     }
                 }
-                if recordingStore.customOutputFolderURL != nil {
+                if !store.paths.hasMediaLocation, recordingStore.customOutputFolderURL != nil {
                     Button("恢复默认录屏目录") {
                         recordingStore.clearCustomOutputFolder()
                         showFeedback("已恢复默认录屏保存目录", tone: "info")
@@ -1900,9 +1902,9 @@ public struct EdgeScreenshotShelfView: View {
 
     private func promptSystemFolderAuthorization() {
         let panel = NSOpenPanel()
-        panel.title = "关联系统截图目录"
-        panel.message = "选择 macOS 截图保存目录（如桌面或自定义文件夹），EdgeDeck 仅在你明确授权后读取其中的图片。"
-        panel.prompt = "授权关联"
+        panel.title = "授权读取系统截图目录"
+        panel.message = "选择 macOS 当前截图保存目录。EdgeDeck 只会在你授权后读取其中的图片，不会修改 macOS 的截图保存位置。"
+        panel.prompt = "授权读取"
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
@@ -1912,14 +1914,14 @@ public struct EdgeScreenshotShelfView: View {
         if panel.runModal() == .OK, let selectedURL = panel.url {
             store.authorizeFolder(selectedURL, storeBookmark: true)
             onAuthorizedFolderChanged?()
-            showFeedback("已关联截图目录：\(selectedURL.lastPathComponent)", tone: "ok")
+            showFeedback("已授权 EdgeDeck 读取截图目录：\(selectedURL.lastPathComponent)", tone: "ok")
         }
     }
 
     private func unlinkAuthorizedFolder() {
         store.clearAuthorizedFolder()
         onAuthorizedFolderChanged?()
-        showFeedback("已取消关联外部截图目录", tone: "info")
+        showFeedback("已取消 EdgeDeck 读取外部截图目录的授权", tone: "info")
     }
 
     private func promptCustomImportedFolderAuthorization() {

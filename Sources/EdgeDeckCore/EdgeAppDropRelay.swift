@@ -213,6 +213,16 @@ public enum EdgeAppDropStaging {
         return stdFile.hasPrefix(stdRelay + "/")
     }
 
+    fileprivate static func prepareRelayDirectory(_ directory: URL, requiredBytes: Int64 = 0) throws {
+        let paths = EdgeAppPaths.shared
+        if directory.standardizedFileURL == paths.dropRelayDirectory.standardizedFileURL {
+            try paths.ensureMediaDirectory(directory, requiredBytes: requiredBytes)
+        } else if !FileManager.default.fileExists(atPath: directory.path) {
+            // Callers can inject an isolated relay. Never manufacture its mount or parents.
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        }
+    }
+
     /// Lazily removes files/folders inside `relayDirectory` older than `maxAgeSeconds` (default 24h).
     /// Zero background timers — invoked only on demand during drop staging.
     @discardableResult
@@ -222,6 +232,11 @@ public enum EdgeAppDropStaging {
         now: Date = Date()
     ) -> Int {
         let fm = FileManager.default
+        let paths = EdgeAppPaths.shared
+        if relayDirectory.standardizedFileURL == paths.dropRelayDirectory.standardizedFileURL,
+           paths.hasMediaLocation, (try? paths.validateMediaStorage()) == nil {
+            return 0
+        }
         guard fm.fileExists(atPath: relayDirectory.path),
               let children = try? fm.contentsOfDirectory(
                   at: relayDirectory,
@@ -259,9 +274,10 @@ public enum EdgeAppDropStaging {
         guard fm.fileExists(atPath: standardized.path) else {
             return standardized
         }
-        _ = pruneExpiredStagedFiles(in: relayDirectory, now: now)
         do {
-            try fm.createDirectory(at: relayDirectory, withIntermediateDirectories: true)
+            let byteCount = try standardized.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            try prepareRelayDirectory(relayDirectory, requiredBytes: Int64(byteCount))
+            _ = pruneExpiredStagedFiles(in: relayDirectory, now: now)
             let dest = uniqueStagedURL(originalFilename: standardized.lastPathComponent, in: relayDirectory, now: now)
             try fm.copyItem(at: standardized, to: dest)
             return dest.standardizedFileURL
@@ -282,9 +298,9 @@ public enum EdgeAppDropStaging {
 
     fileprivate static func stageImageBytes(_ data: Data, filename: String, relayDirectory: URL, now: Date = Date()) -> URL? {
         guard !data.isEmpty else { return nil }
-        _ = pruneExpiredStagedFiles(in: relayDirectory, now: now)
         do {
-            try FileManager.default.createDirectory(at: relayDirectory, withIntermediateDirectories: true)
+            try prepareRelayDirectory(relayDirectory, requiredBytes: Int64(data.count))
+            _ = pruneExpiredStagedFiles(in: relayDirectory, now: now)
             let dest = uniqueStagedURL(originalFilename: filename, in: relayDirectory, now: now)
             try data.write(to: dest, options: .atomic)
             return dest.standardizedFileURL
@@ -520,11 +536,12 @@ public enum EdgeAppDropPayloadExtractor {
         // 1. Check for delayed file promises (WeChat / Photos / Mail) FIRST and invoke synchronously!
         if let receivers = pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self], options: nil) as? [NSFilePromiseReceiver],
            !receivers.isEmpty {
-            _ = EdgeAppDropStaging.pruneExpiredStagedFiles(in: relayDirectory)
             let batchDir = relayDirectory
                 .appendingPathComponent("Promise-\(UUID().uuidString.prefix(8).lowercased())", isDirectory: true)
             do {
-                try FileManager.default.createDirectory(at: batchDir, withIntermediateDirectories: true)
+                try EdgeAppDropStaging.prepareRelayDirectory(relayDirectory)
+                _ = EdgeAppDropStaging.pruneExpiredStagedFiles(in: relayDirectory)
+                try FileManager.default.createDirectory(at: batchDir, withIntermediateDirectories: false)
             } catch {
                 return false
             }

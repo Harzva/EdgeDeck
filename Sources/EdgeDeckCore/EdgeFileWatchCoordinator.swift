@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import CoreServices
 import Foundation
@@ -142,6 +143,7 @@ public final class EdgeFileWatchCoordinator: ObservableObject {
     private var onChangeHandler: (@MainActor (Set<EdgeFileWatchCategory>) -> Void)?
     private var nonTCCScreenshotDirs: [URL] = []
     private var authorizedScreenshotDirs: [URL] = []
+    private var volumeObserver: AnyCancellable?
 
     public init(
         paths: EdgeAppPaths = .shared,
@@ -159,11 +161,27 @@ public final class EdgeFileWatchCoordinator: ObservableObject {
     public func start(
         screenshotDirectories: [URL] = [],
         authorizedScreenshotDirectories: [URL] = [],
+        currentScreenshotDirectories: (@MainActor () -> (nonTCC: [URL], authorized: [URL]))? = nil,
         onChange: (@MainActor (Set<EdgeFileWatchCategory>) -> Void)? = nil
     ) {
         self.onChangeHandler = onChange
         self.nonTCCScreenshotDirs = screenshotDirectories
         self.authorizedScreenshotDirs = authorizedScreenshotDirectories
+        let workspace = NSWorkspace.shared.notificationCenter
+        volumeObserver = NotificationCenter.default.publisher(for: .edgeMediaLocationDidChange)
+            .merge(with: workspace.publisher(for: NSWorkspace.didMountNotification),
+                   workspace.publisher(for: NSWorkspace.didUnmountNotification))
+            .debounce(for: .milliseconds(100), scheduler: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                // Re-evaluate bookmarks and system paths even if the stream started offline.
+                if let directories = currentScreenshotDirectories?() {
+                    self.nonTCCScreenshotDirs = directories.nonTCC
+                    self.authorizedScreenshotDirs = directories.authorized
+                }
+                self.rebuildStream()
+                self.enqueue([.screenshots])
+            }
         rebuildStream()
     }
 
@@ -179,6 +197,7 @@ public final class EdgeFileWatchCoordinator: ObservableObject {
     }
 
     public func stop() {
+        volumeObserver = nil
         debounceTask?.cancel()
         debounceTask = nil
         pendingCategories.removeAll()
@@ -192,7 +211,13 @@ public final class EdgeFileWatchCoordinator: ObservableObject {
         var screenshotRoots: [URL] = [
             paths.screenshotsStagingDirectory,
             paths.screenshotsPinnedDirectory,
+            paths.screenshotsImportedDirectory,
         ]
+        if paths.hasMediaLocation {
+            for directory in screenshotRoots {
+                try? paths.ensureMediaDirectory(directory)
+            }
+        }
         if FileManager.default.fileExists(atPath: paths.tendederoScreenshotsDirectory.path),
            !paths.isTCCProtectedDirectory(paths.tendederoScreenshotsDirectory) {
             screenshotRoots.append(paths.tendederoScreenshotsDirectory)
@@ -204,6 +229,9 @@ public final class EdgeFileWatchCoordinator: ObservableObject {
             screenshotRoots.append(dir.standardizedFileURL)
         }
 
+        if paths.hasMediaLocation, (try? paths.validateMediaStorage()) == nil {
+            screenshotRoots.removeAll()
+        }
         let uniqueScreenshots = Self.deduplicateURLs(screenshotRoots)
             .filter { FileManager.default.fileExists(atPath: $0.path) }
 

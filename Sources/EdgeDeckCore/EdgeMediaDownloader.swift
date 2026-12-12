@@ -198,11 +198,12 @@ public final class EdgeMediaDownloader: ObservableObject {
             return
         }
 
-        let targetDir = (outputDirectory ?? EdgeAppPaths.shared.mediaDownloadsDirectory).standardizedFileURL
+        let paths = EdgeAppPaths.shared
+        let targetDir = ((paths.hasMediaLocation ? nil : outputDirectory) ?? paths.mediaDownloadsDirectory).standardizedFileURL
         // Keep partial files and outdated downloads out of yt-dlp's output cache.
         let stagingDir = targetDir.appendingPathComponent(".edgedeck-\(UUID().uuidString)", isDirectory: true)
         do {
-            try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+            try paths.ensureMediaDirectory(stagingDir)
         } catch {
             statesByItemID[itemID] = .failed(message: "无法创建下载目录：\(error.localizedDescription)")
             return
@@ -252,6 +253,9 @@ public final class EdgeMediaDownloader: ObservableObject {
                     guard self.activeBoxes[itemID] === box else { return }
                     if let validationError {
                         self.statesByItemID[itemID] = .failed(message: validationError)
+                    } else if paths.hasMediaLocation && (targetDir != paths.mediaDownloadsDirectory ||
+                               (try? paths.validateMediaStorage()) == nil) {
+                        self.statesByItemID[itemID] = .failed(message: EdgeMediaError.unavailable.localizedDescription)
                     } else {
                         self.statesByItemID[itemID] = Self.saveVerifiedVideo(at: url, to: targetDir)
                     }
@@ -327,7 +331,7 @@ public final class EdgeMediaDownloader: ObservableObject {
     ) -> DownloadState {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executablePath)
-        process.arguments = arguments
+        process.arguments = ["--ignore-config", "--no-cache-dir"] + arguments
 
         var env = ProcessInfo.processInfo.environment
         let extraPaths = [homeLocalBin, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
@@ -338,6 +342,9 @@ public final class EdgeMediaDownloader: ObservableObject {
             mergedPaths.append(entry)
         }
         env["PATH"] = mergedPaths.joined(separator: ":")
+        env["TMPDIR"] = outputDirectory.path
+        env["TMP"] = outputDirectory.path
+        env["TEMP"] = outputDirectory.path
         process.environment = env
 
         let stdoutPipe = Pipe()

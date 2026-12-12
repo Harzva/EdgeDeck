@@ -217,7 +217,7 @@ final class EdgeSCAssetWriterPipeline: NSObject, SCStreamOutput, SCStreamDelegat
 
     private let queue = DispatchQueue(label: "io.edgedeck.recorder.assetwriter")
     private let stateLock = NSLock()
-    private let outputURL: URL
+    private let destination: EdgeRecordingDestination
     private let capturesAudio: Bool
     private let videoWidth: Int
     private let videoHeight: Int
@@ -248,29 +248,25 @@ final class EdgeSCAssetWriterPipeline: NSObject, SCStreamOutput, SCStreamDelegat
 
     var startedAtUptime: TimeInterval? { stateLock.withLock { _startedAtUptime } }
 
-    init(outputURL: URL, width: Int, height: Int, capturesAudio: Bool, windowCrop: EdgeAgentWindowCrop?, manualDurationLimit: Int = 0) throws {
-        self.outputURL = outputURL
+    init(outputURL: URL, width: Int, height: Int, capturesAudio: Bool, windowCrop: EdgeAgentWindowCrop?, manualDurationLimit: Int = 0, paths: EdgeAppPaths = .shared) throws {
+        let bitsPerSecond = max(4_000_000, width * height * 4)
+        let estimatedSeconds = Int64(manualDurationLimit > 0 ? manualDurationLimit : 10)
+        let estimatedBytes = (Int64(bitsPerSecond) + (capturesAudio ? 128_000 : 0)) / 8 * estimatedSeconds
+        destination = try EdgeRecordingDestination(output: outputURL, paths: paths, requiredBytes: estimatedBytes)
         self.videoWidth = width
         self.videoHeight = height
         self.capturesAudio = capturesAudio
         self.windowCrop = windowCrop
         self.manualDurationLimit = max(0, manualDurationLimit)
 
-        try FileManager.default.createDirectory(
-            at: outputURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        if FileManager.default.fileExists(atPath: outputURL.path) {
-            try FileManager.default.removeItem(at: outputURL)
-        }
-
-        let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
+        let writer = try AVAssetWriter(outputURL: destination.temporary, fileType: .mp4)
+        writer.directoryForTemporaryFiles = destination.temporary.deletingLastPathComponent()
         let videoSettings: [String: Any] = [
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: width,
             AVVideoHeightKey: height,
             AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: max(4_000_000, width * height * 4),
+                AVVideoAverageBitRateKey: bitsPerSecond,
                 AVVideoExpectedSourceFrameRateKey: 30,
                 AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
             ],
@@ -446,12 +442,20 @@ final class EdgeSCAssetWriterPipeline: NSObject, SCStreamOutput, SCStreamDelegat
            CMTimeCompare(pts, CMTimeAdd(firstPTS, CMTime(value: Int64(manualDurationLimit), timescale: 1))) >= 0 { return }
 
         if !sessionStarted {
+            do {
+                try destination.validate()
+            } catch {
+                writeError = error
+                onUnexpectedStop?(error)
+                return
+            }
             guard writer.startWriting() else {
                 writeError = writer.error ?? NSError(
                     domain: "EdgeDeckRecorder",
                     code: 102,
                     userInfo: [NSLocalizedDescriptionKey: "无法启动 MP4 写入器"]
                 )
+                onUnexpectedStop?(writeError)
                 return
             }
             writer.startSession(atSourceTime: pts)
@@ -491,7 +495,11 @@ final class EdgeSCAssetWriterPipeline: NSObject, SCStreamOutput, SCStreamDelegat
                 }
             } else if let err = writer.error {
                 writeError = err
+                onUnexpectedStop?(err)
             }
+        } else if let err = writer.error {
+            writeError = err
+            onUnexpectedStop?(err)
         } else {
             droppedFrameCount += 1
         }
@@ -563,7 +571,23 @@ final class EdgeSCAssetWriterPipeline: NSObject, SCStreamOutput, SCStreamDelegat
         }
     }
 
+    func validateStorage() throws {
+        try destination.validate()
+    }
+
     func finish() async throws -> (durationSeconds: Double, width: Int, height: Int) {
+        do {
+            let result = try await finishWriting()
+            try destination.publish()
+            return result
+        } catch {
+            destination.discard()
+            try destination.validate()
+            throw error
+        }
+    }
+
+    private func finishWriting() async throws -> (durationSeconds: Double, width: Int, height: Int) {
         try await withCheckedThrowingContinuation { continuation in
             queue.async { [self] in
                 finishedWriting = true
@@ -575,7 +599,6 @@ final class EdgeSCAssetWriterPipeline: NSObject, SCStreamOutput, SCStreamDelegat
                         assetWriter?.cancelWriting()
                     }
                     assetWriter = nil
-                    try? FileManager.default.removeItem(at: outputURL)
                     continuation.resume(throwing: err)
                     return
                 }
@@ -584,7 +607,6 @@ final class EdgeSCAssetWriterPipeline: NSObject, SCStreamOutput, SCStreamDelegat
                         assetWriter?.cancelWriting()
                     }
                     assetWriter = nil
-                    try? FileManager.default.removeItem(at: outputURL)
                     continuation.resume(
                         throwing: NSError(
                             domain: "EdgeDeckRecorder",
@@ -649,7 +671,7 @@ final class EdgeSCAssetWriterPipeline: NSObject, SCStreamOutput, SCStreamDelegat
                     assetWriter?.cancelWriting()
                 }
                 assetWriter = nil
-                try? FileManager.default.removeItem(at: outputURL)
+                destination.discard()
                 continuation.resume()
             }
         }
@@ -1106,6 +1128,7 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
                 config.channelCount = 2
             }
 
+            _ = try store.ensureOutputDirectory()
             let outputURL = store.generateOutputURL(
                 appName: target.appName,
                 windowTitle: target.windowTitle
@@ -1116,7 +1139,8 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
                 height: outputDims.height,
                 capturesAudio: captureAudio,
                 windowCrop: windowCrop,
-                manualDurationLimit: maxDuration
+                manualDurationLimit: maxDuration,
+                paths: store.paths
             )
             let stream = SCStream(filter: filter, configuration: config, delegate: pipeline)
             self.activeStream = stream
@@ -1256,7 +1280,7 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
             beginRecordingPhase(target: target, maxDuration: maxDuration, writerStartUptime: writerStart)
             return true
         } catch {
-            await cleanupActiveSession(deleteOutput: true)
+            await cleanupActiveSession()
             state = .idle
             return reportStartFailure("无法启动录屏：\(error.localizedDescription)", agentOptions: agentOptions)
         }
@@ -1282,7 +1306,19 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
                 guard let self, case .recording = self.state else { break }
                 let now = ProcessInfo.processInfo.systemUptime
                 let seconds = deadline.elapsed(at: now)
-                if self.elapsedSeconds != seconds { self.elapsedSeconds = seconds }
+                if self.elapsedSeconds != seconds {
+                    self.elapsedSeconds = seconds
+                    if let pipeline = self.activePipeline {
+                        do {
+                            try await Task.detached(priority: .utility) { try pipeline.validateStorage() }.value
+                        } catch {
+                            guard self.activePipeline === pipeline else { break }
+                            self.lastError = "录屏已停止：\(error.localizedDescription)"
+                            await self.stopRecording(cancelled: false)
+                            break
+                        }
+                    }
+                }
                 if deadline.shouldStop(at: now) {
                     await self.stopRecording(cancelled: false)
                     break
@@ -1344,9 +1380,6 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
 
             if cancelled || wasArming {
                 await pipeline?.cancel()
-                if let outputURL {
-                    try? FileManager.default.removeItem(at: outputURL)
-                }
                 self.elapsedSeconds = 0
                 self.state = .idle
                 if self.lastError == nil {
@@ -1370,7 +1403,11 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
 
                 if agentOptions == nil, prefs.recordingAutoExportGIF {
                     self.state = .exportingGIF
-                    gifURL = try? await EdgeGIFExporter.exportGIF(from: outputURL)
+                    do {
+                        gifURL = try await EdgeGIFExporter.exportGIF(from: outputURL, paths: store.paths)
+                    } catch {
+                        self.lastError = "MP4 已保存，GIF 导出失败：\(error.localizedDescription)"
+                    }
                 }
 
                 let item = EdgeRecordingItem(
@@ -1415,7 +1452,6 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
                 self.onRecordingFinished?(item)
                 agentOptions?.onFinish(.saved(item))
             } catch {
-                try? FileManager.default.removeItem(at: outputURL)
                 self.elapsedSeconds = 0
                 self.state = .idle
                 let message = "保存录屏失败：\(error.localizedDescription)"
@@ -1434,7 +1470,7 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
         store: EdgeScreenRecordingStore = .shared
     ) async -> URL? {
         do {
-            let gifURL = try await EdgeGIFExporter.exportGIF(from: item.videoURL)
+            let gifURL = try await EdgeGIFExporter.exportGIF(from: item.videoURL, paths: store.paths)
             store.attachGIF(id: item.id, gifURL: gifURL)
             lastNotice = "已导出 GIF：\(gifURL.lastPathComponent)"
             return gifURL
@@ -1462,7 +1498,7 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
         return false
     }
 
-    private func cleanupActiveSession(deleteOutput: Bool) async {
+    private func cleanupActiveSession() async {
         activePrepareTask?.cancel()
         activePrepareTask = nil
         playbackSyncNotice = nil
@@ -1472,9 +1508,6 @@ public final class EdgeScreenRecorderEngine: ObservableObject {
             try? await stream.stopCapture()
         }
         await activePipeline?.cancel()
-        if deleteOutput, let outputURL = activeOutputURL {
-            try? FileManager.default.removeItem(at: outputURL)
-        }
         activeStream = nil
         activePipeline = nil
         activeOutputURL = nil

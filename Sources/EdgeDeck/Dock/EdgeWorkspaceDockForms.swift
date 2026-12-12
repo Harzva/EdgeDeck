@@ -666,6 +666,8 @@ internal struct EdgeWorkspaceInlineSettingsView: View {
                     onStatusNotice: onStatusNotice
                 )
 
+                EdgeMediaLocationSettingsCardView()
+
                 EdgeAppUpdateSettingsRow(
                     updateManager: appUpdater,
                     autoCheckEnabled: $preferences.autoCheckAppUpdates

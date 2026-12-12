@@ -81,7 +81,7 @@ public enum EdgePermissionKind: String, CaseIterable, Codable, Identifiable, Equ
         case .screenRecording:
             return "用于点选窗口录屏、实时窗口识别与自定义区域录制"
         case .screenshotFolder:
-            return "用于左侧「截图暂存架」自动同步 macOS 系统截图目录"
+            return "用于读取左侧「截图暂存架」中的 macOS 系统截图；不会改变系统截图保存位置"
         case .zeroTCCCore:
             return "贴边呼出、全局快捷键、应用/工程/Git 只读扫描、剪贴板、零拷贝软链均免权限即用"
         }
@@ -383,7 +383,7 @@ public enum EdgePermissionCatalog {
             let folderURL = URL(fileURLWithPath: trimmed, isDirectory: true).standardizedFileURL
             let name = folderURL.lastPathComponent
             let display = name.isEmpty ? folderURL.path : name
-            return (.granted, "已授权目录：\(display)")
+            return (.granted, "已授权读取：\(display)")
         }
 
         let normalizedSystem = systemScreencaptureURL.standardizedFileURL
@@ -391,9 +391,9 @@ public enum EdgePermissionCatalog {
         let display = folderName.isEmpty ? normalizedSystem.path : folderName
 
         if EdgeAppPaths.isTCCProtectedDirectory(normalizedSystem, homeDirectoryURL: homeDirectoryURL) {
-            return (.notGranted, "当前系统截图目录（\(display)）受隐私保护，需手动选择授权")
+            return (.notGranted, "读取系统截图目录（\(display)）受隐私保护，需手动授权")
         }
-        return (.notRequired, "当前系统截图目录（\(display)）无需额外权限，可直接同步")
+        return (.notRequired, "可直接读取系统截图目录（\(display)），不会改变其保存位置")
     }
 
     /// Builds the ordered 4-item permission transparency list from pure read-only inputs.

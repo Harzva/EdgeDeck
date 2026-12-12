@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreGraphics
+import EdgeDeckCore
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -34,17 +35,28 @@ public enum EdgeGIFExporter {
         to gifURL: URL? = nil,
         fps: Int = 12,
         maxWidth: Int = 960,
-        maxDurationSeconds: Double = 30
+        maxDurationSeconds: Double = 30,
+        paths: EdgeAppPaths = .shared
     ) async throws -> URL {
         let clampedFPS = min(max(fps, 4), 24)
         let clampedMaxWidth = min(max(maxWidth, 240), 1920)
         let clampedMaxDuration = min(max(maxDurationSeconds, 1.0), 60.0)
 
+        try paths.validateMediaStorage()
         guard FileManager.default.fileExists(atPath: videoURL.path) else {
             throw EdgeGIFExportError.unreadableVideo
         }
 
-        let targetURL = gifURL ?? videoURL.deletingPathExtension().appendingPathExtension("gif")
+        let folder = paths.hasMediaLocation ? paths.recordingsDirectory : videoURL.deletingLastPathComponent()
+        let stem = videoURL.deletingPathExtension().lastPathComponent
+        var targetURL = gifURL ?? folder.appendingPathComponent(stem + ".gif")
+        if gifURL == nil {
+            var suffix = 2
+            while FileManager.default.fileExists(atPath: targetURL.path) {
+                targetURL = folder.appendingPathComponent("\(stem)-\(suffix).gif")
+                suffix += 1
+            }
+        }
         let asset = AVURLAsset(url: videoURL)
         let loadedDuration = try await asset.load(.duration)
         let totalSeconds = loadedDuration.seconds
@@ -55,6 +67,10 @@ public enum EdgeGIFExporter {
         let effectiveDuration = min(totalSeconds, clampedMaxDuration)
         let frameCount = max(2, min(360, Int((effectiveDuration * Double(clampedFPS)).rounded(.up))))
         let frameDelay = 1.0 / Double(clampedFPS)
+        let file = try EdgeRecordingDestination(
+            output: targetURL, paths: paths, requiredBytes: Int64(frameCount * clampedMaxWidth * clampedMaxWidth)
+        )
+        defer { file.discard() }
 
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
@@ -63,38 +79,6 @@ public enum EdgeGIFExporter {
         generator.requestedTimeToleranceBefore = tolerance
         generator.requestedTimeToleranceAfter = tolerance
 
-        var cgImages: [CGImage] = []
-        cgImages.reserveCapacity(frameCount)
-
-        for idx in 0..<frameCount {
-            if Task.isCancelled {
-                throw CancellationError()
-            }
-            let ratio = frameCount > 1 ? Double(idx) / Double(frameCount - 1) : 0
-            let seconds = min(max(0, ratio * max(0, effectiveDuration - 0.02)), max(0, totalSeconds - 0.02))
-            let cmTime = CMTime(seconds: seconds, preferredTimescale: 600)
-            if let result = try? await generator.image(at: cmTime) {
-                cgImages.append(result.image)
-            }
-        }
-
-        guard !cgImages.isEmpty else {
-            throw EdgeGIFExportError.noFramesExtracted
-        }
-
-        try writeAnimatedGIF(cgImages: cgImages, frameDelay: frameDelay, to: targetURL)
-        return targetURL
-    }
-
-    private static func writeAnimatedGIF(
-        cgImages: [CGImage],
-        frameDelay: Double,
-        to url: URL
-    ) throws {
-        try FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
         let fileProperties: CFDictionary = [
             kCGImagePropertyGIFDictionary: [
                 kCGImagePropertyGIFLoopCount: 0,
@@ -109,21 +93,40 @@ public enum EdgeGIFExporter {
         ] as CFDictionary
 
         guard let destination = CGImageDestinationCreateWithURL(
-            url as CFURL,
+            file.temporary as CFURL,
             UTType.gif.identifier as CFString,
-            cgImages.count,
+            frameCount,
             nil
         ) else {
             throw EdgeGIFExportError.destinationCreationFailed
         }
 
         CGImageDestinationSetProperties(destination, fileProperties)
-        for image in cgImages {
+        // Emit each frame immediately. Keeping all decoded frames can force
+        // several gigabytes of swap while exporting a high-resolution clip.
+        var lastFrame: CGImage?
+        for index in 0..<frameCount {
+            try Task.checkCancellation()
+            if index % clampedFPS == 0 { try file.validate() }
+            let ratio = Double(index) / Double(frameCount - 1)
+            let seconds = ratio * max(0, effectiveDuration - 0.02)
+            let time = CMTime(seconds: seconds, preferredTimescale: 600)
+            do {
+                lastFrame = try await generator.image(at: time).image
+            } catch {
+                try file.validate()
+                guard lastFrame != nil else { throw EdgeGIFExportError.noFramesExtracted }
+            }
+            guard let image = lastFrame else { throw EdgeGIFExportError.noFramesExtracted }
             CGImageDestinationAddImage(destination, image, frameProperties)
         }
-
+        try Task.checkCancellation()
+        try file.validate()
         guard CGImageDestinationFinalize(destination) else {
+            try file.validate()
             throw EdgeGIFExportError.finalizeFailed
         }
+        try file.publish()
+        return targetURL
     }
 }

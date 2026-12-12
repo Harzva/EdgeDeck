@@ -273,6 +273,10 @@ public final class EdgeStagingShelfStore: ObservableObject {
 
         loadPersistedItems()
         _ = clearExpiredItems(now: Date())
+        locationObserver = NotificationCenter.default.publisher(for: .edgeMediaLocationDidChange)
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.loadPersistedItems() }
+            }
     }
 
     // MARK: - 3-Tier Inbound Pasteboard Entry Point
@@ -461,7 +465,7 @@ public final class EdgeStagingShelfStore: ObservableObject {
                 sandboxDir.appendingPathComponent($0.lastPathComponent, isDirectory: true)
             }
 
-            try FileManager.default.createDirectory(at: sandboxDir, withIntermediateDirectories: true)
+            try paths.ensureMediaDirectory(sandboxDir, requiredBytes: totalSize)
 
             let shouldCopySynchronously = totalSize < syncCopyThresholdBytes
 
@@ -590,7 +594,7 @@ public final class EdgeStagingShelfStore: ObservableObject {
             let itemID = UUID()
             let sandboxDir = paths.stagingItemDirectory(for: itemID)
             do {
-                try FileManager.default.createDirectory(at: sandboxDir, withIntermediateDirectories: true)
+                try paths.ensureMediaDirectory(sandboxDir)
             } catch {
                 lastErrorMessage = EdgeStagingError.io(error.localizedDescription).localizedDescription
                 continue
@@ -699,7 +703,7 @@ public final class EdgeStagingShelfStore: ObservableObject {
 
         let itemID = UUID()
         let sandboxDir = paths.stagingItemDirectory(for: itemID)
-        try FileManager.default.createDirectory(at: sandboxDir, withIntermediateDirectories: true)
+        try paths.ensureMediaDirectory(sandboxDir)
 
         let finalData: Data
         let finalExt: String
@@ -784,7 +788,7 @@ public final class EdgeStagingShelfStore: ObservableObject {
 
         let itemID = UUID()
         let sandboxDir = paths.stagingItemDirectory(for: itemID)
-        try FileManager.default.createDirectory(at: sandboxDir, withIntermediateDirectories: true)
+        try paths.ensureMediaDirectory(sandboxDir)
 
         let baseLeaf = Self.sanitizeLeafFilename(resolvedTitle)
         let filename = baseLeaf.lowercased().hasSuffix(".html") || baseLeaf.lowercased().hasSuffix(".htm")
@@ -848,7 +852,7 @@ public final class EdgeStagingShelfStore: ObservableObject {
 
         let itemID = UUID()
         let sandboxDir = paths.stagingItemDirectory(for: itemID)
-        try FileManager.default.createDirectory(at: sandboxDir, withIntermediateDirectories: true)
+        try paths.ensureMediaDirectory(sandboxDir)
 
         let title = Self.derivePlainTextTitle(from: trimmed, suggestedTitle: suggestedTitle)
         let baseLeaf = Self.sanitizeLeafFilename(title)
@@ -950,6 +954,7 @@ public final class EdgeStagingShelfStore: ObservableObject {
     /// its on-disk sandbox directory is deferred for removal until the lock & grace expire so active drags never fail.
     public func deleteItem(id: UUID, now: Date = Date()) {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        do { try paths.validateMediaStorage() } catch { lastErrorMessage = error.localizedDescription; return }
         let removed = items.remove(at: idx)
         evictThumbnail(for: removed.fileURL)
 
@@ -970,12 +975,13 @@ public final class EdgeStagingShelfStore: ObservableObject {
     /// and orphaned sandbox directories. Never deletes `.importing`, pinned, or drag-locked items.
     @discardableResult
     public func clearExpiredItems(now: Date = Date()) -> Int {
+        guard (try? paths.validateMediaStorage()) != nil else { return 0 }
         let fm = FileManager.default
         var removedCount = 0
 
         // 1. Flush deferred deletions whose drag lock + grace window has elapsed
         for (id, sandboxURL) in pendingDeletionSandboxes {
-            if !isDragLocked(id, now: now) {
+            if !isDragLocked(id, now: now), sandboxURL.path == paths.stagingItemDirectory(for: id).path {
                 try? fm.removeItem(at: sandboxURL)
                 pendingDeletionSandboxes.removeValue(forKey: id)
                 removedCount += 1
@@ -988,7 +994,7 @@ public final class EdgeStagingShelfStore: ObservableObject {
         for item in items {
             let isExpired = item.expiresAt <= now
             let isProtected = item.isPinned || item.state == .importing || isDragLocked(item.id, now: now)
-            if isExpired && !isProtected {
+            if isExpired && !isProtected && isCurrentSandbox(item) {
                 evictThumbnail(for: item.fileURL)
                 try? fm.removeItem(at: item.sandboxDirectoryURL)
                 removedCount += 1
@@ -1011,7 +1017,7 @@ public final class EdgeStagingShelfStore: ObservableObject {
             options: [.skipsHiddenFiles]
         ) {
             for child in children {
-                guard child.lastPathComponent != Self.manifestFilename else { continue }
+                guard child.lastPathComponent != Self.manifestFilename, UUID(uuidString: child.lastPathComponent) != nil else { continue }
                 let vals = try? child.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
                 guard vals?.isDirectory == true else { continue }
                 if trackedDirs.contains(child.standardizedFileURL.path) { continue }
@@ -1200,15 +1206,19 @@ public final class EdgeStagingShelfStore: ObservableObject {
         }
     }
 
-    @discardableResult
+    private func isCurrentSandbox(_ item: EdgeStagingItem) -> Bool {
+        item.sandboxDirectoryURL.standardizedFileURL.path == paths.stagingItemDirectory(for: item.id).path
+    }
+
     private func enforceStorageQuota(now: Date) -> Int {
+        guard (try? paths.validateMediaStorage()) != nil else { return 0 }
         var total = items.reduce(Int64(0)) { $0 + $1.fileSizeBytes }
         guard total > maxTotalStorageBytes else { return 0 }
 
         var evicted = 0
         // Evict oldest unlocked, non-pinned, non-importing items first
         let candidates = items
-            .filter { !$0.isPinned && $0.state != .importing && !isDragLocked($0.id, now: now) }
+            .filter { isCurrentSandbox($0) && !$0.isPinned && $0.state != .importing && !isDragLocked($0.id, now: now) }
             .sorted { $0.createdAt < $1.createdAt }
 
         var evictedIDs: Set<UUID> = []
@@ -1227,12 +1237,14 @@ public final class EdgeStagingShelfStore: ObservableObject {
     }
 
     private func ensureStagingDirectoryExists() throws {
-        try FileManager.default.createDirectory(at: paths.stagingDirectory, withIntermediateDirectories: true)
+        try paths.ensureMediaDirectory(paths.stagingDirectory)
     }
 
     private var manifestURL: URL {
-        paths.stagingDirectory.appendingPathComponent(Self.manifestFilename, isDirectory: false)
+        paths.baseURL.appendingPathComponent("Staging", isDirectory: true).appendingPathComponent(Self.manifestFilename, isDirectory: false)
     }
+
+    private var locationObserver: AnyCancellable?
 
     private func loadPersistedItems() {
         let fm = FileManager.default
@@ -1247,13 +1259,13 @@ public final class EdgeStagingShelfStore: ObservableObject {
         }
         // Keep only items whose sandboxed payload still exists on disk (drop crashed `.importing` ghosts).
         items = decoded.filter { item in
-            item.state == .ready && fm.fileExists(atPath: item.fileURL.path)
+            item.state == .ready && (paths.hasMediaLocation || fm.fileExists(atPath: item.fileURL.path))
         }
     }
 
     private func persistManifest() {
         do {
-            try ensureStagingDirectoryExists()
+            try FileManager.default.createDirectory(at: manifestURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             encoder.dateEncodingStrategy = .iso8601

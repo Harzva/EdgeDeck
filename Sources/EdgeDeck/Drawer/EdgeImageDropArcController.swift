@@ -87,6 +87,13 @@ final class EdgeImageDropArcController {
         claude: EdgeAppDropTargetDescriptor?,
         near frame: CGRect
     ) -> Bool {
+        // Use the same injected path policy for both promised files and raw PNGs.
+        do {
+            try paths.ensureMediaDirectory(paths.dropRelayDirectory)
+        } catch {
+            showNotice(error.localizedDescription, near: frame)
+            return false
+        }
         let id = UUID()
         latestDropID = id
         let sourceFileURLs = Self.immediateFileURLs(from: pasteboard)

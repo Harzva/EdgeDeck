@@ -2225,3 +2225,35 @@ public final class EdgeDeckPreferences: ObservableObject {
         return result
     }
 }
+
+extension EdgeDeckPreferences {
+    /// Only rebind permissions for folders managed by EdgeDeck. Unrelated
+    /// user-authorized import and system capture locations remain read-only.
+    func relocateMediaPreferences(_ moves: [String: String]) throws {
+        func relocated(_ old: String?) throws -> (URL, Data)? {
+            guard let old, let path = moves[old] else { return nil }
+            let url = URL(fileURLWithPath: path, isDirectory: true)
+            let bookmark = try url.bookmarkData(options: .withSecurityScope)
+            return (url, bookmark)
+        }
+        let screenshot = try relocated(screenshotAuthorizedFolderPath)
+        let imported = try relocated(customImportedImagesFolderPath)
+        if let (url, data) = screenshot { setAuthorizedScreenshotFolder(url: url, bookmark: data) }
+        if let (url, data) = imported { setCustomImportedImagesFolder(url: url, bookmark: data) }
+        if let old = recordingOutputFolderPath, let new = moves[old] { recordingOutputFolderPath = new }
+        for key in ["EdgeDeck.recordingCleanupSummaries", "EdgeDeck.manualCleanRecordingOutputs"] {
+            guard let old = defaults.dictionary(forKey: key) else { continue }
+            var updated: [String: Any] = [:]
+            for (source, value) in old {
+                let new = moves[source] ?? source
+                guard updated[new] == nil else { throw EdgeMediaError.conflict }
+                if let path = value as? String, let output = moves[path] {
+                    updated[new] = output
+                } else {
+                    updated[new] = value
+                }
+            }
+            defaults.set(updated, forKey: key)
+        }
+    }
+}

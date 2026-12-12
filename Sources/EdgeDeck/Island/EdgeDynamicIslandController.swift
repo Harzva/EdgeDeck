@@ -349,6 +349,14 @@ public final class EdgeDynamicIslandController: NSObject {
         var addedItems: [EdgeIslandDropItem] = []
 
         // 1. Image files or raw screenshots -> import into ScreenshotStore & record in Island Drop Shelf
+        if payload.hasImages, let paths = screenshotStore?.paths, paths.hasMediaLocation {
+            do {
+                try paths.validateMediaStorage()
+            } catch {
+                flashNotice(error.localizedDescription)
+                return
+            }
+        }
         var imageURLs: [URL] = payload.fileURLs.filter {
             EdgeAppDropStaging.isImageExtension($0.pathExtension)
         }
@@ -358,7 +366,13 @@ public final class EdgeDynamicIslandController: NSObject {
             imageURLs = [staged]
         }
         if !imageURLs.isEmpty {
-            let stagedItems = (try? screenshotStore?.stageDroppedImageURLs(imageURLs)) ?? []
+            let stagedItems: [EdgeScreenshotItem]
+            do {
+                stagedItems = try screenshotStore?.stageDroppedImageURLs(imageURLs) ?? []
+            } catch {
+                flashNotice(error.localizedDescription)
+                return
+            }
             if !stagedItems.isEmpty {
                 for item in stagedItems {
                     addedItems.append(

@@ -46,7 +46,7 @@ public enum EdgeScreenshotSource: String, Codable, Equatable, CaseIterable, Send
     }
 }
 
-public struct EdgeScreenshotItem: Equatable, Identifiable, Sendable {
+public struct EdgeScreenshotItem: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public let url: URL
     public let filename: String
@@ -184,10 +184,16 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
     private var selfStagedPaths: Set<String> = []
     private var pinnedOriginByPinnedPath: [String: String] = [:]
 
+    private var locationObserver: AnyCancellable?
+    private var storageError: String?
+
+    // Local metadata only. A missing volume must never look like an empty shelf.
     private var metadataFileURL: URL {
-        paths.screenshotsPinnedDirectory
-            .deletingLastPathComponent()
-            .appendingPathComponent(".shelf-metadata.json", isDirectory: false)
+        paths.baseURL.appendingPathComponent("Screenshots/.shelf-metadata.json", isDirectory: false)
+    }
+
+    private var indexFileURL: URL {
+        paths.baseURL.appendingPathComponent("screenshot-index.json", isDirectory: false)
     }
 
     public var thumbnailCacheTotalCostLimit: Int {
@@ -216,6 +222,29 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         restoreAuthorizedFolderFromPreferences()
         restoreCustomImportedFolderFromPreferences()
         loadShelfMetadata()
+        if paths.hasMediaLocation,
+           let data = try? Data(contentsOf: indexFileURL),
+           let cached = try? JSONDecoder().decode([EdgeScreenshotItem].self, from: data) {
+            items = Self.sortByPinnedAndCustomOrder(
+                cached, customOrderIDs: customOrderIDs, id: \.id, isPinned: \.isPinned,
+                modifiedAt: \.modifiedAt, tieBreaker: \.filename
+            )
+        }
+        locationObserver = NotificationCenter.default.publisher(for: .edgeMediaLocationDidChange)
+            .merge(with: NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.stopSecurityScopedAccess()
+                self.stopImportedSecurityScopedAccess()
+                self.authorizedFolderURL = nil
+                self.customImportedFolderURL = nil
+                self.restoreAuthorizedFolderFromPreferences()
+                self.restoreCustomImportedFolderFromPreferences()
+                self.loadShelfMetadata()
+                self.hasCompletedInitialScan = false
+                self.refreshNow()
+            }
     }
 
     public var systemScreencaptureDirectory: URL {
@@ -223,7 +252,8 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
     }
 
     public var effectiveImportedDirectory: URL {
-        customImportedFolderURL ?? paths.screenshotsImportedDirectory
+        paths.hasMediaLocation ? paths.screenshotsImportedDirectory
+            : (customImportedFolderURL ?? paths.screenshotsImportedDirectory)
     }
 
     /// True when macOS saves screenshots into a TCC-protected folder (`~/Desktop`, `~/Documents`,
@@ -342,6 +372,10 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
             (.staging, paths.screenshotsStagingDirectory),
             (.imported, effectiveImportedDirectory),
         ]
+        if paths.hasMediaLocation, let customImportedFolderURL {
+            // The custom folder remains a readable source, never a second write destination.
+            sources.append((.imported, customImportedFolderURL))
+        }
         let tendedero = paths.tendederoScreenshotsDirectory
         if !paths.isTCCProtectedDirectory(tendedero),
            FileManager.default.fileExists(atPath: tendedero.path) {
@@ -391,6 +425,7 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         coalesceRefreshTask?.cancel()
         coalesceRefreshTask = nil
 
+        guard storageAvailableForScan() else { return [] }
         let sources = activeSourceDirectories()
         var rawDiscovered: [EdgeScreenshotItem] = []
         var seenPaths: Set<String> = []
@@ -402,14 +437,16 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
             }
         }
 
+        // A disconnect in the middle of enumeration must not invalidate any paths.
+        guard storageAvailableForScan() else { return [] }
         let livePinnedIDs = Set(rawDiscovered.filter(\.isPinned).map(\.id))
-        let prunedOrigins = pinnedOriginByPinnedPath.filter { livePinnedIDs.contains($0.key) }
-        if prunedOrigins != pinnedOriginByPinnedPath {
-            pinnedOriginByPinnedPath = prunedOrigins
+        let liveOrigins = pinnedOriginByPinnedPath.filter { livePinnedIDs.contains($0.key) }
+        if !paths.hasMediaLocation, liveOrigins != pinnedOriginByPinnedPath {
+            pinnedOriginByPinnedPath = liveOrigins
             saveShelfMetadata()
         }
 
-        let suppressedOriginPaths = Set(pinnedOriginByPinnedPath.values)
+        let suppressedOriginPaths = Set(liveOrigins.values)
         var pinnedFingerprints: Set<String> = []
         for entry in rawDiscovered where entry.isPinned {
             pinnedFingerprints.insert(Self.dedupFingerprint(for: entry))
@@ -449,6 +486,13 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
 
         knownItemPaths = currentPaths
         selfStagedPaths = selfStagedPaths.intersection(currentPaths)
+        if paths.hasMediaLocation, items != discovered {
+            do {
+                try JSONEncoder().encode(discovered).write(to: indexFileURL, options: .atomic)
+            } catch {
+                lastErrorMessage = "截图索引保存失败：\(error.localizedDescription)"
+            }
+        }
         items = discovered
 
         if !newlyDetected.isEmpty {
@@ -529,7 +573,7 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
             throw EdgeScreenshotError.clipboardConcealed
         }
 
-        try paths.ensureCoreDirectories()
+        try checkStorage()
 
         if let pngData = pasteboard.data(forType: .png),
            let written = try writeStagedImageData(pngData, preferredExtension: "png") {
@@ -568,9 +612,8 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
     /// Multiple dropped images (2+) are grouped in a batch subfolder so they render as a layered stack.
     @discardableResult
     public func stageDroppedImageURLs(_ urls: [URL], applyAutoCopy: Bool = true) throws -> [EdgeScreenshotItem] {
-        try paths.ensureCoreDirectories()
         let importRoot = effectiveImportedDirectory
-        try FileManager.default.createDirectory(at: importRoot, withIntermediateDirectories: true)
+        try checkStorage()
 
         var validURLs: [URL] = []
         for rawURL in urls {
@@ -585,6 +628,10 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         }
         guard !validURLs.isEmpty else { return [] }
 
+        let totalBytes = try validURLs.reduce(Int64(0)) { total, url in
+            total + Int64(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+        }
+        try checkStorage(directory: importRoot, requiredBytes: totalBytes)
         let isMultiBatch = validURLs.count >= 2
         let batchID: String?
         let destinationDirectory: URL
@@ -595,7 +642,7 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
             let suffix = UUID().uuidString.prefix(4).lowercased()
             let folderName = "Batch-\(formatter.string(from: Date()))-\(suffix)"
             let batchURL = importRoot.appendingPathComponent(folderName, isDirectory: true)
-            try FileManager.default.createDirectory(at: batchURL, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: batchURL, withIntermediateDirectories: false)
             batchID = folderName
             destinationDirectory = batchURL
         } else {
@@ -607,14 +654,16 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         var staged: [EdgeScreenshotItem] = []
 
         for url in validURLs {
+            try checkStorage(directory: destinationDirectory)
             let destination = uniqueDestinationURL(
                 forFilename: url.lastPathComponent,
                 in: destinationDirectory
             )
             do {
-                try FileManager.default.copyItem(at: url, to: destination)
+                try FileManager.default.copyItem(at: url.resolvingSymlinksInPath(), to: destination)
             } catch {
-                throw EdgeScreenshotError.io("Unable to import image \(url.lastPathComponent): \(error.localizedDescription)")
+                try checkStorage()
+                throw EdgeScreenshotError.io("图片导入失败：\(url.lastPathComponent)，\(error.localizedDescription)")
             }
             if let item = Self.buildItem(
                 at: destination,
@@ -651,7 +700,7 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         if item.isPinned {
             return item
         }
-        try paths.ensureCoreDirectories()
+        try checkStorage(directory: paths.screenshotsPinnedDirectory, requiredBytes: item.fileSizeBytes)
         let destination = uniqueDestinationURL(
             forFilename: item.filename,
             in: paths.screenshotsPinnedDirectory
@@ -659,7 +708,8 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         do {
             try FileManager.default.copyItem(at: item.url, to: destination)
         } catch {
-            throw EdgeScreenshotError.io("Unable to pin screenshot: \(error.localizedDescription)")
+            try checkStorage()
+            throw EdgeScreenshotError.io("收藏截图失败：\(error.localizedDescription)")
         }
         guard let pinnedItem = Self.buildItem(at: destination, source: .pinned) else {
             throw EdgeScreenshotError.invalidOrIncompleteImage(destination.path)
@@ -681,6 +731,7 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         guard item.isPinned else {
             return item
         }
+        try requireManagedItem(item)
         let manager = FileManager.default
         let cacheKey = Self.thumbnailCacheKey(for: item.url, maxPixelSize: Self.defaultThumbnailMaxPixelSize)
         thumbnailCache.removeObject(forKey: cacheKey)
@@ -689,12 +740,13 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         let restoredID: String
 
         if let originURL = existingOriginURL {
+            try requireManagedItem(item)
             if manager.fileExists(atPath: item.url.path) {
-                try? manager.removeItem(at: item.url)
+                try manager.removeItem(at: item.url)
             }
             restoredID = originURL.standardizedFileURL.path
         } else if manager.fileExists(atPath: item.url.path) {
-            try paths.ensureCoreDirectories()
+            try checkStorage(directory: paths.screenshotsStagingDirectory)
             let destination = uniqueDestinationURL(
                 forFilename: item.filename,
                 in: paths.screenshotsStagingDirectory
@@ -702,12 +754,16 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
             do {
                 try manager.moveItem(at: item.url, to: destination)
             } catch {
-                throw EdgeScreenshotError.io("Unable to unpin screenshot: \(error.localizedDescription)")
+                try checkStorage()
+                throw EdgeScreenshotError.io("取消收藏失败：\(error.localizedDescription)")
             }
             let standardizedDest = destination.standardizedFileURL.path
             selfStagedPaths.insert(standardizedDest)
             restoredID = standardizedDest
         } else {
+            if paths.hasMediaLocation {
+                throw EdgeScreenshotError.io("收藏文件暂不可用，请检查媒体保存位置。")
+            }
             pinnedOriginByPinnedPath.removeValue(forKey: item.id)
             removeCustomOrderID(item.id)
             saveShelfMetadata()
@@ -737,6 +793,7 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
             return nil
         }
 
+        try checkStorage()
         let effectiveSource: EdgeScreenshotItem
         let pinStateChanged: Bool
         if initialSource.isPinned != targetItem.isPinned {
@@ -801,6 +858,7 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
     }
 
     public func deleteScreenshot(_ item: EdgeScreenshotItem) throws {
+        try requireManagedItem(item)
         let manager = FileManager.default
         let cacheKey = Self.thumbnailCacheKey(for: item.url, maxPixelSize: Self.defaultThumbnailMaxPixelSize)
         thumbnailCache.removeObject(forKey: cacheKey)
@@ -840,7 +898,8 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
                 }
             }
         } catch {
-            throw EdgeScreenshotError.io("Unable to remove screenshot: \(error.localizedDescription)")
+            try checkStorage()
+            throw EdgeScreenshotError.io("移除截图失败：\(error.localizedDescription)")
         }
         pinnedOriginByPinnedPath.removeValue(forKey: item.id)
         removeCustomOrderID(item.id)
@@ -853,6 +912,7 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
     public func deleteStack(batchID: String) throws {
         let stackItems = items.filter { $0.batchID == batchID }
         guard !stackItems.isEmpty else { return }
+        for item in stackItems { try requireManagedItem(item) }
         for entry in stackItems {
             let cacheKey = Self.thumbnailCacheKey(for: entry.url, maxPixelSize: Self.defaultThumbnailMaxPixelSize)
             thumbnailCache.removeObject(forKey: cacheKey)
@@ -882,9 +942,10 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
     public func ungroupStack(batchID: String) throws {
         let stackItems = items.filter { $0.batchID == batchID }
         guard !stackItems.isEmpty else { return }
+        for item in stackItems { try requireManagedItem(item) }
         let manager = FileManager.default
         let importRoot = effectiveImportedDirectory
-        try manager.createDirectory(at: importRoot, withIntermediateDirectories: true)
+        try checkStorage(directory: importRoot)
         let batchDir = stackItems[0].url.deletingLastPathComponent()
 
         for entry in stackItems {
@@ -1190,6 +1251,52 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         "\(url.standardizedFileURL.path)#\(maxPixelSize)" as NSString
     }
 
+    private func checkStorage(directory: URL? = nil, requiredBytes: Int64 = 0) throws {
+        do {
+            if let directory {
+                if !paths.hasMediaLocation, let customImportedFolderURL,
+                   directory == customImportedFolderURL || directory.path.hasPrefix(customImportedFolderURL.path + "/") {
+                    // Legacy custom folders must still exist. Do not recreate a missing mount.
+                    guard FileManager.default.isWritableFile(atPath: directory.path) else {
+                        throw EdgeScreenshotError.io("自定义图片目录不可用，请重新连接或选择目录。")
+                    }
+                } else {
+                    try paths.ensureMediaDirectory(directory, requiredBytes: requiredBytes)
+                }
+            } else if paths.hasMediaLocation {
+                try paths.validateMediaStorage(requiredBytes: requiredBytes)
+            }
+            if let storageError, lastErrorMessage == storageError { lastErrorMessage = nil }
+            storageError = nil
+        } catch {
+            storageError = error.localizedDescription
+            lastErrorMessage = storageError
+            throw error
+        }
+    }
+
+    private func storageAvailableForScan() -> Bool {
+        do {
+            try checkStorage()
+            return true
+        } catch {
+            hasCompletedInitialScan = false
+            return false
+        }
+    }
+
+    private func requireManagedItem(_ item: EdgeScreenshotItem) throws {
+        guard paths.hasMediaLocation else { return }
+        try checkStorage()
+        let file = item.url.standardizedFileURL.resolvingSymlinksInPath()
+        let root = paths.screenshotsDirectory.standardizedFileURL
+        guard item.source != .authorizedFolder, item.source != .tendedero,
+              file.path.hasPrefix(root.path + "/") else {
+            throw EdgeScreenshotError.io("此目录仅授权读取，请在访达中管理原文件。")
+        }
+        try checkStorage(directory: item.url.deletingLastPathComponent())
+    }
+
     private func writeStagedImageData(
         _ data: Data,
         preferredExtension: String
@@ -1198,11 +1305,13 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss"
         let baseName = "clipboard-\(formatter.string(from: Date())).\(preferredExtension)"
+        try checkStorage(directory: paths.screenshotsStagingDirectory, requiredBytes: Int64(data.count))
         let targetURL = uniqueDestinationURL(forFilename: baseName, in: paths.screenshotsStagingDirectory)
         do {
             try data.write(to: targetURL, options: .atomic)
         } catch {
-            throw EdgeScreenshotError.io("Unable to save clipboard image: \(error.localizedDescription)")
+            try checkStorage()
+            throw EdgeScreenshotError.io("保存剪贴板图片失败：\(error.localizedDescription)")
         }
         guard let item = Self.buildItem(at: targetURL, source: .staging) else {
             try? FileManager.default.removeItem(at: targetURL)
@@ -1254,13 +1363,16 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         let manager = FileManager.default
         if let recordedOrigin = pinnedOriginByPinnedPath[item.id],
            recordedOrigin != item.id,
-           manager.fileExists(atPath: recordedOrigin) {
+           manager.contentsEqual(atPath: recordedOrigin, andPath: item.url.path) {
             return URL(fileURLWithPath: recordedOrigin)
         }
         let targetFingerprint = Self.dedupFingerprint(for: item)
         for (source, directory) in activeSourceDirectories() where source != .pinned {
             let candidates = Self.scanDirectory(directory, source: source)
-            if let match = candidates.first(where: { Self.dedupFingerprint(for: $0) == targetFingerprint }) {
+            if let match = candidates.first(where: {
+                Self.dedupFingerprint(for: $0) == targetFingerprint
+                    && manager.contentsEqual(atPath: $0.url.path, andPath: item.url.path)
+            }) {
                 return match.url
             }
         }
@@ -1309,7 +1421,7 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
             var isStale = false
             if let resolved = try? URL(
                 resolvingBookmarkData: bookmark,
-                options: [.withSecurityScope],
+                options: [.withSecurityScope, .withoutMounting, .withoutUI],
                 relativeTo: nil,
                 bookmarkDataIsStale: &isStale
             ) {
@@ -1322,9 +1434,7 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         }
         if let path = preferences.screenshotAuthorizedFolderPath, !path.isEmpty {
             let url = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
-            if FileManager.default.fileExists(atPath: url.path) {
-                authorizedFolderURL = url
-            }
+            authorizedFolderURL = url
         }
     }
 
@@ -1338,7 +1448,7 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
             var isStale = false
             if let resolved = try? URL(
                 resolvingBookmarkData: bookmark,
-                options: [.withSecurityScope],
+                options: [.withSecurityScope, .withoutMounting, .withoutUI],
                 relativeTo: nil,
                 bookmarkDataIsStale: &isStale
             ) {
@@ -1351,9 +1461,7 @@ public final class EdgeScreenshotShelfStore: ObservableObject {
         }
         if let path = preferences.customImportedImagesFolderPath, !path.isEmpty {
             let url = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
-            if FileManager.default.fileExists(atPath: url.path) {
-                customImportedFolderURL = url
-            }
+            customImportedFolderURL = url
         }
     }
 

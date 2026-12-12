@@ -177,9 +177,9 @@ public final class EdgePermissionManager: ObservableObject {
         lastNoticeMessage = nil
 
         let panel = NSOpenPanel()
-        panel.title = "关联系统截图目录"
-        panel.message = "选择 macOS 截图保存目录（如桌面或自定义文件夹），EdgeDeck 仅在你明确授权后读取其中的图片。"
-        panel.prompt = "授权关联"
+        panel.title = "授权读取系统截图目录"
+        panel.message = "选择 macOS 当前截图保存目录。EdgeDeck 只会在你授权后读取其中的图片，不会修改 macOS 的截图保存位置。"
+        panel.prompt = "授权读取"
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
@@ -202,7 +202,7 @@ public final class EdgePermissionManager: ObservableObject {
         }
 
         refreshStatuses(preferences: preferences)
-        lastNoticeMessage = "已关联截图目录：\(standardized.lastPathComponent)"
+        lastNoticeMessage = "已授权 EdgeDeck 读取截图目录：\(standardized.lastPathComponent)"
         onChanged?()
         return standardized
     }
@@ -218,7 +218,7 @@ public final class EdgePermissionManager: ObservableObject {
             preferences.clearAuthorizedScreenshotFolder()
         }
         refreshStatuses(preferences: preferences)
-        lastNoticeMessage = "已取消关联外部截图目录"
+        lastNoticeMessage = "已取消 EdgeDeck 读取外部截图目录的授权"
         onChanged?()
     }
 

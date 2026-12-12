@@ -69,6 +69,10 @@ def matching_recipe(source):
 def restore(source, output, recipe):
     renderer = str(HERE / "restore_layers.py")
     params = [str(source), str(output), "--recipe", str(recipe)]
+    work = os.environ.get("EDGEDECK_CLEANUP_WORK")
+    if work:
+        # tempfile's default search falls back to /tmp when a volume goes offline.
+        params += ["--work-dir", work]
     env = {**os.environ, "UV_OFFLINE": "1", "UV_PYTHON_DOWNLOADS": "never", "PYTHONDONTWRITEBYTECODE": "1"}
     configured = os.environ.get("EDGEDECK_CLEANUP_PYTHON")
     if configured:
@@ -254,7 +258,8 @@ def export(source, output, info, crop, keep):
         args+=["-map","0:a","-c:a","aac","-b:a","192k"]
         if trimming:
             args+=["-af",f"atrim=start={start}:end={end},asetpts=PTS-{start}/TB,aresample=async=1:first_pts=0,apad,atrim=duration={end-start}"]
-    with tempfile.TemporaryDirectory(dir=output.parent,prefix=".edgedeck-clean-") as temp:
+    work = os.environ.get("EDGEDECK_CLEANUP_WORK") or output.parent
+    with tempfile.TemporaryDirectory(dir=work,prefix=".edgedeck-clean-") as temp:
         ready=Path(temp)/"export.mp4"
         command(args+["-movflags","+faststart",str(ready)])
         check=probe(ready)
